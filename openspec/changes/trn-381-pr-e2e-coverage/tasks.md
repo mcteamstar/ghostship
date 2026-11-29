@@ -1,0 +1,22 @@
+# Tasks
+
+## 1. Build an isolated, disposable E2E stack
+
+- [ ] 1.1 Build a test-only crew image with a deterministic fake ACP executable implementing the protocol expected by the pinned KiroCrew adapter; verify a real Transport launch and batch dispatch return the fixed fixture response without provider credentials.
+- [ ] 1.2 Start Portal, Transport, and the fixture with unique temporary HOME/data, Podman store/socket, network, and port resources; add unconditional cleanup and verify both success and forced failure stop the Podman service and remove only job-scoped sockets, containers, networks, volumes, secrets, and temporary data.
+
+## 2. Cover authenticated dashboard and transport flows
+
+- [ ] 2.1 Add an end-to-end keyed dashboard login through the real Portal form, CSRF handling, session cookie, and protected route; verify the test asserts a successful protected response rather than accepting HTTP 401.
+- [ ] 2.2 Add service-level batch dispatch through the fake ACP crew plus bundle/diff evacuation flows using disposable files; verify fixed dispatch results and externally observable bundle/diff contents through the running Transport.
+- [ ] 2.3 Verify dashboard, batch, and bundle/diff failures are reported as required-flow failures by the E2E suite using a deliberate assertion failure.
+
+## 3. Cover Radar mailbox history in a real browser
+
+- [ ] 3.1 Build and serve the current Radar bundle in the isolated stack and add a pinned browser automation setup; verify the browser can authenticate and open a crew's Messages view without external fleet dependencies.
+- [ ] 3.2 Add browser assertions for authenticated mailbox history success, unavailable response, and retry; verify synthetic message bodies are never rendered and unavailable history is not shown as an empty mailbox.
+
+## 4. Gate pull requests on the isolated E2E suite
+
+- [ ] 4.1 Add a dedicated PR workflow job that prepares the isolated stack, runs the service and browser E2E flows, bounds startup waits, and publishes useful failure logs; verify a required-flow failure fails the job.
+- [ ] 4.2 Verify the complete E2E job succeeds from a clean runner and that existing unit, component, integration, Podman, install-smoke, and security-scan jobs remain intact.
