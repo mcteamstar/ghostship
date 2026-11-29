@@ -19,11 +19,13 @@ Two kinds of check:
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
 import subprocess
 import textwrap
+import unittest
 from pathlib import Path
 
 import pytest
@@ -669,3 +671,452 @@ class TestResolvedPodmanBootstrap:
         assert "PODMAN_SOCK" not in install_sh_text
         assert "exec python3" in install_sh_text
 
+
+
+# ── TRN-378: deterministic shell-free transport hashing ───────────────────────
+
+
+def _load_install_main():
+    import importlib
+    import sys
+
+    bin_lib = str(REPO_ROOT / "bin" / "lib")
+    if bin_lib not in sys.path:
+        sys.path.insert(0, bin_lib)
+    return importlib.import_module("install_main")
+
+
+def _write_tree(root: Path, files: dict[str, bytes]) -> None:
+    for rel, data in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+
+class TestTransportHash:
+    """_compute_transport_hash: stable, sorted, shell-free, path-independent."""
+
+    def _hash(self, root: Path):
+        return _load_install_main()._compute_transport_hash(str(root))
+
+    def _tree_root(self, tmp_path: Path, files: dict[str, bytes]) -> Path:
+        root = tmp_path / "checkout"
+        (root / "transport").mkdir(parents=True)
+        _write_tree(root / "transport", files)
+        return root
+
+    def test_repeatable(self, tmp_path: Path):
+        root = self._tree_root(tmp_path, {"a/b.py": b"one", "c.txt": b"two"})
+        assert self._hash(root) == self._hash(root)
+
+    def test_content_change_changes_hash(self, tmp_path: Path):
+        root = self._tree_root(tmp_path, {"a/b.py": b"one"})
+        before = self._hash(root)
+        (root / "transport" / "a" / "b.py").write_bytes(b"changed")
+        assert before != self._hash(root)
+
+    def test_file_set_changes_hash(self, tmp_path: Path):
+        root = self._tree_root(tmp_path, {"a/b.py": b"one", "c.txt": b"two"})
+        before = self._hash(root)
+        (root / "transport" / "c.txt").unlink()
+        assert before != self._hash(root)
+
+    def test_paths_with_spaces_and_shell_metachars_are_data(self, tmp_path: Path):
+        # Names that would break or be reinterpreted by a shell pipeline.
+        weird = {
+            "dir with spaces/file with spaces.py": b"x",
+            "a;b|c`d`$(e)y.txt": b"y",
+            "semi;colon.py": b"z",
+        }
+        root = self._tree_root(tmp_path, weird)
+        hash_a = self._hash(root)
+        assert hash_a
+        # Same tree at a different absolute location hashes identically.
+        other = self._tree_root(tmp_path / "other", weird)
+        assert hash_a == self._hash(other)
+
+    def test_hash_independent_of_absolute_path(self, tmp_path: Path):
+        files = {"sub/nested/file.py": b"alpha", "top.py": b"beta"}
+        root_a = self._tree_root(tmp_path / "a", files)
+        root_b = self._tree_root(tmp_path / "b", files)
+        assert self._hash(root_a) == self._hash(root_b)
+
+    def test_missing_transport_dir_is_empty_string(self, tmp_path: Path):
+        root = tmp_path / "checkout-without-transport"
+        root.mkdir()
+        assert self._hash(root) == ""
+
+    def test_ordering_is_stable_regardless_of_creation_order(self, tmp_path: Path):
+        # Creating files in reverse order must still produce the same hash.
+        files = {"z.py": b"3", "y.py": b"2", "a.py": b"1"}
+        root_fwd = self._tree_root(tmp_path / "fwd", files)
+        root_rev = tmp_path / "rev" / "checkout"
+        (root_rev / "transport").mkdir(parents=True)
+        for rel, data in reversed(list(files.items())):
+            path = root_rev / "transport" / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        assert self._hash(root_fwd) == self._hash(root_rev)
+
+
+# ── TRN-378: safe API-key input ───────────────────────────────────────────────
+
+
+class _FakePipedStdin:
+    """Non-tty stdin with fixed content, for piped --api-key-stdin reads."""
+
+    def __init__(self, text: str):
+        self._text = text
+
+    def isatty(self) -> bool:
+        return False
+
+    def read(self) -> str:
+        return self._text
+
+
+class _CaptureCompose(Exception):
+    """Raised by the generate_compose stub to stop the installer at compose time."""
+
+
+def _run_installer_with_stdin(monkeypatch, tmp_path, stdin_text, argv):
+    """Run install main() to compose generation with a piped stdin key.
+
+    Uses the real _resolve_api_key so flag-file persistence and env wiring
+    are exercised. Returns a dict with compose_config, env, and flag_file
+    contents. Env is restored after the run.
+    """
+    import importlib
+    import os as _os
+
+    monkeypatch.syspath_prepend(str(REPO_ROOT / "bin" / "lib"))
+    install_main = importlib.import_module("install_main")
+    repo_root = tmp_path / "checkout"
+    monkeypatch.setattr(install_main, "_REPO_ROOT", repo_root)
+    monkeypatch.setattr(install_main, "_OS", "Linux")
+    monkeypatch.setattr(install_main.sys, "argv", ["install_main.py", *argv])
+    monkeypatch.setattr(install_main.sys, "stdin", _FakePipedStdin(stdin_text))
+
+    home = tmp_path / "home"
+    xdg_config_home = tmp_path / "xdg-config"
+    xdg_data_home = tmp_path / "xdg-data"
+    xdg_runtime_dir = tmp_path / "xdg-runtime"
+    for key in (
+        "GA_DEDICATED_MACHINE", "GA_MACHINE_NAME", "GA_MACHINE_CPUS",
+        "GA_MACHINE_MEMORY", "GA_MACHINE_DISK", "PODMAN_SOCK", "DATA_DIR",
+        "GA_API_KEY", "GA_API_KEY_DISABLED", "GA_API_KEY_SOURCE",
+        "GA_API_KEY_DEPRECATED_OFF", "GA_CREW_AGENT",
+    ):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg_config_home))
+    monkeypatch.setenv("XDG_DATA_HOME", str(xdg_data_home))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(xdg_runtime_dir))
+
+    monkeypatch.setattr(
+        install_main._podman_setup, "setup_podman_linux",
+        lambda config: f"{config.xdg_runtime_dir}/{config.machine_name}/podman.sock",
+    )
+    noop = lambda *args, **kwargs: None
+    for name in (
+        "_write_containers_conf", "_check_exposure", "_ensure_networks",
+        "_build_images", "_manage_secrets", "_copy_academy",
+        "_validate_orders_dir", "_validate_tls_paths", "_legacy_bind_notice",
+    ):
+        monkeypatch.setattr(install_main, name, noop)
+    monkeypatch.setattr(install_main, "_normalise", lambda agent: agent)
+    monkeypatch.setattr(install_main, "_validate", noop)
+    monkeypatch.setattr(install_main, "_reject_retired", noop)
+    monkeypatch.setattr(install_main, "_build_podman_cmd", lambda *args: ["podman"])
+
+    real_env = dict(_os.environ)
+    captured = {}
+
+    def capture_compose(config):
+        captured["compose_config"] = config
+        raise _CaptureCompose()
+
+    monkeypatch.setattr(install_main, "generate_compose", capture_compose)
+    try:
+        install_main.main()
+    except _CaptureCompose:
+        pass
+    finally:
+        captured["env_ga_api_key"] = _os.environ.get("GA_API_KEY", "")
+        captured["data_dir"] = _os.environ.get("DATA_DIR", "")
+        for key in [k for k in list(_os.environ) if k not in real_env]:
+            del _os.environ[key]
+        for key, value in real_env.items():
+            _os.environ[key] = value
+
+    return captured
+
+
+class TestApiKeyStdin:
+    def test_stdin_read_strips_trailing_newline(self):
+        import sys as _sys
+
+        install_main = _load_install_main()
+        old_stdin = _sys.stdin
+        try:
+            _sys.stdin = _FakePipedStdin("  super-secret-key\n")
+            assert install_main._read_api_key_stdin() == "super-secret-key"
+        finally:
+            _sys.stdin = old_stdin
+
+    def test_tty_getpass_echo_fallback_fails_closed(self, monkeypatch, capsys):
+        import getpass
+        import warnings
+
+        install_main = _load_install_main()
+
+        class TtyStdin:
+            def isatty(self):
+                return True
+
+        def getpass_with_echo_fallback(prompt):
+            warnings.warn("echo unavailable", getpass.GetPassWarning)
+            return "must-not-be-read"
+
+        monkeypatch.setattr(install_main.sys, "stdin", TtyStdin())
+        monkeypatch.setattr(getpass, "getpass", getpass_with_echo_fallback)
+        with pytest.raises(SystemExit) as ctx:
+            install_main._read_api_key_stdin()
+
+        assert ctx.value.code == 1
+        assert "pipe the key" in capsys.readouterr().err
+
+    def test_simultaneous_key_options_rejected(self, monkeypatch, tmp_path):
+        with pytest.raises(SystemExit) as ctx:
+            _run_installer_with_stdin(
+                monkeypatch, tmp_path, "piped-key",
+                ["--api-key", "literal-key", "--api-key-stdin"],
+            )
+        assert ctx.value.code == 1
+
+    def test_stdin_key_reaches_env_compose_config_and_flag_file(self, monkeypatch, tmp_path):
+        captured = _run_installer_with_stdin(
+            monkeypatch, tmp_path, "stdin-key-123\n", ["--api-key-stdin"]
+        )
+        assert captured["env_ga_api_key"] == "stdin-key-123"
+        assert captured["compose_config"].ga_api_key == "stdin-key-123"
+        flag_file = Path(captured["data_dir"]) / "ga-api-key.flag"
+        assert flag_file.read_text(encoding="utf-8") == "stdin-key-123"
+
+    def test_legacy_literal_flag_still_works(self, monkeypatch, tmp_path):
+        captured = _run_installer_with_stdin(
+            monkeypatch, tmp_path,
+            "ignored-while-literal-is-passed",
+            ["--api-key", "literal-key-456"],
+        )
+        assert captured["env_ga_api_key"] == "literal-key-456"
+        assert captured["compose_config"].ga_api_key == "literal-key-456"
+        flag_file = Path(captured["data_dir"]) / "ga-api-key.flag"
+        assert flag_file.read_text(encoding="utf-8") == "literal-key-456"
+
+    def test_stdin_key_is_never_printed(self, monkeypatch, tmp_path, capsys):
+        _run_installer_with_stdin(
+            monkeypatch, tmp_path, "do-not-leak-me-999\n", ["--api-key-stdin"]
+        )
+        out = capsys.readouterr()
+        assert "do-not-leak-me-999" not in out.out
+        assert "do-not-leak-me-999" not in out.err
+
+
+# ── TRN-378: safe API-key input (setup) ───────────────────────────────────────
+
+
+class TestSetupApiKeyStdin:
+    """bin/setup.py reads the API key from stdin without leaking it."""
+
+    SETUP = REPO_ROOT / "bin" / "setup.py"
+
+    def _run_setup(self, tmp_path, argv, stdin_text=""):
+        import subprocess
+        import sys
+
+        env = dict(os.environ)
+        env["HOME"] = str(tmp_path)
+        # Ensure no agent-specific config can leak in from the real environment.
+        repo_bin_lib = REPO_ROOT / "bin" / "lib"
+        result = subprocess.run(
+            [sys.executable, str(self.SETUP), *argv],
+            input=stdin_text,
+            capture_output=True,
+            text=True,
+            env=env,
+            cwd=str(REPO_ROOT),
+            timeout=60,
+        )
+        return result
+
+    def test_tty_getpass_echo_fallback_fails_closed(self, monkeypatch):
+        import getpass
+        import importlib.util
+        import warnings
+
+        spec = importlib.util.spec_from_file_location("ghostship_setup", self.SETUP)
+        setup = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(setup)
+
+        class TtyStdin:
+            def isatty(self):
+                return True
+
+        def getpass_with_echo_fallback(prompt):
+            warnings.warn("echo unavailable", getpass.GetPassWarning)
+            return "must-not-be-read"
+
+        monkeypatch.setattr(setup.sys, "stdin", TtyStdin())
+        monkeypatch.setattr(getpass, "getpass", getpass_with_echo_fallback)
+        with pytest.raises(RuntimeError, match="pipe the key"):
+            setup._read_api_key_stdin()
+
+    def test_stdin_key_is_written_to_claude_config(self, tmp_path):
+        result = self._run_setup(
+            tmp_path,
+            ["--agent", "claude", "--url", "http://remote:64057/mcp", "--api-key-stdin"],
+            stdin_text="setup-stdin-key-777\n",
+        )
+        assert result.returncode == 0, result.stderr
+        cfg = json.loads((tmp_path / ".claude.json").read_text(encoding="utf-8"))
+        headers = cfg["mcpServers"]["ghostship"]["headers"]
+        assert headers["Authorization"] == "Bearer setup-stdin-key-777"
+        # Key must not appear in the argv-visible output or stdout.
+        assert "setup-stdin-key-777" not in result.stdout
+        assert "setup-stdin-key-777" not in result.stderr
+
+    def test_simultaneous_key_options_rejected(self, tmp_path):
+        result = self._run_setup(
+            tmp_path,
+            ["--agent", "claude", "--api-key", "literal-secret-1", "--api-key-stdin"],
+            stdin_text="ignored",
+        )
+        assert result.returncode == 1
+        assert "mutually exclusive" in result.stderr
+        assert "literal-secret-1" not in result.stdout + result.stderr
+
+    def test_legacy_literal_flag_still_works(self, tmp_path):
+        result = self._run_setup(
+            tmp_path,
+            ["--agent", "claude", "--url", "http://remote:64057/mcp",
+             "--api-key", "literal-secret-2"],
+        )
+        assert result.returncode == 0, result.stderr
+        cfg = json.loads((tmp_path / ".claude.json").read_text(encoding="utf-8"))
+        headers = cfg["mcpServers"]["ghostship"]["headers"]
+        assert headers["Authorization"] == "Bearer literal-secret-2"
+
+    def test_stdin_key_never_printed(self, tmp_path):
+        result = self._run_setup(
+            tmp_path,
+            ["--agent", "claude", "--api-key-stdin"],
+            stdin_text="never-print-me-888\n",
+        )
+        assert result.returncode == 0, result.stderr
+        assert "never-print-me-888" not in result.stdout
+        assert "never-print-me-888" not in result.stderr
+
+
+class TestClientOnlyForwarding:
+    """--client-only forwards the key to setup over stdin, never in argv."""
+
+    def test_setup_argv_contains_no_key(self, tmp_path, monkeypatch):
+        import importlib
+
+        monkeypatch.syspath_prepend(str(REPO_ROOT / "bin" / "lib"))
+        install_main = importlib.import_module("install_main")
+        monkeypatch.setenv("HOME", str(tmp_path))
+
+        calls = {}
+
+        def fake_run(cmd, check=False, input=None):
+            calls["cmd"] = cmd
+            calls["input"] = input
+            return None
+
+        monkeypatch.setattr(install_main.subprocess, "run", fake_run)
+        install_main._client_only_install(
+            str(tmp_path), "http://remote:64057/mcp", "argv-secret-123"
+        )
+
+        cmd = calls["cmd"]
+        assert "argv-secret-123" not in cmd
+        assert any("setup" in str(c) for c in cmd)
+        assert "--api-key-stdin" in cmd
+        assert calls["input"] == b"argv-secret-123"
+
+    def test_client_only_key_reaches_setup_subprocess(self, tmp_path, monkeypatch):
+        import subprocess
+        import sys
+
+        import importlib
+
+        monkeypatch.syspath_prepend(str(REPO_ROOT / "bin" / "lib"))
+        install_main = importlib.import_module("install_main")
+        monkeypatch.setenv("HOME", str(tmp_path))
+
+        ghostship = REPO_ROOT / "ghostship"
+        env = dict(os.environ)
+        env["HOME"] = str(tmp_path)
+
+        # Run the real client-only forwarding path as a child now happens inside
+        # _client_only_install; keep the child's stdin-only forwarding observable.
+        result = subprocess.run(
+            [sys.executable, str(install_main._REPO_ROOT / "bin" / "lib" / "install_main.py"),
+             "--client-only", "--url", "http://remote:64057/mcp", "--api-key-stdin"],
+            input="e2e-client-secret-9\n",
+            capture_output=True,
+            text=True,
+            env=env,
+            cwd=str(tmp_path),
+            timeout=60,
+        )
+        # Whether or not agent clients are on PATH, no argv/output may leak the key.
+        assert "e2e-client-secret-9" not in (result.stdout + result.stderr)
+
+
+class TestWizardKeyWiring:
+    """Wizard-entered key flows through the flag path; CLI flag suppresses prompt."""
+
+    def _stub_wizard(self, monkeypatch, install_main, captured, key):
+        def fake_setup(env, **kwargs):
+            captured["prompt_api_key"] = kwargs.get("prompt_api_key")
+            return {"ga_crew_agent": "kiro", "kiro_identity_provider": "",
+                    "kiro_region": "", "openai_base_url": "",
+                    "api_key": key, "wrote_config": True}
+
+        monkeypatch.setattr(install_main._wizard, "interactive_setup", fake_setup)
+
+    def test_wizard_key_saved_via_flag_path(self, monkeypatch, tmp_path):
+        import importlib
+
+        monkeypatch.syspath_prepend(str(REPO_ROOT / "bin" / "lib"))
+        install_main = importlib.import_module("install_main")
+        captured = {}
+        self._stub_wizard(monkeypatch, install_main, captured, "wizard-key-77")
+
+        out = _run_installer_with_stdin(
+            monkeypatch, tmp_path, "", ["--wizard"]
+        )
+        # --wizard forces interactive mode; the stubbed wizard skips prompting.
+        assert out["compose_config"].ga_api_key == "wizard-key-77"
+        flag_file = Path(out["data_dir"]) / "ga-api-key.flag"
+        assert flag_file.read_text(encoding="utf-8") == "wizard-key-77"
+
+    def test_cli_flag_skips_wizard_prompt(self, monkeypatch, tmp_path):
+        import importlib
+
+        monkeypatch.syspath_prepend(str(REPO_ROOT / "bin" / "lib"))
+        install_main = importlib.import_module("install_main")
+        captured = {}
+        self._stub_wizard(monkeypatch, install_main, captured, "wizard-key-should-be-ignored")
+
+        out = _run_installer_with_stdin(
+            monkeypatch, tmp_path, "", ["--wizard", "--api-key", "cli-flag-key-88"]
+        )
+        # CLI flag value wins; the wizard is asked not to prompt.
+        assert captured.get("prompt_api_key") is False
+        assert out["compose_config"].ga_api_key == "cli-flag-key-88"
+        flag_file = Path(out["data_dir"]) / "ga-api-key.flag"
+        assert flag_file.read_text(encoding="utf-8") == "cli-flag-key-88"

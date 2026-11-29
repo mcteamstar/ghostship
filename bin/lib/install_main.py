@@ -17,6 +17,7 @@ install.sh can be a ~50-line prereq-check + exec shim.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import platform
 import re
@@ -75,6 +76,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description="Install Ghost Academy",
         formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Prefer piped secret input over argv: --api-key-stdin (or the wizard's hidden "
+               "entry) instead of --api-key <key>, which is visible in the process list. "
+               "See docs/auth.md.",
     )
     p.add_argument("--config", default="", help="YAML config file path")
     p.add_argument("--identity-provider", dest="identity_provider", default="",
@@ -86,7 +90,9 @@ def _build_parser() -> argparse.ArgumentParser:
                    help="Default model across all backends")
     p.add_argument("--public-url", default="", dest="public_url", help="Public base URL")
     p.add_argument("--api-key", default=None, dest="api_key",
-                   help="MCP bearer-token API key")
+                   help="MCP bearer-token API key (visible in the process list — prefer --api-key-stdin)")
+    p.add_argument("--api-key-stdin", action="store_true", dest="api_key_stdin",
+                   help="Read the MCP bearer-token API key from stdin (not visible in the process list)")
     p.add_argument("--caddy-domain", default="", dest="caddy_domain",
                    help="Caddy ACME domain")
     p.add_argument("--caddy-tls-mode", default="", dest="caddy_tls_mode",
@@ -180,6 +186,11 @@ def main() -> None:
             print(f"Unknown argument: {u}", file=sys.stderr)
         sys.exit(1)
 
+    if args.api_key is not None and args.api_key_stdin:
+        print("✗ --api-key and --api-key-stdin are mutually exclusive; use one or the other",
+              file=sys.stderr)
+        sys.exit(1)
+
     ghostship_dir = str(_REPO_ROOT)
 
     # ── Resolve merged config (no eval) ──────────────────────────────────────
@@ -191,8 +202,13 @@ def main() -> None:
         os.environ[k] = v
 
     # ── Apply CLI flag overrides ──────────────────────────────────────────────
-    api_key_flag_passed = args.api_key is not None
-    flag_api_key = args.api_key or ""
+    if args.api_key_stdin:
+        api_key_flag_passed = True
+        flag_api_key = _read_api_key_stdin()
+    else:
+        api_key_flag_passed = args.api_key is not None
+        flag_api_key = args.api_key or ""
+    flag_source = "--api-key-stdin" if args.api_key_stdin else "--api-key"
     if args.identity_provider:
         os.environ["KIRO_IDENTITY_PROVIDER"] = args.identity_provider
     if args.region:
@@ -289,7 +305,9 @@ def main() -> None:
 
     if interactive_mode:
         wizard_env = {**os.environ, "GHOSTSHIP_DIR": ghostship_dir}
-        result = _wizard.interactive_setup(wizard_env)
+        result = _wizard.interactive_setup(
+            wizard_env, prompt_api_key=not api_key_flag_passed
+        )
         ga_crew_agent = result.get("ga_crew_agent", ga_crew_agent)
         os.environ["GA_CREW_AGENT"] = ga_crew_agent
         if result.get("kiro_identity_provider"):
@@ -298,6 +316,10 @@ def main() -> None:
             os.environ["KIRO_REGION"] = result["kiro_region"]
         if result.get("openai_base_url"):
             os.environ["OPENAI_BASE_URL"] = result["openai_base_url"]
+        if result.get("api_key") and not api_key_flag_passed:
+            api_key_flag_passed = True
+            flag_api_key = result["api_key"]
+            flag_source = "interactive wizard"
 
     if not interactive_mode:
         kiro_idp = _g("KIRO_IDENTITY_PROVIDER", "")
@@ -360,6 +382,7 @@ def main() -> None:
         ga_api_key_disabled=ga_api_key_disabled,
         ga_api_key_source=_g("GA_API_KEY_SOURCE"),
         ga_api_key_deprecated_off=_g("GA_API_KEY_DEPRECATED_OFF"),
+        flag_source=flag_source,
     )
     ga_api_key = resolved["ga_api_key"]
     ga_api_key_disabled = resolved["ga_api_key_disabled"]
@@ -531,6 +554,21 @@ def main() -> None:
 def _die(msg: str) -> None:
     print(f"✗ {msg}", file=sys.stderr)
     sys.exit(1)
+
+
+def _read_api_key_stdin() -> str:
+    """Read the API key from stdin (piped) or a hidden prompt (tty)."""
+    import getpass
+    import warnings
+
+    if sys.stdin.isatty():
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", getpass.GetPassWarning)
+                return getpass.getpass("API key: ").strip()
+        except getpass.GetPassWarning:
+            _die("Terminal cannot hide API-key input; pipe the key to --api-key-stdin instead.")
+    return sys.stdin.read().strip()
 
 
 def _read_version(ghostship_dir: str) -> str:
@@ -769,14 +807,43 @@ def _build_radar_bundle(podman_cmd: list[str], ghostship_dir: str) -> None:
     )
 
 
+_HASH_CHUNK_SIZE = 1024 * 1024
+
+
 def _compute_transport_hash(ghostship_dir: str) -> str:
-    """Compute a hash of the transport source tree."""
+    """Compute a deterministic, shell-free hash of the transport source tree.
+
+    Walks ``transport/`` with sorted directory and file names, hashes each
+    file incrementally, then hashes the sorted relative-path/digest pairs.
+    The result is independent of the clone's absolute path and treats spaces or
+    shell metacharacters in paths as ordinary data.
+    """
+    transport_dir = Path(ghostship_dir) / "transport"
+    if not transport_dir.is_dir():
+        return ""
     try:
-        result = subprocess.run(
-            "find " + str(Path(ghostship_dir) / "transport") + " -type f | sort | xargs sha256sum 2>/dev/null | sha256sum | awk '{print $1}'",
-            shell=True, capture_output=True, text=True,
-        )
-        return result.stdout.strip()
+        files: list[tuple[str, str]] = []
+        for dirpath, dirnames, filenames in os.walk(transport_dir):
+            dirnames.sort()
+            for filename in sorted(filenames):
+                path = Path(dirpath) / filename
+                rel = path.relative_to(transport_dir).as_posix()
+                digest = hashlib.sha256()
+                with open(path, "rb") as f:
+                    while True:
+                        chunk = f.read(_HASH_CHUNK_SIZE)
+                        if not chunk:
+                            break
+                        digest.update(chunk)
+                files.append((rel, digest.hexdigest()))
+        files.sort(key=lambda item: item[0])
+        outer = hashlib.sha256()
+        for rel, digest in files:
+            outer.update(rel.encode("utf-8"))
+            outer.update(b"\0")
+            outer.update(bytes.fromhex(digest))
+            outer.update(b"\n")
+        return outer.hexdigest()
     except Exception:
         return ""
 
@@ -1007,8 +1074,9 @@ def _client_only_install(ghostship_dir: str, client_url: str, api_key: str) -> N
 
     cmd = [ghostship, "setup", "--url", client_url]
     if api_key:
-        cmd += ["--api-key", api_key]
-    subprocess.run(cmd, check=True)
+        # Pass the key over stdin rather than in argv (process-list visible).
+        cmd += ["--api-key-stdin"]
+    subprocess.run(cmd, check=True, input=api_key.encode() if api_key else None)
 
     path = os.environ.get("PATH", "")
     if local_bin not in path:

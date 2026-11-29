@@ -867,3 +867,90 @@ class TestReadSentinelFile(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ── 4.5 _read_mail_subjects_archive: bounded reads (TRN-378) ─────────────────
+
+class TestReadMailSubjectsArchiveBounded(unittest.TestCase):
+    """Stopped-container fallback: bounded reads, no partial data."""
+
+    CONTAINER = "gs-test-crew"
+
+    def _maildir_tar(self, files: dict[str, bytes]) -> bytes:
+        import io
+        import tarfile
+
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as tf:
+            for dirname in (self.CONTAINER, f"{self.CONTAINER}/new", f"{self.CONTAINER}/cur"):
+                info = tarfile.TarInfo(dirname)
+                info.type = tarfile.DIRTYPE
+                tf.addfile(info)
+            for rel, data in files.items():
+                info = tarfile.TarInfo(f"{self.CONTAINER}/{rel}")
+                info.size = len(data)
+                tf.addfile(info, io.BytesIO(data))
+        return buf.getvalue()
+
+    def test_reads_subjects_within_limit(self):
+        from transport.captain import _read_mail_subjects_archive
+
+        podman = FakePodmanClient()
+        podman._archive_responses[(self.CONTAINER, "/var/mail/captain")] = self._maildir_tar({
+            "new/1700000000.1.a.h": b"Subject: report ready\nFrom: ghost@localhost\n\nbody",
+        })
+        result = _read_mail_subjects_archive(podman, self.CONTAINER, "/var/mail/captain")
+        self.assertEqual([entry["subject"] for entry in result], ["report ready"])
+
+    def test_oversize_archive_is_omitted_without_partial_data(self):
+        from transport.captain import _read_mail_subjects_archive
+        import transport.mail_subjects as ms
+
+        podman = FakePodmanClient()
+        podman._archive_responses[(self.CONTAINER, "/var/mail/captain")] = self._maildir_tar({
+            "new/1700000000.1.a.h": b"Subject: should never leak\n\nbody",
+        })
+        with patch.object(ms, "_ARCHIVE_READ_LIMIT", 1):
+            result = _read_mail_subjects_archive(podman, self.CONTAINER, "/var/mail/captain")
+        self.assertEqual(result, [])
+
+    def test_stream_error_is_omitted_without_partial_data(self):
+        from transport.captain import _read_mail_subjects_archive
+
+        class ErrPodman(FakePodmanClient):
+            def container_archive_get(self, name, path):
+                raise RuntimeError("HTTP 500")
+
+        podman = ErrPodman()
+        self.assertEqual(_read_mail_subjects_archive(podman, self.CONTAINER, "/var/mail/captain"), [])
+
+    def test_missing_mailbox_is_empty(self):
+        from transport.captain import _read_mail_subjects_archive
+
+        podman = FakePodmanClient()
+        self.assertEqual(_read_mail_subjects_archive(podman, self.CONTAINER, "/var/mail/ghost"), [])
+
+
+class TestSkimAllMailboxesBounded(unittest.TestCase):
+    """Queue-level coverage: one oversized mailbox must not leak into the skim."""
+
+    CONTAINER = "gs-test-crew"
+
+    def test_oversized_first_mailbox_does_not_block_others(self):
+        from transport.captain import _skim_all_mailboxes
+        import transport.mail_subjects as ms
+
+        class ExecFailPodman(FakePodmanClient):
+            def container_exec_checked(self, name, cmd, env=None):
+                raise RuntimeError("container stopped")
+
+        podman = ExecFailPodman()
+        podman._archive_responses[(self.CONTAINER, "/var/mail/ghost")] = b"garbage"
+        with patch.object(ms, "_ARCHIVE_READ_LIMIT", 64 * 1024 * 1024):
+            # Corrupt archive for ghost → []; remaining mailboxes empty (unscripted).
+            result = _skim_all_mailboxes(podman, self.CONTAINER)
+        self.assertEqual(set(result.keys()), {
+            "ghost", "spectre", "banshee", "wraith",
+            "reaper", "raven", "captain", "admiral",
+        })
+        self.assertEqual(result["ghost"], [])

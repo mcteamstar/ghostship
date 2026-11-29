@@ -23,7 +23,7 @@ These variables are written into the transport container's environment by `insta
 | `GA_MAX_ARCHIVE_MEMBERS` | `100000` | Positive integer ceiling for archive members parsed during staging. Configure as `transfer.max_archive_members`. |
 | `GA_MAX_BUNDLE_STORAGE_BYTES` | `2147483648` (2 GiB) | Positive integer ceiling for one bundle checkout’s Git objects, temporary Git files, and checkout tree. Each bundle uses a disposable worker with a size-limited tmpfs; uploads fail safely before Git starts if the bound cannot be confirmed. Configure as `transfer.max_bundle_storage_bytes`. |
 | `TRANSPORT_DATA_DIR` | `/data` (pinned) | Container-side data directory the transport reads/writes. Effectively pinned to `/data` in the standard install: `DATA_DIR` is always bind-mounted as `/data`. Changing it would require a custom compose override. |
-| `GA_API_KEY` | _(unset)_ | API key delivered via Podman secret (`--secret ga-api-key`), from `network.api_key` or `install.sh --api-key <key>`. Resolution order: `--api-key` > `network.api_key` > the key saved by an earlier `--api-key` (`--api-key ""` clears the saved key). `network.api_key` has three states: a string enables auth; unset is fine on a loopback `HOST`, but on any other `HOST` the install warns and aborts and the transport refuses to start; `false` is the explicit opt-out that allows unauthenticated non-loopback access (for deployments behind their own auth layer — Tailscale, VPN, reverse proxy) with a warning. **Never log, print, or embed this value.** See [auth.md](auth.md). |
+| `GA_API_KEY` | _(unset)_ | API key delivered via Podman secret (`--secret ga-api-key`), from `network.api_key`, the interactive wizard's hidden entry, or `install.sh --api-key-stdin` / `--api-key`. Resolution order: `--api-key[-stdin]` / wizard entry > `network.api_key` > the key saved by an earlier `--api-key[-stdin]` (`--api-key ""` clears the saved key). `network.api_key` has three states: a string enables auth; unset is fine on a loopback `HOST`, but on any other `HOST` the install warns and aborts and the transport refuses to start; `false` is the explicit opt-out that allows unauthenticated non-loopback access (for deployments behind their own auth layer — Tailscale, VPN, reverse proxy) with a warning. **Never log, print, or embed this value.** See [auth.md](auth.md). |
 | `KIRO_IDENTITY_PROVIDER` | unset (Builder ID fallback) | kiro-cli identity provider URL for crew logins. See [auth.md](auth.md). |
 | `KIRO_REGION` | unset | AWS region for the identity provider. |
 | `GA_MIN_FREE_MEM_GB` | `2.0` | Minimum available memory (GB) before starting a crew container. On Linux, checked against `MemAvailable` from `/proc/meminfo`; if unavailable or malformed, the start fails closed. On non-Linux hosts, uses Podman info (`memAvailable`, falling back to `memFree`). The gate takes one reading and rejects a start immediately when available memory is below the threshold; it does not wait or poll. Set to `0` to disable. |
@@ -338,7 +338,8 @@ CLI flags override any config-file value:
 Flags accepted in `--client-only` mode:
 
 - `--url <transport-url>` — MCP endpoint the client connects to. Default: `http://localhost:64057/mcp`.
-- `--api-key <key>` — optional bearer token. When supplied, `ghostship setup` registers the MCP entry with an `Authorization: Bearer` header.
+- `--api-key <key>` — optional bearer token. **Visible in the process list — prefer `--api-key-stdin`.** When supplied, `ghostship setup` registers the MCP entry with an `Authorization: Bearer` header.
+- `--api-key-stdin` — same token, passed to `ghostship setup` over stdin (not visible in the process list).
 
 `--client-only` is idempotent. These flags are one-shot wiring options and are not config-file variables.
 
@@ -569,13 +570,12 @@ Run the transport on a remote Linux host and connect MCP clients from your local
 ### Install
 
 ```bash
-./install.sh --api-key <your-secret-key> \
-  --public-url https://mcp.your-domain.com
+./install.sh --api-key-stdin --public-url https://mcp.your-domain.com <<< "$API_KEY"
 ```
 
 | Flag | Purpose |
 |:-----|:--------|
-| `--api-key <key>` | Require bearer auth on all MCP requests |
+| `--api-key-stdin` | Require bearer auth on all MCP requests (pass the key via stdin; `--api-key` also works but is visible in the process list) |
 | `--public-url <url>` | Base URL for all externally-visible links (presigned URLs and MCP endpoint) |
 | `--port <port>` | Override the transport listen port |
 

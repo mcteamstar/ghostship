@@ -28,7 +28,7 @@ Static credentials are injected into the container environment at creation and a
 
 - On a terminal, `login` presents a numbered method menu per backend; in non-interactive use, pass `--method`.
 - Secrets are read from a hidden terminal prompt or stdin — never appear in `argv` or output.
-- The transport URL and bearer key are **discovered automatically** from the installed containers (Podman inspect). Override with `--url` / `--api-key`, or `GHOSTSHIP_URL` / `GHOSTSHIP_API_KEY` env vars.
+- The transport URL and bearer key are **discovered automatically** from the installed containers (Podman inspect). Override with `--url` / `--api-key` (visible in the process list), or `GHOSTSHIP_URL` / `GHOSTSHIP_API_KEY` env vars.
 - `ghostship auth logout <backend>` cancels any pending login and clears the selected profile credential. It does not remove credentials already injected into running containers. A stopped crew cannot wake while its profile credential is absent.
 
 Per-backend methods:
@@ -276,11 +276,17 @@ network:
   api_key: "<your-secret-key>"
 ```
 
-Or on the command line: `./install.sh --api-key <key>`.
+Or on the command line, preferring stdin/hidden entry over argv:
+
+```bash
+./install.sh --api-key-stdin <<< "$KEY"     # piped — keeps the key out of the process list
+./install.sh --wizard                        # prompts for the key in a hidden entry
+./install.sh --api-key <key>                 # legacy: visible in the process list
+```
 
 A key is optional while `network.host` is loopback (the default). For any other host the install requires one, unless you set `network.api_key: false` for deployments with their own auth layer.
 
-To rotate: `./install.sh --api-key <new-key>`. Update all MCP clients with the new token.
+To rotate: `./install.sh --api-key-stdin <<< "$NEW_KEY"`. Update all MCP clients with the new token.
 
 ---
 
@@ -315,7 +321,7 @@ A separate `policy_signing_key` signs `security_policy.json` via HMAC-SHA256. A 
 - **`crews.json` stores fingerprints only.** Non-reversible — never plaintext secrets.
 - **CI secret scan.** `scripts/security_scan.py` runs in CI and fails on likely committed secrets.
 
-To rotate `GA_API_KEY`: `./install.sh --api-key <new-key>`.
+To rotate `GA_API_KEY`: `./install.sh --api-key-stdin <<< "$NEW_KEY"`.
 
 ---
 

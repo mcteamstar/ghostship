@@ -24,6 +24,7 @@ import logging
 import posixpath
 import re
 import tarfile
+from tempfile import SpooledTemporaryFile
 from typing import Any
 
 try:
@@ -47,9 +48,60 @@ SUBJECT_MAX_CHARS = 200
 _HEADER_READ_LIMIT = 64 * 1024
 _RUNNING_SCRIPT = f"{SCRIPTS_DIR}/read_crew_mail_subjects.py"
 
+# Fixed per-mailbox archive ceiling (TRN-378). Mailbox metadata reads need a
+# much smaller bound than the 1 GiB transfer expansion cap.
+_ARCHIVE_READ_LIMIT = 64 * 1024 * 1024
+# In-memory rollover threshold for the bounded archive spool.
+_ARCHIVE_SPOOL_THRESHOLD = 8 * 1024 * 1024
+
 
 class MailSubjectsUnavailable(RuntimeError):
     """The mailbox source could not be read completely."""
+
+
+class MailboxArchiveUnavailable(MailSubjectsUnavailable):
+    """A stopped-crew mailbox archive exceeded the fixed read ceiling."""
+
+
+def _bounded_archive_read(podman: Any, container: str, path: str):
+    """Stream one container archive into a bounded, seekable spool.
+
+    Returns the spool positioned at offset 0. The caller owns the spool and
+    must close it. Chunks are written incrementally, so memory stays bounded
+    to ``_ARCHIVE_SPOOL_THRESHOLD`` (8 MiB); the spool rolls to a temporary
+    file beyond that. ``response.iter_bytes()`` is abandoned once the archive
+    reaches ``_ARCHIVE_READ_LIMIT`` (64 MiB) and the response is always
+    closed.
+
+    Raises ``ArchivePathNotFound`` when the path is absent (callers translate
+    that into the existing absent-mailbox behavior). Raises
+    ``MailboxArchiveUnavailable`` when the archive exceeds the ceiling. Raises
+    ``MailSubjectsUnavailable`` on streaming errors.
+    """
+    response = podman.container_archive_get(container, path)
+    spool = None
+    try:
+        spool = SpooledTemporaryFile(_ARCHIVE_SPOOL_THRESHOLD)
+        total = 0
+        try:
+            for chunk in response.iter_bytes():
+                total += len(chunk)
+                if total > _ARCHIVE_READ_LIMIT:
+                    raise MailboxArchiveUnavailable(
+                        f"mailbox archive exceeds {_ARCHIVE_READ_LIMIT}-byte limit"
+                    )
+                spool.write(chunk)
+            spool.seek(0)
+            return spool
+        except BaseException:
+            spool.close()
+            raise
+    except Exception as exc:
+        if isinstance(exc, (MailboxArchiveUnavailable, MailSubjectsUnavailable)):
+            raise
+        raise MailSubjectsUnavailable(f"mailbox archive read failed for '{path}': {exc}") from exc
+    finally:
+        response.close()
 
 
 def _clean_subject(raw: str) -> str:
@@ -133,23 +185,20 @@ def read_stopped_crew(podman: Any, container: str) -> dict[str, list[str]]:
 def _read_archive_mailbox(podman: Any, container: str, name: str) -> list[str]:
     path = f"{MAIL_ROOT}/{name}"
     try:
-        response = podman.container_archive_get(container, path)
+        spool = _bounded_archive_read(podman, container, path)
     except ArchivePathNotFound:
         return []
+    except MailSubjectsUnavailable:
+        raise
     except Exception as exc:
         raise MailSubjectsUnavailable(f"archive read failed for '{name}': {exc}") from exc
 
     try:
-        tar_bytes = b"".join(response.iter_bytes())
-    except Exception as exc:
-        raise MailSubjectsUnavailable(f"archive stream failed for '{name}': {exc}") from exc
-    finally:
-        response.close()
-
-    try:
-        return _finalize(subjects_from_archive(tar_bytes))
+        return _finalize(subjects_from_archive(spool))
     except Exception as exc:
         raise MailSubjectsUnavailable(f"mailbox '{name}' unreadable: {exc}") from exc
+    finally:
+        spool.close()
 
 
 def _mailbox_parts(member_name: str) -> list[str]:
@@ -173,17 +222,22 @@ def _is_maildir_message(member_name: str) -> bool:
     return len(parts) == 3 and parts[1] in ("new", "cur")
 
 
-def subjects_from_archive(tar_bytes: bytes) -> list[str]:
+def subjects_from_archive(tar_bytes_or_fileobj) -> list[str]:
     """Return subjects, newest first, from a tar of one mailbox.
 
-    Maildir archives carry ``new/``, ``cur/`` or ``tmp/`` members; delivered
-    messages are read in filename timestamp order. A legacy mbox archive is a
-    single regular file, read in reverse file order. An archive with no regular
-    files is an empty mailbox. Raises MailSubjectsUnavailable for any other
-    layout or a corrupt archive.
+    ``tar_bytes_or_fileobj`` is either ``bytes`` or a seekable file object
+    holding the archive. Maildir archives carry ``new/``, ``cur/`` or ``tmp/``
+    members; delivered messages are read in filename timestamp order. A legacy
+    mbox archive is a single regular file, read in reverse file order. An
+    archive with no regular files is an empty mailbox. Raises
+    MailSubjectsUnavailable for any other layout or a corrupt archive.
     """
+    if isinstance(tar_bytes_or_fileobj, (bytes, bytearray)):
+        fileobj = io.BytesIO(tar_bytes_or_fileobj)
+    else:
+        fileobj = tar_bytes_or_fileobj
     try:
-        tf = tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:*")
+        tf = tarfile.open(fileobj=fileobj, mode="r:*")
     except (tarfile.TarError, OSError) as exc:
         raise MailSubjectsUnavailable("archive is not a readable tar") from exc
 
@@ -290,24 +344,13 @@ def _history_header(stream) -> dict[str, str | None]:
     }
 
 
-_HISTORY_ARCHIVE_LIMIT = 64 * 1024 * 1024
-
-
 def _history_archive(podman: Any, container: str, name: str) -> tuple[list[dict], bool]:
     try:
-        response = podman.container_archive_get(container, f"{MAIL_ROOT}/{name}")
+        spool = _bounded_archive_read(podman, container, f"{MAIL_ROOT}/{name}")
     except ArchivePathNotFound:
         return [], False
-    with io.BytesIO() as archive:
-        try:
-            for chunk in response.iter_bytes():
-                if archive.tell() + len(chunk) > _HISTORY_ARCHIVE_LIMIT:
-                    raise MailSubjectsUnavailable("mailbox archive exceeds read limit")
-                archive.write(chunk)
-        finally:
-            response.close()
-        archive.seek(0)
-        with tarfile.open(fileobj=archive, mode="r:*") as tf:
+    with spool:
+        with tarfile.open(fileobj=spool, mode="r:*") as tf:
             members = tf.getmembers()
             if any(_is_maildir_layout_member(m.name) for m in members):
                 messages = sorted(
@@ -319,7 +362,7 @@ def _history_archive(podman: Any, container: str, name: str) -> tuple[list[dict]
             regular = [m for m in members if m.isreg()]
             if not regular:
                 return [], False
-            if len(regular) != 1 or regular[0].size > _HISTORY_ARCHIVE_LIMIT:
+            if len(regular) != 1 or regular[0].size > _ARCHIVE_READ_LIMIT:
                 raise MailSubjectsUnavailable("unsupported mailbox archive")
             raw = _extract(tf, regular[0]).read()
             chunks = [chunk for chunk in re.split(rb"(?m)^From ", raw) if chunk.strip()]
