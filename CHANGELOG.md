@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.14.0
+
+- Make the built-in Indy and SDD Academy orders repository-agnostic. Review
+  scopes and verification commands are discovered from each target repository.
+- Redesign Radar with fleet triage, navigation and history, crew workspace
+  inspection, and mailbox history.
+- Bound mailbox reads and harden installer inputs, with improved dispatch,
+  authentication, and repository guidance.
+
 ## v0.13.2
 
 - Add per-dispatch model overrides for crew agents.

@@ -15,7 +15,7 @@ export function crew(overrides: Partial<Crew> = {}): Crew {
     uptime_secs: 120,
     gateway_healthy: true,
     dashboard_url: null,
-    crew_image_version: "0.13.2-spec-ops",
+    crew_image_version: "0.14.0-spec-ops",
     agents: [],
     captain: null,
     ...overrides,
