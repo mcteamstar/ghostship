@@ -55,6 +55,9 @@ network:
   # an accurate X-Forwarded-For header for rate-limit key derivation. Leave
   # empty (default) when the transport is not behind a proxy. Example:
   #   trusted_proxy_cidr: "10.0.0.0/8,172.16.0.0/12"
+  # NOTE: parsed from config, but the stock installer currently does not
+  # forward it into the generated compose.yml — set GA_TRUSTED_PROXY_CIDR
+  # directly in the transport container's environment to make it effective.
   trusted_proxy_cidr: ""
 
   # When true, refuse to start when GA_TRANSPORT_SECRET is absent and the

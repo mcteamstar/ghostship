@@ -1,10 +1,14 @@
 # Manual Install (Unsupported Package Managers)
 
 `install.sh` requires `podman` and `podman-compose` to already be installed
-before it runs — it does not install them itself. For `apt` (Debian/Ubuntu)
-and `dnf` (Fedora/RHEL/CentOS), the standard install commands are in the
-README. For other distros, install the prerequisites below manually, then
-re-run `install.sh`.
+before it runs — it does not install them itself. For `apt` (Debian/Ubuntu),
+the standard install command is in the
+[README](../README.md#install). For Fedora/RHEL/CentOS, install `podman` and
+`podman-compose` with your distro's package manager (`dnf`/`yum`) — Ghostship
+is not verified on those distros, and the exact package names and requirements
+differ between releases, so consult your distro's package documentation rather
+than a command we haven't tested. For other distros, install the prerequisites
+below manually, then re-run `install.sh`.
 
 ## Prerequisites
 

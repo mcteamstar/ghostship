@@ -25,7 +25,7 @@ Select a crew to open its inspector. At wide widths it appears beside the fleet.
 
 **Overview** shows crew metadata, active and finished agent tasks, Captain details and **Refresh auth**. Tasks appear under `Running · N` and `Finished · N`. A missing agent name reads `unknown agent`, and an empty running group reads `No active tasks.` The inspector header provides available dashboard and copy actions. A failed task read shows `Active tasks unavailable.` and a pending read shows `Loading tasks…`.
 
-**Mailbox** shows retained delivery metadata as a newest-first timeline. Choose **Sender** or **Recipient** to group the same deliveries. Recipient is the receiving mailbox. Subjects wrap and missing values are labeled. Empty mailboxes show `No messages.`, and an unreadable history shows `Mailbox history unavailable.` While waiting, Radar says `Loading mailbox history…`. Expired sessions show `Session expired, sign in again`; other non-JSON responses show a request failure. A successful snapshot displays a note when it reaches the per-mailbox limit.
+**Mailbox** shows retained delivery metadata in a dedicated Messages view, newest first. Choose **Time** (grouped by date, the default), **From** (grouped by sender) or **To** (grouped by receiving mailbox). Each delivery shows its subject, time, sender and recipient; a missing subject, sender or timestamp is labeled rather than blank, and undated deliveries group under `Undated deliveries`. Search retained messages, filter to one receiving mailbox, jump to a group and see the matching count all under the toolbar. Subjects wrap. An empty history shows `No messages.`, an empty filter result shows `No matching deliveries.` with a clear-filters action, and an unreadable history shows `Mailbox history unavailable.` (`Could not refresh mailbox history.` when a snapshot is already loaded). While waiting, Radar says `Loading mailbox history…`. Expired sessions show `Session expired, sign in again`; other non-JSON responses show a request failure. A successful snapshot displays a note when it reaches the per-mailbox limit.
 
 ## REST API
 
@@ -74,20 +74,20 @@ Response shape:
 
 `captain` is `null` when no Captain schedule exists for that crew.
 
-## Mailbox subjects
+## Mailbox history
 
-The existing `GET /api/crews/{crew_id}/mail-subjects` endpoint remains available for compatibility. The inspector uses `GET /api/crews/{crew_id}/mail-history` under the same portal session. It returns up to 50 retained deliveries per mailbox, each with nullable `subject`, `sender` and `timestamp`, plus a `capped` flag. The mailbox key identifies the recipient. Both endpoints exclude mail bodies and attachments and can read stopped crews without waking them.
+The existing `GET /api/crews/{crew_id}/mail-subjects` endpoint remains available for compatibility. The inspector uses `GET /api/crews/{crew_id}/mail-history` under the same Portal `gs_session` as the rest of Radar. It returns up to 50 retained deliveries per mailbox, each with a nullable `subject`, `sender` and `timestamp`, plus a `capped` flag. The mailbox key identifies the recipient — the receiving mailbox, not the sender. The endpoint excludes message bodies and attachments.
 
-- Subjects load only when the row is expanded, not on each five-second fleet poll. Reopening the row fetches a fresh snapshot.
-- Running and stopped crews both work. A stopped crew is read from its filesystem and is not started.
+- History loads when a crew is selected (the inspector opens Messages by default), not on each five-second fleet poll. Reopening the inspector fetches a fresh snapshot.
+- Running and stopped crews both work. A stopped crew is read from its filesystem — delivered files under `/var/mail/` — and is not started.
+- One history request is sent per crew selection, and it is re-sent only on refresh or a fresh selection.
 - Reading never marks a message as read or changes any mailbox.
-- Only subject strings are returned. Message bodies, senders, dates, and counts are never included.
-- Each mailbox shows its 50 most recent subjects, newest first. Each subject is cut to 200 characters.
+- Each mailbox returns its 50 most recent deliveries, newest first. `capped` is `true` when any mailbox hit that limit.
 
-The browser calls `GET /api/crews/{crew_id}/mail-subjects`. Radar forwards the request to the transport's portside-internal `GET /internal/crews/{crew_id}/mail-subjects`, which requires `X-Transport-Token`. Browser access requires the same Portal `gs_session` as the rest of Radar.
+The browser calls `GET /api/crews/{crew_id}/mail-history`. Radar forwards the request to the transport's portside-internal `GET /internal/crews/{crew_id}/mail-history`, which requires `X-Transport-Token`. Browser access requires the same Portal `gs_session` as the rest of Radar.
 
 ```bash
-curl -b gs_session=<token> https://your-host/api/crews/my-crew/mail-subjects | jq
+curl -b gs_session=<token> https://your-host/api/crews/my-crew/mail-history | jq
 ```
 
 Response shape:
@@ -95,19 +95,30 @@ Response shape:
 ```json
 {
   "mailboxes": {
-    "ghost": ["Handoff: TRN-370 radar subjects"],
+    "ghost": [
+      { "subject": "Handoff: TRN-370 radar subjects", "sender": "ghost@localhost", "timestamp": "2026-10-29T12:34:56+00:00" }
+    ],
     "spectre": [],
-    "banshee": ["Review requested: mailbox endpoint"],
+    "banshee": [
+      { "subject": "Review requested: mailbox endpoint", "sender": null, "timestamp": null }
+    ],
     "wraith": [],
     "reaper": [],
-    "raven": ["Check-in: queue empty"],
+    "raven": [
+      { "subject": "Check-in: queue empty", "sender": "raven@localhost", "timestamp": "2026-10-29T12:40:00+00:00" }
+    ],
     "captain": [],
     "admiral": []
-  }
+  },
+  "capped": false
 }
 ```
 
-Radar always answers these failures with `502`. When the transport answered, the body reports its status: `{"error": "transport error", "status_code": 503}` when the mailbox source could not be read, or `404` for an unknown crew. When the transport cannot be reached, the body is `{"error": "transport unreachable"}`. The browser shows the unavailable state for all of them.
+Radar answers mail-history failures with `502` and a body of `{"error": "mailbox history unavailable"}` — both when the transport answered with a failure status (the transport answers `503` when a mailbox could not be read, or `404` for an unknown crew) and when it is unreachable. The browser shows the unavailable state, or the session-expired note, for all of them. Recognised request failures (a malformed crew id is refused by Radar with `404`) are answered before the transport is called.
+
+### Stopped-archive limit
+
+Stopped crews are read through the Podman archive API, and each per-mailbox archive is capped at **64 MiB** (`_ARCHIVE_READ_LIMIT`, TRN-378). A mailbox archive larger than the ceiling is not rendered partially — the whole history read fails, the transport answers `503`, Radar answers `502`, and the browser shows `Mailbox history unavailable.` rather than an empty or truncated mailbox. The ceiling is a safety bound on one mailbox read; it is not a transfer budget and it is not an installer option.
 
 ## Refresh a crew's auth
 

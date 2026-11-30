@@ -37,8 +37,17 @@ Consumers:
 ## Test verification before release
 
 The tests workflow in .github/workflows/test.yml is the release verification
-entry point. Confirm that its test, integration-tests, podman-integration, and
-install-smoke jobs pass before release.
+entry point. Confirm that its test, integration-tests, podman-integration,
+install-smoke, and security-scan jobs pass before release.
+
+The security-scan job runs:
+
+    python3 scripts/security_scan.py
+
+It fails the build on a likely committed secret or string-built SQL. The
+`release-gate` workflow (which gates PRs into `main`) is separate and enforces
+release-branch naming and version consistency — see the Release Process
+section above.
 
 The lightweight integration job uses the same commands shown here:
 
