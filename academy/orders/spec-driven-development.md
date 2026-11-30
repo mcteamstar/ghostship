@@ -21,9 +21,14 @@ A change's proposal, specs, design and tasks describe how things will work once 
 On the first check-in, inspect the value of `<change>`. If it contains a comma, parse it as a comma-separated list of change names and enter multi-change mode:
 
 ```
+main_repo_root = git rev-parse --show-toplevel
+main_repo_name = basename(main_repo_root)
 for each change in list:
-    git -C repo worktree add ../repo-<change-name> -b <change-name> HEAD
+    worktree_path = sibling path derived from main_repo_root, main_repo_name, and change-name
+    git -C <main_repo_root> worktree add <worktree_path> -b <change-name> HEAD
 ```
+
+Use the current task's checkout as the main repository. Record the resolved absolute checkout and worktree paths in the per-change table. Check Git's existing worktree list before creating a worktree; reuse the matching worktree only when it belongs to the same repository and change branch. If the checkout root or an existing worktree cannot be identified unambiguously, hold and report the issue to the Admiral rather than guessing a path.
 
 Maintain a per-change state table in your working notes:
 
@@ -34,7 +39,7 @@ change name → current phase, last dispatched persona, pending intent IDs, work
 In multi-change mode, dispatch each change's personas with the worktree path embedded in the task description:
 
 ```
-SDD dispatch <intent_id> <change-name> <persona> — cd /home/kirocrew/workplace/kirocrew-workspace/repo-<change-name> && ...
+SDD dispatch <intent_id> <change-name> <persona> — cd <absolute-worktree-path-recorded-for-this-change> && ...
 ```
 
 This ensures each agent works in the correct isolated worktree rather than the shared main checkout.
@@ -82,21 +87,23 @@ Apply these rules to each change independently. In multi-change mode, one check-
 When all changes in the list are archived, dispatch Ghost to execute the reconciliation:
 
 ```
-SDD reconcile <change-list> — cd /home/kirocrew/workplace/kirocrew-workspace/repo && for each change in list: git merge --no-ff <change-name> -m "merge: <change-name>"; bash scripts/run.sh --unit
+SDD reconcile <change-list> — work in <absolute-main-repo-path-recorded-from-current-checkout>, merge each named branch into that shared checkout, and verify with the repository-documented verification command identified during preflight.
 ```
 
 The Ghost task description must include:
 - The main repo path (the shared checkout, not a worktree)
 - The ordered list of change branch names to merge
 - The worktree paths to remove on success
+- Instructions to discover the repository-documented verification command and record its source before merging
 - Instructions to mail `admiral@localhost` on completion
 
 Ghost should:
-1. Merge each change branch into the main checkout with `git merge --no-ff <change-name> -m "merge: <change-name>"`
-2. Run `bash scripts/run.sh --unit`
-3. On conflict: before escalating, read each conflicting change's `specs/` and `tasks.md` to understand intent. Resolve additively where both changes' intents can coexist (e.g. both add new code in the same file); choose one side only when changes are genuinely mutually exclusive (e.g. both rename the same function differently), using the specs to determine which is correct. After resolving all conflicts, re-run `bash scripts/run.sh --unit`.
-4. On success (tests pass, with or without conflict resolution): remove each worktree (`git worktree remove ../repo-<change-name> --force`), then mail `admiral@localhost` with subject `sdd complete — all changes merged, tests green` listing each change merged. If any conflicts were resolved automatically, include a per-conflict summary: what conflicted, which side was chosen, and why.
-5. On test failure after conflict resolution (or unresolvable conflict): mail `admiral@localhost` with subject `sdd merge failed — manual intervention needed` including the full error output and a summary of every resolution decision attempted.
+1. Before merging, inspect the target repository's guidance, project manifests, and CI configuration to identify the verification command or commands documented for the affected work. Record each command and the repository source that documents it. If no reliable command can be identified, or the applicable command is ambiguous, stop before merging and mail `admiral@localhost` with subject `sdd merge failed — manual intervention needed`, explaining what was inspected and what decision is needed. Do not guess a command. Do not report verification as passing.
+2. Merge each change branch into the resolved main checkout with `git merge --no-ff <change-name> -m "merge: <change-name>"`.
+3. On conflict: before escalating, read each conflicting change's specification and task artifacts to understand intent. Resolve additively where both changes' intents can coexist; choose one side only when changes are genuinely mutually exclusive, using the specifications to determine which is correct.
+4. Run the repository-documented verification command or commands after the merge. If conflicts were resolved, rerun the same command or commands after resolution. Report success only when the latest required verification run succeeds.
+5. On success (all required checks pass): remove each worktree using its recorded path (`git worktree remove <recorded-worktree-path> --force`), then mail `admiral@localhost` with subject `sdd complete — all changes merged, tests green` listing each change merged. If any conflicts were resolved automatically, include a per-conflict summary: what conflicted, which side was chosen, and why.
+6. On verification failure or unresolvable conflict: mail `admiral@localhost` with subject `sdd merge failed — manual intervention needed` including the full error output and a summary of every resolution decision attempted.
 
 Raven dispatches Ghost for this task using the same intent-UUID idempotency pattern as other persona dispatches. On subsequent check-ins, Raven polls the Ghost task's completion state via `~/.agents/skills/ghostship-spawn/scripts/ghostship-spawn --list` or the gateway API — hold and do nothing else while Ghost is still in flight. Once Ghost is done (outcome `completed` or `stopped`), self-cancel. Do not self-cancel before Ghost has finished.
 
