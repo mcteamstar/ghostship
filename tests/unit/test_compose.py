@@ -135,6 +135,12 @@ class TestMinimalConfig:
         keys = list(doc["services"].keys())
         assert keys == ["ga-transport", "ga-radar", "ga-portal"]
 
+    def test_trusted_proxy_cidr_is_passed_through_when_empty_or_configured(self) -> None:
+        for cidr in ("", "10.0.0.0/8,2001:db8::/32"):
+            doc = _parsed(_minimal_config(ga_trusted_proxy_cidr=cidr))
+            env = doc["services"]["ga-transport"]["environment"]
+            assert env["GA_TRUSTED_PROXY_CIDR"] == cidr
+
 
 # ---------------------------------------------------------------------------
 # (b) With GA_API_KEY — secret mount appears
@@ -301,3 +307,10 @@ class TestPortalPorts:
         assert f"{host}:64058-64121:64058-64121" in portal["ports"]
         assert transport["environment"]["GA_TRANSPORT_BIND"] == "0.0.0.0"
         assert transport["environment"]["GA_PORTAL_HOST"] == host
+
+
+def test_config_from_env_reads_trusted_proxy_cidr(monkeypatch) -> None:
+    monkeypatch.setenv("DATA_DIR", "/data/ghost-academy")
+    monkeypatch.setenv("PODMAN_SOCK", "/run/user/1000/podman/podman.sock")
+    monkeypatch.setenv("GA_TRUSTED_PROXY_CIDR", "10.0.0.0/8")
+    assert _config_from_env().ga_trusted_proxy_cidr == "10.0.0.0/8"

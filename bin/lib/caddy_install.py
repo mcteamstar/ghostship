@@ -33,6 +33,19 @@ _PORTAL_TOKEN_HEADER = {
     }
 }
 
+# Dashboard-only client identity. Caddy's set operation replaces any value
+# supplied by the browser before the request reaches Transport.
+_DASHBOARD_PORTAL_HEADERS = {
+    "headers": {
+        "request": {
+            "set": {
+                "X-Transport-Token": ["{file./run/secrets/ga-transport-secret}"],
+                "X-Ghostship-Client-IP": ["{http.request.remote.host}"],
+            }
+        }
+    }
+}
+
 # Post-launch dashboard allocation endpoint on ga-transport
 # (transport/server.py _handle_crew_dashboard_post/_delete).
 _CREW_DASHBOARD_PATH = "/crews/*/dashboard"
@@ -111,6 +124,19 @@ def generate_caddy_config(config: CaddyConfig) -> dict:
     else:
         radar_route = _passthrough_radar_route()
 
+    # --- Dashboard route ---
+    dashboard_route = {
+        "@id": "ga-transport-dashboard",
+        "match": [{"path": ["/dashboard/*"]}],
+        "handle": [
+            {
+                "handler": "reverse_proxy",
+                "upstreams": [{"dial": "ga-transport:64057"}],
+                **_DASHBOARD_PORTAL_HEADERS,
+            }
+        ],
+    }
+
     # --- Misc route ---
     misc_route = {
         "@id": "ga-transport-misc",
@@ -120,7 +146,6 @@ def generate_caddy_config(config: CaddyConfig) -> dict:
                     "/health",
                     "/version",
                     "/openapi.json",
-                    "/dashboard/*",
                     "/login",
                     "/login*",
                     "/logout",
@@ -138,7 +163,7 @@ def generate_caddy_config(config: CaddyConfig) -> dict:
         ],
     }
 
-    routes = auth_routes + [radar_route, misc_route]
+    routes = auth_routes + [radar_route, dashboard_route, misc_route]
 
     # --- Main server ---
     main_server: dict = {

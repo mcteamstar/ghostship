@@ -208,6 +208,13 @@ class TestBuildRateLimiters(unittest.TestCase):
         for key in ("login_post", "login_get", "files", "crew_api", "mcp", "dashboard_auth"):
             self.assertIn(key, limiters)
 
+    def test_dashboard_volume_bucket_remains_600_requests_per_60_seconds(self):
+        from transport.auth import _build_rate_limiters
+        with unittest.mock.patch.dict(os.environ, {"GA_RATE_LIMIT_ENABLED": "true"}, clear=True):
+            limiter = _build_rate_limiters()["dashboard_auth"]
+        self.assertEqual(limiter.max_requests, 600)
+        self.assertEqual(limiter.window_secs, 60)
+
 
 # ── _request_source ───────────────────────────────────────────────────────────
 
@@ -243,6 +250,7 @@ class TestTransportSecretMiddleware(unittest.TestCase):
         _run(mw(scope, _receive, send))
         self.assertTrue(app.called)
         self.assertNotEqual(_status_of(messages), 401)
+        self.assertTrue(scope.get("_ga_transport_secret_validated"))
 
     def test_wrong_token_returns_401(self):
         mw, app = self._make("s3cr3t")
@@ -251,6 +259,7 @@ class TestTransportSecretMiddleware(unittest.TestCase):
         _run(mw(scope, _receive, send))
         self.assertFalse(app.called)
         self.assertEqual(_status_of(messages), 401)
+        self.assertNotIn("_ga_transport_secret_validated", scope)
 
     def test_missing_token_returns_401(self):
         mw, app = self._make("s3cr3t")
@@ -266,6 +275,7 @@ class TestTransportSecretMiddleware(unittest.TestCase):
         messages, send = _collect_send()
         _run(mw(scope, _receive, send))
         self.assertTrue(app.called)
+        self.assertNotIn("_ga_transport_secret_validated", scope)
 
     def test_websocket_wrong_token_is_denied_before_downstream(self):
         mw, app = self._make("s3cr3t")
@@ -612,6 +622,29 @@ class TestRateLimitMiddleware(unittest.TestCase):
         mw, app = self._make_middleware({"dashboard_auth": limiter})
         _run(mw(_make_scope("POST", "/dashboard/login", client=("5.5.5.11", 1)), _receive, _collect_send()[1]))
         self.assertTrue(limiter._hits)  # dashboard_auth limiter consumed
+
+    def test_trusted_cidr_source_applies_to_every_rate_limited_endpoint(self):
+        import ipaddress
+
+        keys = ("login_get", "login_post", "files", "crew_api", "mcp", "dashboard_auth")
+        limiter = self._limiter(max_requests=600, window_secs=60)
+        mw, _app = self._make_middleware(
+            {key: limiter for key in keys},
+            trusted_proxy_networks=[ipaddress.ip_network("10.0.0.0/8")],
+        )
+        endpoints = (
+            ("GET", "/login"), ("POST", "/login"), ("GET", "/files/a"),
+            ("GET", "/crews/a/api/status"), ("GET", "/mcp"),
+            ("POST", "/dashboard/login"), ("GET", "/dashboard/auth"),
+        )
+        for method, path in endpoints:
+            scope = _make_scope(
+                method, path, headers={"x-forwarded-for": "198.51.100.23, 10.0.0.1"},
+                client=("10.0.0.2", 5555),
+            )
+            self.assertIsNotNone(mw._match_endpoint(method, path))
+            _run(mw(scope, _receive, _collect_send()[1]))
+        self.assertEqual(len(limiter._hits["198.51.100.23"]), len(endpoints))
 
 
 # ── BearerAuthMiddleware — pass-through and rejection paths ───────────────────

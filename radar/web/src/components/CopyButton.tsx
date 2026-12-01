@@ -11,21 +11,35 @@ const CONFIRM_MS = 1_500;
 export function CopyButton({ crewId }: { crewId: string }) {
   const [feedback, setFeedback] = useState<"copied" | "unavailable" | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const generation = useRef(0);
 
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => () => {
+    generation.current += 1;
+    clearTimeout(timer.current);
+    timer.current = undefined;
+  }, []);
 
   const onClick = async (event: MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
+    const operation = ++generation.current;
     clearTimeout(timer.current);
+    timer.current = undefined;
     try {
       const clipboard = navigator.clipboard;
       if (!clipboard?.writeText) throw new Error("Clipboard access is unavailable");
       await clipboard.writeText(crewId);
+      if (generation.current !== operation) return;
       setFeedback("copied");
     } catch {
+      if (generation.current !== operation) return;
       setFeedback("unavailable");
     }
-    timer.current = setTimeout(() => setFeedback(null), CONFIRM_MS);
+    timer.current = setTimeout(() => {
+      if (generation.current === operation) {
+        setFeedback(null);
+        timer.current = undefined;
+      }
+    }, CONFIRM_MS);
   };
 
   return (

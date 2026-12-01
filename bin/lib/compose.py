@@ -88,6 +88,7 @@ class ComposeConfig:
     ga_rate_limit_files: str = "60:60"
     ga_rate_limit_crew_api: str = "120:60"
     ga_rate_limit_dashboard_auth: str = "600:60"
+    ga_trusted_proxy_cidr: str = ""
     ga_dashboard_port_range_start: str = "64058"
     ga_dashboard_default: str = "false"
     ga_dashboard_port_range_size: str = "64"
@@ -200,6 +201,7 @@ def generate_compose(config: ComposeConfig) -> str:
         "GA_RATE_LIMIT_FILES": config.ga_rate_limit_files,
         "GA_RATE_LIMIT_CREW_API": config.ga_rate_limit_crew_api,
         "GA_RATE_LIMIT_DASHBOARD_AUTH": config.ga_rate_limit_dashboard_auth,
+        "GA_TRUSTED_PROXY_CIDR": config.ga_trusted_proxy_cidr,
         "GA_DASHBOARD_PORT_RANGE_START": config.ga_dashboard_port_range_start,
         "GA_DASHBOARD_DEFAULT": config.ga_dashboard_default,
         "GA_DASHBOARD_PORT_RANGE_SIZE": config.ga_dashboard_port_range_size,
@@ -377,6 +379,7 @@ def _config_from_env() -> ComposeConfig:
         ga_rate_limit_files=env.get("GA_RATE_LIMIT_FILES", "60:60"),
         ga_rate_limit_crew_api=env.get("GA_RATE_LIMIT_CREW_API", "120:60"),
         ga_rate_limit_dashboard_auth=env.get("GA_RATE_LIMIT_DASHBOARD_AUTH", "600:60"),
+        ga_trusted_proxy_cidr=env.get("GA_TRUSTED_PROXY_CIDR", ""),
         ga_dashboard_port_range_start=dashboard_start,
         ga_dashboard_default=env.get("GA_DASHBOARD_DEFAULT", "false"),
         ga_dashboard_port_range_size=dashboard_size,

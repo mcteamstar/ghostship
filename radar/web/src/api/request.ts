@@ -25,8 +25,11 @@ export class RequestError extends Error {
 /** ga-radar answers 502, 503 or 504 when it cannot get a result from the transport. */
 const TRANSPORT_UNREACHABLE_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
 
-/** ga-radar's own proxy timeout is 10 s; the browser gives up at the same point. */
+/** Default browser timeout for ordinary Radar API requests. */
 export const REQUEST_TIMEOUT_MS = 10_000;
+
+/** Mail-history proxy calls may take 15 s upstream; keep browser requests alive longer. */
+export const MAIL_HISTORY_TIMEOUT_MS = 20_000;
 
 /**
  * Owns the signal of one request: the caller's cancel, plus the timeout. Call

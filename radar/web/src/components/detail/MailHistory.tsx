@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowDownLeft, ArrowUpRight, Clock, Search, X } from "lucide-react";
 import { useId, useRef, useState } from "react";
-import { getJson, RequestError } from "../../api/request";
+import { getJson, MAIL_HISTORY_TIMEOUT_MS, RequestError } from "../../api/request";
 import { MAILBOX_ORDER, PERSONA_AGENTS } from "../../api/types";
 import { FailedSection } from "./states";
 import { useSnapshot } from "../../detail/useSnapshot";
@@ -59,7 +59,9 @@ function timestamp(value: string | null) {
 }
 
 async function readHistory(crewId: string, signal: AbortSignal) {
-  return readSnapshot(await getJson<unknown>(`/api/crews/${encodeURIComponent(crewId)}/mail-history`, { signal }));
+  return readSnapshot(await getJson<unknown>(`/api/crews/${encodeURIComponent(crewId)}/mail-history`, {
+    signal, timeoutMs: MAIL_HISTORY_TIMEOUT_MS,
+  }));
 }
 
 export function MailHistory({ crewId }: { crewId: string }) {

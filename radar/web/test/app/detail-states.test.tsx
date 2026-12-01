@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../src/App";
-import { crew, fleet, jsonResponse, mailboxes, opaqueRedirect, routeFetch } from "../support/fixtures";
+import { callsTo, crew, fleet, jsonResponse, mailboxes, opaqueRedirect, routeFetch } from "../support/fixtures";
 
 function historyPayload(subjects: Record<string, string[]> = {}) {
   return { capped: false, mailboxes: Object.fromEntries(
@@ -53,6 +53,47 @@ describe("mailbox subjects states (6.7)", () => {
     await openAlpha({ mail: failed });
     await waitFor(() => expect(screen.getByText("Mailbox history unavailable.")).toBeInTheDocument());
     expect(await screen.findByText("live-1")).toBeInTheDocument();
+  });
+
+  it.each(["timeout", "unreachable"] as const)("shows unavailable with retry after a proxy %s response", async (failure) => {
+    let attempt = 0;
+    const mail: Reply = () => {
+      if (attempt++ > 0) return okMail();
+      return failure === "timeout"
+        ? new Response("Gateway Timeout", { status: 504 })
+        : Promise.reject(new TypeError("Failed to fetch"));
+    };
+    await openAlpha({ mail });
+    expect(await screen.findByText("Mailbox history unavailable.")).toBeInTheDocument();
+    expect(screen.queryByText("No messages.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry mailbox history" }));
+    expect(await screen.findByText("Handoff: TRN-371")).toBeInTheDocument();
+  });
+
+  it("renders a history response that arrives after the general timeout", async () => {
+    let resolveMail!: (response: Response) => void;
+    const fetchMock = routeFetch({
+      "/api/crews": () => jsonResponse(fleet([crew({ crew_id: "alpha", status: "running" })])),
+      "/api/crews/alpha/mail-history": () => new Promise<Response>(resolve => { resolveMail = resolve; }),
+    });
+    const { container } = render(<App />);
+    await screen.findByText(/Refreshed at:/);
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(container.querySelector(ROW) as HTMLElement);
+      const [mailCall] = callsTo(fetchMock, "/api/crews/alpha/mail-history");
+      expect(mailCall).toBeDefined();
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_001); });
+      expect(mailCall.signal?.aborted).toBe(false);
+      await act(async () => {
+        resolveMail(jsonResponse(historyPayload({ ghost: ["Slow history arrived"] })));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(screen.getByText("Slow history arrived")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

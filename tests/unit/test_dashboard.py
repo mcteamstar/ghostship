@@ -715,6 +715,77 @@ class TestDashboardGateAuth(unittest.TestCase):
             self.assertEqual(_status_of(auth_msgs_after), 401)
 
 
+class TestDashboardGateLoginThrottle(unittest.TestCase):
+    def _gate(self, networks=()):
+        import ipaddress
+        try:
+            import dashboard as _d
+        except ModuleNotFoundError:
+            from transport import dashboard as _d
+        parsed = [ipaddress.ip_network(network) if isinstance(network, str) else network for network in networks]
+        return _d.DashboardGate(
+            session_ttl_secs=3600,
+            api_key="testkey",
+            external_url="http://localhost",
+            trusted_proxy_networks=parsed,
+        )
+
+    def _source(self, gate, peer, headers=(), validated=False):
+        scope = dict(_POST_SCOPE)
+        scope["client"] = (peer, 5555)
+        scope["headers"] = [(name.lower().encode(), value.encode()) for name, value in headers]
+        if validated:
+            scope["_ga_transport_secret_validated"] = True
+        return gate._login_throttle_source(FakeRequest(scope=scope))
+
+    def test_portal_identity_requires_validated_transport_token(self):
+        gate = self._gate()
+        headers = [("X-Ghostship-Client-IP", "198.51.100.23")]
+        self.assertEqual(self._source(gate, "10.0.0.2", headers), "10.0.0.2")
+        self.assertEqual(self._source(gate, "10.0.0.2", headers, validated=True), "198.51.100.23")
+
+    def test_distinct_portal_clients_have_independent_failed_key_buckets(self):
+        gate = self._gate()
+
+        async def login(client_ip):
+            scope = dict(_POST_SCOPE)
+            scope["client"] = ("10.0.0.2", 5555)
+            scope["_ga_transport_secret_validated"] = True
+            scope["headers"] = [(b"x-ghostship-client-ip", client_ip.encode())]
+            request = FakeRequest(
+                scope=scope,
+                form_data={"ga_api_key": "wrong", "csrf_token": "csrf"},
+                cookies={"gs_csrf": "csrf"},
+            )
+            response = await gate.handle_login_post(request)
+            return _status_of(await _collect_response(response))
+
+        for _ in range(5):
+            self.assertEqual(_run(login("198.51.100.23")), 401)
+        self.assertEqual(_run(login("198.51.100.23")), 429)
+        self.assertEqual(_run(login("198.51.100.24")), 401)
+
+    def test_trusted_proxy_xff_requires_a_valid_ip_and_falls_back_to_peer(self):
+        gate = self._gate(["10.0.0.0/8"])
+        self.assertEqual(
+            self._source(gate, "10.0.0.8", [("X-Forwarded-For", "198.51.100.7, 10.0.0.3")]),
+            "198.51.100.7",
+        )
+        self.assertEqual(self._source(gate, "10.0.0.8", [("X-Forwarded-For", "not-an-ip")]), "10.0.0.8")
+        self.assertEqual(self._source(gate, "10.0.0.8"), "10.0.0.8")
+        self.assertEqual(
+            self._source(gate, "203.0.113.8", [("X-Forwarded-For", "198.51.100.7")]),
+            "203.0.113.8",
+        )
+
+    def test_portal_malformed_identity_falls_back_to_peer(self):
+        gate = self._gate(["10.0.0.0/8"])
+        self.assertEqual(
+            self._source(gate, "10.0.0.8", [("X-Ghostship-Client-IP", "not-an-ip")], validated=True),
+            "10.0.0.8",
+        )
+
+
 class _GateScopeMixin:
     def _gate(self, external_url="https://dashboard.example:64057", api_key="testkey", portal_tls_mode="off"):
         try:

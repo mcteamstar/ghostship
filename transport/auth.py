@@ -297,6 +297,9 @@ class TransportSecretMiddleware(AsyncMiddlewareBase):
             await response(scope, receive, send)
             return
 
+        # Downstream dashboard auth may trust Portal-owned client metadata only
+        # after this outer gate has validated the shared secret.
+        scope["_ga_transport_secret_validated"] = True
         await self.app(scope, receive, send)
 
 

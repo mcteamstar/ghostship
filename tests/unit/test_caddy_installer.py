@@ -242,13 +242,21 @@ class TestMiscRoute:
         doc = _doc()
         assert "ga-transport-misc" in _route_ids(doc)
 
-    def test_misc_route_matches_health_and_dashboard(self) -> None:
+    def test_misc_route_matches_health_but_not_dashboard(self) -> None:
         doc = _doc()
         route = _find_route(doc, "ga-transport-misc")
         assert route is not None
         paths = route["match"][0]["path"]
         assert "/health" in paths
-        assert "/dashboard/*" in paths
+        assert "/dashboard/*" not in paths
+
+    def test_dashboard_route_replaces_portal_client_identity(self) -> None:
+        route = _find_route(_doc(), "ga-transport-dashboard")
+        assert route is not None
+        assert route["match"] == [{"path": ["/dashboard/*"]}]
+        headers = route["handle"][0]["headers"]["request"]["set"]
+        assert headers["X-Transport-Token"] == ["{file./run/secrets/ga-transport-secret}"]
+        assert headers["X-Ghostship-Client-IP"] == ["{http.request.remote.host}"]
 
     def test_misc_route_is_last(self) -> None:
         doc = _doc()

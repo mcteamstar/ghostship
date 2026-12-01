@@ -24,6 +24,7 @@ Dual-path import pattern (container flat layout vs. local dev package):
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import logging
 import re
 import secrets
@@ -38,11 +39,6 @@ try:
     import security as _security          # container: flat in /app
 except ModuleNotFoundError:
     from transport import security as _security  # local dev
-
-try:
-    from auth import _request_source      # container: flat in /app
-except ModuleNotFoundError:
-    from transport.auth import _request_source  # local dev
 
 
 # Keep the original logger name — operators grep "transport.server" and tests
@@ -182,6 +178,7 @@ class DashboardGate:
         port_range_size: int = 64,
         portal_domain: str = "",
         portal_tls_mode: str = "off",
+        trusted_proxy_networks: list | None = None,
     ) -> None:
         # Dashboard login is guarded by security.Throttle (brute-force
         # protection) and gs_session cookies are backed by
@@ -192,6 +189,7 @@ class DashboardGate:
         self._throttle = _security.Throttle(max_failures=5, window_secs=900)
         self._sessions = _security.SessionStore(lifetime_secs=session_ttl_secs)
         self._api_key = api_key
+        self._trusted_proxy_networks = tuple(trusted_proxy_networks or ())
         self._allowed_dashboard_hosts: set[str] = set()
         for candidate in (external_url, portal_domain):
             if not candidate:
@@ -232,6 +230,42 @@ class DashboardGate:
         # Guards all read-modify-write access to _port_crew, a mix of asyncio
         # and startup contexts.
         self._port_crew_lock = threading.Lock()
+
+    def _login_throttle_source(self, request: Request) -> str | None:
+        """Resolve the validated client identity for failed-key throttling."""
+        scope = request.scope
+        client = getattr(request, "client", None)
+        peer = getattr(client, "host", None) if client is not None else None
+        if peer is None:
+            scope_client = scope.get("client")
+            peer = scope_client[0] if isinstance(scope_client, (tuple, list)) and scope_client else None
+
+        portal_values = _scope_header_values(scope, "x-ghostship-client-ip")
+        if scope.get("_ga_transport_secret_validated") and portal_values:
+            if len(portal_values) != 1:
+                return peer
+            try:
+                return str(ipaddress.ip_address(portal_values[0].strip()))
+            except ValueError:
+                return peer
+
+        if peer is None:
+            return None
+        try:
+            peer_address = ipaddress.ip_address(peer)
+        except ValueError:
+            return peer
+        if not any(peer_address in network for network in self._trusted_proxy_networks):
+            return peer
+
+        forwarded_values = _scope_header_values(scope, "x-forwarded-for")
+        if len(forwarded_values) != 1:
+            return peer
+        forwarded = forwarded_values[0].split(",", 1)[0].strip()
+        try:
+            return str(ipaddress.ip_address(forwarded))
+        except ValueError:
+            return peer
 
     # ── Port registry ─────────────────────────────────────────────────────────
 
@@ -329,13 +363,10 @@ class DashboardGate:
             # No API key configured — dashboard login is only meaningful with one.
             return Response(status_code=401)
 
-        source = _request_source(request)
-        # The login throttle key must come from the actual ASGI connection IP
-        # (request.client.host), NOT X-Forwarded-For, which a client can spoof
-        # to evade or poison the brute-force lock (design D3).
-        # _request_source() prefers XFF and is retained only for audit context.
-        client = getattr(request, "client", None)
-        throttle_source = getattr(client, "host", None) if client is not None else None
+        # Portal identity is trusted only after the outer transport-secret gate
+        # validates its token. Other trusted proxies may provide a validated XFF
+        # client address; every other request falls back to its socket peer.
+        throttle_source = self._login_throttle_source(request)
         # Throttle brute-force attempts before touching the credential (avoids a
         # timing oracle on the reject path — see design D3).
         if self._throttle.is_locked(account="dashboard", source=throttle_source):

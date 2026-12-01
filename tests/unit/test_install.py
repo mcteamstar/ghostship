@@ -95,6 +95,9 @@ class TestInstallSecretWiring:
         assert "ga_require_secret_on_external_bind=_g(" in install_main_py_text
         assert '"GA_REQUIRE_SECRET_ON_EXTERNAL_BIND", "false"' in install_main_py_text
 
+    def test_trusted_proxy_cidr_passed_to_compose(self, install_main_py_text: str) -> None:
+        assert 'ga_trusted_proxy_cidr=_g("GA_TRUSTED_PROXY_CIDR")' in install_main_py_text
+
 
 class TestBindDocumentation:
     def test_readme_says_portal_defaults_to_loopback(self) -> None:
@@ -112,8 +115,12 @@ class TestBindDocumentation:
         assert "ASGI peer address falls within one of these ranges" in proxy_row
         assert "first address in the header is used" in proxy_row
         assert "When unset or empty" in proxy_row
+        assert "stock installer passes" in proxy_row
+        assert "Not passed through the stock installer" not in proxy_row
         rate_limiting = docs.split("## Rate limiting", 1)[1]
         assert "Only for a trusted peer" in rate_limiting
+        assert "every request-volume endpoint" in rate_limiting
+        assert "separate from the dashboard failed-key throttle" in rate_limiting
         assert "Configure only proxies that sanitize or overwrite" in rate_limiting
 
     def test_example_config_documents_api_key_states(self) -> None:

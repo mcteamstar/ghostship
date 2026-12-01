@@ -469,6 +469,7 @@ def main() -> None:
         ga_rate_limit_files=_g("GA_RATE_LIMIT_FILES", "60:60"),
         ga_rate_limit_crew_api=_g("GA_RATE_LIMIT_CREW_API", "120:60"),
         ga_rate_limit_dashboard_auth=_g("GA_RATE_LIMIT_DASHBOARD_AUTH", "600:60"),
+        ga_trusted_proxy_cidr=_g("GA_TRUSTED_PROXY_CIDR"),
         ga_dashboard_port_range_start=dashboard_start,
         ga_dashboard_default=_g("GA_DASHBOARD_DEFAULT", "false"),
         ga_dashboard_port_range_size=dashboard_size,
