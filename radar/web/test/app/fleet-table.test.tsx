@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../src/App";
-import { crew, fleet, htmlResponse, jsonResponse, routeFetch } from "../support/fixtures";
+import { crew, fleet, htmlResponse, jsonResponse, mailActivity, routeFetch } from "../support/fixtures";
 
 const FLEET_URL = "/api/crews";
 
@@ -285,7 +285,9 @@ describe("fleet table ordering and sections (4.2)", () => {
     expect(container.querySelector('tr[data-crew-id="unlinked"] a')).toBeNull();
   });
 
-  it("shows the count of active agent tasks on the crew", async () => {
+  it("shows retained sent-mail activity instead of a fleet-level active-task count", async () => {
+    const buckets = Array(60).fill(0) as number[];
+    buckets[59] = 1;
     routeFetch({
       [FLEET_URL]: () =>
         jsonResponse(fleet([
@@ -297,10 +299,15 @@ describe("fleet table ordering and sections (4.2)", () => {
             ],
           }),
         ])),
+      "/api/crews/mail-activity": () => jsonResponse(mailActivity([{
+        crew_id: "busy", available: true, retained_total: 7, buckets,
+      }])),
     });
     const { container } = render(<App />);
     await screen.findByText(/Refreshed at:/);
-    expect(container.querySelector('tr[data-crew-id="busy"] [data-label="Active tasks"]')).toHaveTextContent(/^1$/);
+    expect(container.querySelector('tr[data-crew-id="busy"] [data-label="Sent mail"]'))
+      .toHaveTextContent("Retained 7 · 1 in last hour");
+    expect(container.querySelector('tr[data-crew-id="busy"] [data-label="Active tasks"]')).toBeNull();
   });
 
   it("shows the crew filter only above eight crews and narrows rows by crew ID and comp", async () => {

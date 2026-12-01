@@ -8,16 +8,42 @@ import { CopyButton } from "./components/CopyButton";
 import { FleetFilter } from "./components/FleetFilter";
 import { FleetSummary } from "./components/FleetSummary";
 import { LogoutControl } from "./components/LogoutControl";
+import { MailActivityDisplay } from "./components/MailActivityDisplay";
 import { StatusBar } from "./components/StatusBar";
 import { Timestamp } from "./components/Timestamp";
 import { CrewInspector, type DetailView } from "./components/CrewInspector";
 import { Dashboard } from "./components/DashboardLink";
-import { activeAgents, captainIsStale, crewComp, matchesFilter, showsGatewayWarning } from "./fleet/crewState";
+import { captainIsStale, crewComp, matchesFilter, showsGatewayWarning } from "./fleet/crewState";
 import { orderFleet, type SortDir } from "./fleet/order";
 import { useFleet, type FleetFetcher } from "./fleet/useFleet";
+import { useMailActivity, type MailActivityState } from "./fleet/useMailActivity";
 
 const filters = ["All", "Active", "Asleep", "Needs attention"] as const;
 type Filter = typeof filters[number];
+
+function MailActivityFreshness({ activity }: { activity: MailActivityState }) {
+  const lastSuccess = activity.lastSuccessAt === null ? null : new Date(activity.lastSuccessAt);
+  const time = lastSuccess?.toLocaleTimeString();
+
+  if (!activity.data) {
+    return <p className="mail-activity-freshness" role="status">
+      {activity.error ? "Mail activity unavailable." : "Loading mail activity…"}
+    </p>;
+  }
+  if (activity.error) {
+    return <p className="mail-activity-freshness error" role="status">
+      Could not refresh mail activity. Showing the last successful snapshot from {time}.
+    </p>;
+  }
+  if (activity.pending) {
+    return <p className="mail-activity-freshness" role="status">
+      Refreshing mail activity… Last successful snapshot: {time}.
+    </p>;
+  }
+  return <p className="mail-activity-freshness">
+    Mail activity refreshed at <time dateTime={lastSuccess?.toISOString()}>{time}</time>
+  </p>;
+}
 
 function matchesStatus(crew: Crew, filter: Filter) {
   if (filter === "All") return true;
@@ -47,7 +73,9 @@ export function App({ fetcher = fetchFleet, navigate = browserNavigate }: {
   const [view, setView] = useState<DetailView>("Messages");
   const [focusHeading, setFocusHeading] = useState(false);
   const fleet = useFleet(selected ? 1 : 0, fetcher);
+  const mailActivity = useMailActivity();
   const crews = fleet.data?.crews ?? [];
+  const mailActivityByCrew = new Map(mailActivity.data?.crews.map(summary => [summary.crew_id, summary] as const) ?? []);
   const previousSelection = useRef<string | null>(null);
   const recoveryRedirected = useRef(false);
   const listScroll = useRef(0);
@@ -147,6 +175,7 @@ export function App({ fetcher = fetchFleet, navigate = browserNavigate }: {
         {fleet.data && <FleetSummary data={fleet.data} />}
         <StatusBar fleet={fleet} />
         <LogoutControl />
+        <MailActivityFreshness activity={mailActivity} />
       </header>
       {notice && <p className="radar-notice" role="status">{notice}</p>}
       <div className={active ? "radar-workspace has-crew" : "radar-workspace"}>
@@ -210,7 +239,9 @@ export function App({ fetcher = fetchFleet, navigate = browserNavigate }: {
                         {signals(crew, group.showStatus)}
                       </span>}
                       <span>{crewComp(crew)} · {crew.acp_backend || "kiro"}</span>
-                      <span>{activeAgents(crew.agents).length} active · Last task <Timestamp iso={crew.last_task_at} /></span>
+                      <MailActivityDisplay activity={mailActivityByCrew.get(crew.crew_id)}
+                        loading={!mailActivity.data && mailActivity.pending} />
+                      <span>Last task <Timestamp iso={crew.last_task_at} /></span>
                     </button>
                     <div className="crew-card-actions">{actions(crew)}</div>
                   </li>)}
@@ -220,7 +251,7 @@ export function App({ fetcher = fetchFleet, navigate = browserNavigate }: {
               <thead><tr>
                 <th scope="col">Crew</th>
                 {showSignalsColumn && <th scope="col">Status</th>}
-                <th scope="col" className="fleet-task-col">Active tasks</th>
+                <th scope="col" className="fleet-mail-col">Sent mail</th>
                 <th scope="col" className="fleet-time-col" aria-sort={sort === "desc" ? "descending" : sort === "asc" ? "ascending" : "none"}>
                   Last task
                 </th>
@@ -231,7 +262,6 @@ export function App({ fetcher = fetchFleet, navigate = browserNavigate }: {
                   <h3 id={`fleet-group-${group.label}`}>{group.label} <span>{group.crews.length}</span></h3>
                 </td></tr>
                 {group.crews.map(crew => {
-                  const taskCount = activeAgents(crew.agents).length;
                   return <tr key={crew.crew_id} data-crew-id={crew.crew_id}
                     className={crew.crew_id === selected ? "data-row selected" : "data-row"}
                     onClick={() => { if (!window.getSelection()?.toString()) toggleCrew(crew); }}>
@@ -241,12 +271,14 @@ export function App({ fetcher = fetchFleet, navigate = browserNavigate }: {
                         <span className="crew-id">{crew.crew_id}</span><ChevronRight aria-hidden="true" size={14} />
                       </button>
                       <small>{crewComp(crew)} · {crew.acp_backend || "kiro"}
-                        {!!taskCount && <span className="compact-task-count"> · {taskCount} active</span>}
                         {crew.last_task_at && <span className="compact-last-task"> · Last task <Timestamp iso={crew.last_task_at} /></span>}
                       </small>
                     </td>
                     {showSignalsColumn && <td data-label="Status"><div className="crew-state">{signals(crew, group.showStatus)}</div></td>}
-                    <td className="fleet-task-col" data-label="Active tasks">{taskCount}</td>
+                    <td className="fleet-mail-col" data-label="Sent mail">
+                      <MailActivityDisplay activity={mailActivityByCrew.get(crew.crew_id)}
+                        loading={!mailActivity.data && mailActivity.pending} />
+                    </td>
                     <td className="fleet-time-col" data-label="Last task"><Timestamp iso={crew.last_task_at} /></td>
                     <td className="fleet-actions-col">{actions(crew)}</td>
                   </tr>;

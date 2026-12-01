@@ -49,6 +49,25 @@ export interface MailSubjectsPayload {
   mailboxes: Record<string, string[]>;
 }
 
+export type MailActivityCrew =
+  | {
+      crew_id: string;
+      available: true;
+      retained_total: number;
+      buckets: number[];
+    }
+  | {
+      crew_id: string;
+      available: false;
+    };
+
+export interface MailActivityPayload {
+  window_start: string;
+  window_end: string;
+  bucket_seconds: 60;
+  crews: MailActivityCrew[];
+}
+
 /** The six persona agents that get an accent colour on task cards. */
 export const PERSONA_AGENTS = ["ghost", "spectre", "banshee", "wraith", "reaper", "raven"] as const;
 export type PersonaAgent = (typeof PERSONA_AGENTS)[number];

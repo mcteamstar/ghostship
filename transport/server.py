@@ -1656,6 +1656,78 @@ async def _handle_internal_crews_get(request: Request) -> Response:
     return JSONResponse(payload)
 
 
+async def _handle_internal_crew_mail_activity_get(request: Request) -> Response:
+    """GET /internal/crews/mail-activity — aggregate retained crew mail.
+
+    This transport-secret-only endpoint is independent of the registry-only
+    ``GET /internal/crews`` poll. Each crew is summarized from bounded,
+    read-only mailbox archives; a failed read makes only that crew unavailable.
+    """
+    from starlette.concurrency import run_in_threadpool
+
+    try:
+        try:
+            from podman import _get_podman  # container: flat /app/
+            from mail_activity import BUCKET_COUNT, WINDOW_SECONDS, read_crew_mail_activity
+        except ModuleNotFoundError:
+            from transport.podman import _get_podman  # local dev
+            from transport.mail_activity import BUCKET_COUNT, WINDOW_SECONDS, read_crew_mail_activity
+
+        with registry:
+            crews = dict(registry._reg.get("crews", {}))
+    except Exception as exc:
+        logger.error("_handle_internal_crew_mail_activity_get: registry error: %s", exc)
+        return JSONResponse({"error": "mail activity unavailable"}, status_code=500)
+
+    try:
+        podman = _get_podman()
+    except Exception as exc:
+        logger.warning("Mail activity Podman client unavailable: %s", exc)
+        podman = None
+
+    window_end = datetime.now(timezone.utc)
+
+    def _summarize_crews() -> list[dict[str, Any]]:
+        summaries: list[dict[str, Any]] = []
+        for crew_id, info in crews.items():
+            try:
+                if podman is None:
+                    raise RuntimeError("Podman client unavailable")
+                summary = read_crew_mail_activity(
+                    podman,
+                    info.get("container", ""),
+                    window_end=window_end,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Mail activity unavailable for crew %s: %s", crew_id, exc,
+                )
+                summaries.append({"crew_id": crew_id, "available": False})
+                continue
+            summaries.append({
+                "crew_id": crew_id,
+                "available": True,
+                "retained_total": summary["retained_total"],
+                "buckets": summary["buckets"],
+            })
+        return summaries
+
+    crews_summary = await run_in_threadpool(_summarize_crews)
+    window_start = datetime.fromtimestamp(
+        window_end.timestamp() - WINDOW_SECONDS, timezone.utc,
+    )
+
+    def _iso_z(value: datetime) -> str:
+        return value.isoformat().replace("+00:00", "Z")
+
+    return JSONResponse({
+        "window_start": _iso_z(window_start),
+        "window_end": _iso_z(window_end),
+        "bucket_seconds": WINDOW_SECONDS // BUCKET_COUNT,
+        "crews": crews_summary,
+    })
+
+
 async def _handle_internal_crew_agents_get(request: Request) -> Response:
     """GET /internal/crews/{crew_id}/agents — on-demand task list for one crew (TRN-304).
 
@@ -2051,6 +2123,7 @@ if __name__ == "__main__":
         # Internal portside fleet data endpoint (TRN-286) — transport-secret-only,
         # no bearer key required. Consumed by ga-radar.
         ("GET",  "/internal/crews"): _handle_internal_crews_get,
+        ("GET",  "/internal/crews/mail-activity"): _handle_internal_crew_mail_activity_get,
         # Per-crew on-demand agents endpoint (TRN-304) — transport-secret-only.
         ("GET",  "/internal/crews/*/agents"): _handle_internal_crew_agents_get,
         # Per-crew mailbox subjects for Radar (TRN-370) — transport-secret-only.
@@ -2114,6 +2187,7 @@ if __name__ == "__main__":
             # Internal portside fleet data endpoint (TRN-286) — transport-secret-only,
             # no bearer key required. Consumed by ga-radar on ga-portside.
             ("GET",  "/internal/crews"): _handle_internal_crews_get,
+            ("GET",  "/internal/crews/mail-activity"): _handle_internal_crew_mail_activity_get,
             # Per-crew on-demand agents endpoint (TRN-304) — transport-secret-only.
             ("GET",  "/internal/crews/*/agents"): _handle_internal_crew_agents_get,
             # Per-crew mailbox subjects for Radar (TRN-370) — transport-secret-only.

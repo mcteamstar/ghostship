@@ -39,7 +39,7 @@ DOCUMENTED_WORDING = (
     "Mailbox history unavailable.",
     "Session expired, sign in again",
     "Free memory",
-    "Capacity",
+    "Active",
 )
 
 # The same wording as the React source draws it. The running and finished counts are
@@ -57,7 +57,7 @@ UI_WORDING = (
     "Mailbox history unavailable.",
     "Session expired, sign in again",
     "Free memory",
-    "Capacity",
+    "Active",
 )
 
 
@@ -80,6 +80,21 @@ def test_documented_breakpoint_is_the_stylesheet_breakpoint() -> None:
 def test_documented_themes_follow_the_system_preference() -> None:
     assert "system colour preference" in _RADAR_MD
     assert "@media (prefers-color-scheme: dark)" in _CSS
+
+
+def test_fleet_mail_activity_docs_match_the_api_routes_and_response_fields() -> None:
+    radar_server = (_REPO / "radar" / "server.py").read_text(encoding="utf-8")
+    transport_server = (_REPO / "transport" / "server.py").read_text(encoding="utf-8")
+    assert "GET /api/crews/mail-activity" in _RADAR_MD
+    assert 'Route("/api/crews/mail-activity", api_crew_mail_activity)' in radar_server
+    assert '"/internal/crews/mail-activity"' in transport_server
+    for field in (
+        "window_start", "window_end", "bucket_seconds", "crews", "crew_id",
+        "available", "retained_total", "buckets",
+    ):
+        assert f'"{field}"' in _RADAR_MD
+        assert field in transport_server
+    assert "60 integer values" in _RADAR_MD
 
 
 def test_documented_filter_is_always_shown() -> None:

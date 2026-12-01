@@ -423,6 +423,8 @@ body { padding: 0; }
 .radar-header .status-bar:has(.error) { border-color: var(--color-border); }
 .radar-header .radar-logout { margin-inline-start: auto; }
 .radar-header .radar-logout [role="status"] { max-width: 22rem; color: var(--color-error); font-size: .75rem; }
+.mail-activity-freshness { margin: 0; color: var(--color-muted); font-size: .72rem; }
+.mail-activity-freshness.error { color: var(--color-warn); }
 .radar-notice { margin: 0; padding: .5rem var(--workspace-gutter); }
 .radar-fleet, .radar-inspector { min-width: 0; }
 .radar-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
@@ -501,7 +503,7 @@ body { padding: 0; }
 .radar-list th:last-child { border-start-end-radius: var(--radius); }
 .radar-list .fleet-actions-col { text-align: end; width: 1%; }
 .fleet-actions-col .radar-controls { flex-wrap: nowrap; justify-content: flex-end; }
-.radar-list .fleet-task-col { text-align: end; width: 1%; font-variant-numeric: tabular-nums; }
+.radar-list .fleet-mail-col { min-width: 11rem; max-width: 18rem; }
 .radar-list .fleet-time-col { text-align: end; width: 1%; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .radar-list td { font-size: .84rem; }
 .radar-list small { display: block; color: var(--color-muted); margin-block-start: .1rem; }
@@ -526,7 +528,16 @@ body { padding: 0; }
 .badge-stopped { background: var(--color-unknown-bg); color: var(--color-unknown); }
 .crew-state, .crew-card-state { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
 .crew-state .captain-badge, .crew-card-state .captain-badge, .inspector-state .captain-badge { margin: 0; }
-.compact-task-count, .compact-last-task { display: none; }
+.compact-last-task { display: none; }
+
+.mail-activity { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .45rem; min-width: 0; }
+.mail-activity-copy { min-width: 0; font-size: .76rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.mail-activity-sparkline { display: block; width: min(100%, 4.5rem); height: 1.15rem; color: var(--color-link); overflow: visible; }
+.mail-activity-sparkline polyline {
+  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round;
+  stroke-linejoin: round; vector-effect: non-scaling-stroke;
+}
+.mail-activity-unavailable { color: var(--color-warn); font-size: .76rem; overflow-wrap: anywhere; }
 
 .radar-cards {
   list-style: none; padding: 0; margin: .45rem 0 0; display: grid; gap: .65rem;
@@ -691,8 +702,7 @@ body { padding: 0; }
   .compact-last-task { display: inline; }
 }
 @container (max-width: 639px) {
-  .radar-list .fleet-task-col { display: none; }
-  .compact-task-count { display: inline; }
+  .radar-list .fleet-mail-col { min-width: 0; }
 }
 @container (max-width: 479px) {
   .radar-list, .radar-list tbody { display: block; }
@@ -706,6 +716,12 @@ body { padding: 0; }
   .radar-list tbody:last-child .data-row:last-child { border-bottom: 0; }
   .radar-list .data-row td { display: block; padding: 0; min-width: 0; border: 0; }
   .radar-list .data-row td:first-child { grid-column: 1; }
-  .radar-list .data-row .fleet-task-col, .radar-list .data-row .fleet-time-col { display: none; }
-  .radar-list .data-row .fleet-actions-col { grid-column: 2; grid-row: 1 / span 2; width: auto; }
+  .radar-list .data-row .fleet-time-col { display: none; }
+  .radar-list .data-row .fleet-mail-col { grid-column: 1 / -1; }
+  .radar-list .data-row .fleet-actions-col { grid-column: 2; grid-row: 1 / span 3; width: auto; }
+  .radar-list .data-row td[data-label]::before {
+    content: attr(data-label); display: block; margin-block-end: .1rem;
+    font-size: .68rem; font-weight: 600; letter-spacing: .05em; text-transform: uppercase;
+    color: var(--color-muted);
+  }
 }

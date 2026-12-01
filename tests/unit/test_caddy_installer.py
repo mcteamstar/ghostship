@@ -328,6 +328,34 @@ class TestRadarMailSubjectsRoute:
 
 
 # ---------------------------------------------------------------------------
+# Radar fleet mail-activity route (TRN-385)
+# ---------------------------------------------------------------------------
+
+class TestRadarMailActivityRoute:
+    """GET /api/crews/mail-activity stays behind Portal forward-auth."""
+
+    MAIL_PATH = "/api/crews/mail-activity"
+
+    def test_gated_route_matches_mail_activity_path(self) -> None:
+        import fnmatch
+        doc = _doc(ga_api_key="secret")
+        route = _find_route(doc, "ga-radar")
+        assert route is not None
+        patterns = route["match"][0]["path"]
+        assert any(fnmatch.fnmatchcase(self.MAIL_PATH, pattern) for pattern in patterns)
+        assert route["handle"][0]["rewrite"]["uri"] == "/dashboard/auth"
+        assert route["handle"][1]["upstreams"] == [{"dial": "ga-radar:8080"}]
+
+    def test_open_access_route_also_matches_mail_activity_path(self) -> None:
+        import fnmatch
+        doc = _doc(ga_api_key="")
+        route = _find_route(doc, "ga-radar")
+        assert route is not None
+        patterns = route["match"][0]["path"]
+        assert any(fnmatch.fnmatchcase(self.MAIL_PATH, pattern) for pattern in patterns)
+
+
+# ---------------------------------------------------------------------------
 # Radar auth-refresh route (TRN-367): the POST stays behind the session gate
 # ---------------------------------------------------------------------------
 

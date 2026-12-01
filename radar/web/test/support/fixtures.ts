@@ -1,5 +1,5 @@
 import { vi, type Mock } from "vitest";
-import type { Crew, FleetPayload, MailSubjectsPayload } from "../../src/api/types";
+import type { Crew, FleetPayload, MailActivityCrew, MailActivityPayload, MailSubjectsPayload } from "../../src/api/types";
 import { MAILBOX_ORDER } from "../../src/api/types";
 
 /** A running crew with the fields the fleet payload always carries. */
@@ -29,6 +29,15 @@ export function fleet(crews: Crew[], overrides: Partial<FleetPayload> = {}): Fle
     max_active_crews: 3,
     host_memory_available_gb: 4.1,
     ...overrides,
+  };
+}
+
+export function mailActivity(crews: MailActivityCrew[] = []): MailActivityPayload {
+  return {
+    window_start: "2026-11-20T10:00:00Z",
+    window_end: "2026-11-20T11:00:00Z",
+    bucket_seconds: 60,
+    crews,
   };
 }
 
@@ -79,6 +88,12 @@ export function routeFetch(routes: Record<string, Route>): Mock {
   // that sets its own route for these URLs overrides the default.
   const defaults: Record<string, Route> = {
     "/api/crews/alpha/agents": () => jsonResponse({ agents: [] }),
+    "/api/crews/mail-activity": () => jsonResponse(mailActivity([{
+      crew_id: "alpha",
+      available: true,
+      retained_total: 0,
+      buckets: Array(60).fill(0),
+    }])),
   };
   const table = { ...defaults, ...routes };
   const mock = vi.fn(async (url: string, init: RequestInit = {}) => {

@@ -102,6 +102,29 @@ async def api_crews(request: Request) -> Response:
     )
 
 
+async def api_crew_mail_activity(request: Request) -> Response:
+    """GET /api/crews/mail-activity — proxy the fleet activity summary.
+
+    Portal sessions are enforced by the Caddy route in front of Radar. The
+    transport secret is added here, and all upstream failures become one safe
+    unavailable response so an empty or partial fleet is never implied.
+    """
+    url = f"{TRANSPORT_URL}/internal/crews/mail-activity"
+    headers = {"X-Transport-Token": _TRANSPORT_SECRET}
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(url, headers=headers)
+    except httpx.RequestError as exc:
+        logger.error("Transport unreachable for mail activity (%s)", type(exc).__name__)
+        return JSONResponse({"error": "mail activity unavailable"}, status_code=502)
+
+    if resp.status_code != 200:
+        logger.error("Transport returned %d for fleet mail activity", resp.status_code)
+        return JSONResponse({"error": "mail activity unavailable"}, status_code=502)
+
+    return Response(content=resp.content, status_code=200, media_type="application/json")
+
+
 async def api_crew_agents(request: Request) -> Response:
     """GET /api/crews/{crew_id}/agents — proxy to ga-transport per-crew agents endpoint (TRN-304).
 
@@ -337,6 +360,7 @@ def build_app(static_dir: Path) -> Starlette:
         routes=[
             Route("/health", health),
             Route("/api/crews", api_crews),
+            Route("/api/crews/mail-activity", api_crew_mail_activity),
             Route("/api/crews/{crew_id}/agents", api_crew_agents),
             Route("/api/crews/{crew_id}/mail-subjects", api_crew_mail_subjects),
             Route("/api/crews/{crew_id}/mail-history", api_crew_mail_history),

@@ -17,7 +17,7 @@ Use **Logout** in the top-right of Radar to forget the saved key and revoke the 
 
 ## Fleet and crew views
 
-The sidebar opens Fleet. The Ghost Academy header shows running and stopped totals, available capacity and memory when reported, and the last successful refresh. `Capacity` and `Free memory` are omitted if the fleet does not report them. Radar follows the system colour preference.
+The sidebar opens Fleet. The Ghost Academy header shows running and stopped totals, the maximum capacity when available, free memory when reported, and the last successful refresh. The `Active` count remains visible without a capacity limit; `Free memory` is omitted if the fleet does not report it. Radar follows the system colour preference.
 
 Search stays visible whenever the fleet is shown. With zero matches Radar shows `No crews match filter.` and offers to clear filters. Below 640 px, List uses stacked rows.
 
@@ -75,6 +75,35 @@ Response shape:
 `comp` is canonical. During the rollback window, `composition` is an equal-value compatibility alias; clients should read `comp` first and use `composition` as a fallback.
 
 `captain` is `null` when no Captain schedule exists for that crew.
+
+## Fleet mail activity
+
+Radar refreshes `GET /api/crews/mail-activity` independently every 60 seconds. The route is behind the same Portal `gs_session` as the rest of the browser API; Radar forwards it to Transport's `GET /internal/crews/mail-activity` using `X-Transport-Token`. Neither endpoint returns message identifiers, sender addresses, subjects, or bodies.
+
+The response contains a shared one-hour window and one result for every registered crew. The bucket list below is shortened for readability; each available crew always has 60 integer values:
+
+```json
+{
+  "window_start": "2026-10-29T11:35:00Z",
+  "window_end": "2026-10-29T12:35:00Z",
+  "bucket_seconds": 60,
+  "crews": [
+    {
+      "crew_id": "my-crew",
+      "available": true,
+      "retained_total": 42,
+      "buckets": [0, 1, 0]
+    },
+    { "crew_id": "sleeping-crew", "available": false }
+  ]
+}
+```
+
+`retained_total` counts each retained, valid crew-sent `Message-ID` once across recipient mailboxes. It is a retained-mail count, not a permanent lifetime counter; deleting older mail lowers it. Messages from `admiral@localhost` are excluded. Each of the 60 `buckets` counts messages by the Maildir delivery time in the one-hour window (`window_start` inclusive and `window_end` exclusive). Radar displays the bucket sum as the last-hour total and plots its cumulative sparkline. An unavailable crew has no total or buckets, so the UI never treats a failed read as zero.
+
+```bash
+curl -b gs_session=<token> https://your-host/api/crews/mail-activity | jq
+```
 
 ## Mailbox history
 

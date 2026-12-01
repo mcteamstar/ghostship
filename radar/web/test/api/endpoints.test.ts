@@ -3,12 +3,14 @@ import {
   agentsUrl,
   fetchAgents,
   fetchFleet,
+  fetchMailActivity,
   fetchMailSubjects,
+  MAIL_ACTIVITY_URL,
   mailSubjectsUrl,
   refreshAuthUrl,
 } from "../../src/api/endpoints";
 import { RequestError } from "../../src/api/request";
-import { isFleetPayload, isMailSubjectsPayload } from "../../src/api/guards";
+import { isFleetPayload, isMailActivityPayload, isMailSubjectsPayload } from "../../src/api/guards";
 import { MAILBOX_ORDER } from "../../src/api/types";
 
 function json(body: unknown, status = 200): Response {
@@ -26,6 +28,7 @@ describe("endpoint URLs", () => {
     expect(agentsUrl("we ird/id")).toBe("/api/crews/we%20ird%2Fid/agents");
     expect(mailSubjectsUrl("alpha")).toBe("/api/crews/alpha/mail-subjects");
     expect(refreshAuthUrl("alpha")).toBe("/api/crews/alpha/auth/refresh");
+    expect(MAIL_ACTIVITY_URL).toBe("/api/crews/mail-activity");
   });
 });
 
@@ -49,6 +52,20 @@ describe("payload guards", () => {
     expect(isMailSubjectsPayload({ mailboxes: fullMailboxes({ ghost: [42] }) })).toBe(false);
     expect(isMailSubjectsPayload({ mailboxes: fullMailboxes({ ghost: "hi" }) })).toBe(false);
     expect(isMailSubjectsPayload({ error: "x" })).toBe(false);
+  });
+
+  it("requires a complete activity window and 60 nonnegative buckets for available crews", () => {
+    const payload = {
+      window_start: "2026-11-20T10:00:00Z",
+      window_end: "2026-11-20T11:00:00Z",
+      bucket_seconds: 60,
+      crews: [{ crew_id: "alpha", available: true, retained_total: 2, buckets: Array(60).fill(0) }],
+    };
+    expect(isMailActivityPayload(payload)).toBe(true);
+    expect(isMailActivityPayload({ ...payload, crews: [{ crew_id: "alpha", available: false }] })).toBe(true);
+    expect(isMailActivityPayload({ ...payload, bucket_seconds: 30 })).toBe(false);
+    expect(isMailActivityPayload({ ...payload, crews: [{ ...payload.crews[0], buckets: [0] }] })).toBe(false);
+    expect(isMailActivityPayload({ ...payload, crews: [{ ...payload.crews[0], retained_total: -1 }] })).toBe(false);
   });
 });
 
@@ -82,6 +99,23 @@ describe("typed fetchers", () => {
   it("fails agents of the wrong shape instead of showing them as empty", async () => {
     fetchMock.mockResolvedValueOnce(json({ tasks: [] }));
     await expect(fetchAgents("alpha")).rejects.toThrow("Unexpected agents response");
+  });
+
+  it("fetches the mail activity snapshot from the Radar API", async () => {
+    const payload = {
+      window_start: "2026-11-20T10:00:00Z",
+      window_end: "2026-11-20T11:00:00Z",
+      bucket_seconds: 60,
+      crews: [{ crew_id: "alpha", available: false }],
+    };
+    fetchMock.mockResolvedValue(json(payload));
+    await expect(fetchMailActivity()).resolves.toEqual(payload);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(MAIL_ACTIVITY_URL);
+  });
+
+  it("rejects a malformed activity response instead of interpreting it as zero", async () => {
+    fetchMock.mockResolvedValue(json({ crews: [] }));
+    await expect(fetchMailActivity()).rejects.toThrow("Unexpected mail activity response");
   });
 
   it("fails a partial mailbox payload rather than showing partial data", async () => {
