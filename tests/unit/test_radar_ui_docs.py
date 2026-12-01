@@ -14,6 +14,8 @@ _RADAR_MD = (_REPO / "docs" / "radar.md").read_text(encoding="utf-8")
 _UI = _REPO / "radar" / "web" / "src"
 _CSS = (_UI / "styles" / "radar.css").read_text(encoding="utf-8")
 _REQUEST_TS = (_UI / "api" / "request.ts").read_text(encoding="utf-8")
+_LOGIN_PAGE = (_REPO / "transport" / "dashboard.py").read_text(encoding="utf-8")
+_LOGOUT_UI = (_UI / "components" / "LogoutControl.tsx").read_text(encoding="utf-8")
 
 
 def _ui_source() -> str:
@@ -94,6 +96,25 @@ def test_session_expiry_is_documented_as_the_request_wrapper_classifies_it() -> 
     assert "other non-JSON responses show a request failure" in _RADAR_MD
     assert 'contentType.includes("text/html")' in _REQUEST_TS
     assert 'new RequestError("http-error", "Non-JSON response"' in _REQUEST_TS
+
+
+def test_remembered_login_documentation_matches_the_standalone_login_page() -> None:
+    assert "origin-scoped local storage" in _RADAR_MD
+    assert "manual sign-in still works" in _RADAR_MD
+    assert "localStorage.getItem(STORAGE_KEY)" in _LOGIN_PAGE
+    assert "fetch('/dashboard/login'" in _LOGIN_PAGE
+    assert "r.status === 401" in _LOGIN_PAGE
+    assert "r.status === 429" in _LOGIN_PAGE
+
+
+def test_logout_documentation_matches_the_header_control() -> None:
+    assert "Use **Logout** in the top-right of Radar" in _RADAR_MD
+    assert "clears the local key before calling" in _RADAR_MD
+    assert "revocation was not confirmed" in _RADAR_MD
+    assert "fetch(\"/dashboard/logout\"" in _LOGOUT_UI
+    assert "clearRememberedApiKey()" in _LOGOUT_UI
+    assert "Logout could not be confirmed" in _LOGOUT_UI
+    assert "Retry logout" in _LOGOUT_UI
 
 
 def test_scheduled_jobs_section_is_gone_from_the_docs_and_the_ui() -> None:

@@ -2,10 +2,12 @@ import { ChevronRight, LayoutGrid, LayoutList, Radar, TriangleAlert } from "luci
 import { useEffect, useRef, useState } from "react";
 import { fetchFleet } from "./api/endpoints";
 import type { Crew } from "./api/types";
+import { SESSION_EXPIRED_EVENT, redirectToLoginForRememberedKey } from "./auth/rememberedKey";
 import { CaptainBadge, StatusBadge } from "./components/Badges";
 import { CopyButton } from "./components/CopyButton";
 import { FleetFilter } from "./components/FleetFilter";
 import { FleetSummary } from "./components/FleetSummary";
+import { LogoutControl } from "./components/LogoutControl";
 import { StatusBar } from "./components/StatusBar";
 import { Timestamp } from "./components/Timestamp";
 import { CrewInspector, type DetailView } from "./components/CrewInspector";
@@ -28,7 +30,14 @@ function selectedFromHash() {
   return /^#crew=([a-z0-9-]+)$/.exec(window.location.hash)?.[1] ?? null;
 }
 
-export function App({ fetcher = fetchFleet }: { fetcher?: FleetFetcher }) {
+function browserNavigate(url: string) {
+  window.location.href = url;
+}
+
+export function App({ fetcher = fetchFleet, navigate = browserNavigate }: {
+  fetcher?: FleetFetcher;
+  navigate?: (url: string) => void;
+}) {
   const [selected, setSelected] = useState(selectedFromHash);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Filter>("All");
@@ -40,6 +49,7 @@ export function App({ fetcher = fetchFleet }: { fetcher?: FleetFetcher }) {
   const fleet = useFleet(selected ? 1 : 0, fetcher);
   const crews = fleet.data?.crews ?? [];
   const previousSelection = useRef<string | null>(null);
+  const recoveryRedirected = useRef(false);
   const listScroll = useRef(0);
   const list = useRef<HTMLDivElement>(null);
 
@@ -48,6 +58,17 @@ export function App({ fetcher = fetchFleet }: { fetcher?: FleetFetcher }) {
     window.addEventListener("hashchange", sync);
     return () => window.removeEventListener("hashchange", sync);
   }, []);
+
+  useEffect(() => {
+    const recoverSession = () => {
+      if (recoveryRedirected.current) return;
+      if (redirectToLoginForRememberedKey(window.location, navigate)) {
+        recoveryRedirected.current = true;
+      }
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, recoverSession);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, recoverSession);
+  }, [navigate]);
 
   useEffect(() => {
     if (!fleet.data) return;
@@ -125,6 +146,7 @@ export function App({ fetcher = fetchFleet }: { fetcher?: FleetFetcher }) {
         <h1><Radar size={22} aria-hidden="true" />Ghostship Radar</h1>
         {fleet.data && <FleetSummary data={fleet.data} />}
         <StatusBar fleet={fleet} />
+        <LogoutControl />
       </header>
       {notice && <p className="radar-notice" role="status">{notice}</p>}
       <div className={active ? "radar-workspace has-crew" : "radar-workspace"}>

@@ -4,6 +4,8 @@
 // network failed before any response arrived. A request that never finishes is
 // timed out, so a crew section cannot wait forever.
 
+import { signalSessionExpired } from "../auth/rememberedKey";
+
 export type RequestErrorKind =
   | "session-expired"
   | "transport-unreachable"
@@ -88,6 +90,7 @@ export class RequestGuard {
  */
 export async function readJsonResponse<T>(response: Response, guard?: RequestGuard): Promise<T> {
   if (response.type === "opaqueredirect" || response.redirected) {
+    signalSessionExpired();
     throw new RequestError("session-expired", "Session expired", null);
   }
   if (TRANSPORT_UNREACHABLE_STATUSES.has(response.status)) {
@@ -98,6 +101,7 @@ export async function readJsonResponse<T>(response: Response, guard?: RequestGua
   }
   const contentType = response.headers.get("content-type") ?? "";
   if (contentType.includes("text/html")) {
+    signalSessionExpired();
     throw new RequestError("session-expired", "Session expired", response.status);
   }
   if (!contentType.includes("application/json")) {

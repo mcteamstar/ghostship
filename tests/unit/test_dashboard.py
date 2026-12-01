@@ -26,7 +26,10 @@ Dual-import shim (container flat layout vs. local dev package):
 from __future__ import annotations
 
 import asyncio
+import json
 import re
+import shutil
+import subprocess
 import unittest
 
 
@@ -66,6 +69,14 @@ def _set_cookie_of(messages):
     return ""
 
 
+def _body_of(messages):
+    return b"".join(
+        msg.get("body", b"")
+        for msg in messages
+        if msg.get("type") == "http.response.body"
+    )
+
+
 _HTTP_SCOPE = {
     "type": "http",
     "method": "GET",
@@ -83,6 +94,72 @@ _POST_SCOPE = {
     "scheme": "http",
     "query_string": b"",
 }
+
+
+_LOGIN_SCRIPT_HARNESS = r"""
+const vm = require("node:vm");
+const fs = require("node:fs");
+const input = JSON.parse(fs.readFileSync(0, "utf8"));
+const listeners = {};
+function element() {
+  return {
+    value: "", textContent: "", hidden: false, disabled: false, type: "password",
+    classList: { add() {}, remove() {} },
+    addEventListener(name, callback) { listeners[name] = callback; },
+    setAttribute() {},
+  };
+}
+const elements = Object.fromEntries(["f", "err", "k", "toggle", "csrf_token", "status", "retry", "submit"]
+  .map((id) => [id, element()]));
+elements.f.querySelector = () => elements.submit;
+let storedKey = input.initialKey ?? null;
+const localStorage = {
+  getItem() { if (input.storageUnavailable) throw new Error("storage blocked"); return storedKey; },
+  setItem(_key, value) { if (input.storageUnavailable) throw new Error("storage blocked"); storedKey = value; },
+  removeItem() { if (input.storageUnavailable) throw new Error("storage blocked"); storedKey = null; },
+};
+const calls = [];
+const responses = [...input.responses];
+const context = {
+  document: { cookie: "gs_csrf=csrf-token", getElementById: (id) => elements[id] },
+  localStorage,
+  FormData: class { constructor(form) { this.form = form; } },
+  fetch: async (url, init) => {
+    const response = responses.shift();
+    calls.push({ url, method: init.method, key: elements.k.value, csrf: elements.csrf_token.value });
+    if (response === "network") throw new Error("offline");
+    return {
+      ok: response >= 200 && response < 300,
+      status: response,
+      json: async () => ({ next: input.next || "/safe?tab=active" }),
+    };
+  },
+  window: { location: { href: "" } },
+};
+vm.runInNewContext(input.script, context);
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+(async () => {
+  await tick();
+  if (input.manualKey !== undefined && input.manualKey !== null) {
+    elements.k.value = input.manualKey;
+    listeners.submit({ preventDefault() {} });
+    await tick();
+  }
+  if (input.retry) {
+    listeners.click();
+    await tick();
+  }
+  process.stdout.write(JSON.stringify({
+    storedKey,
+    formHidden: elements.f.hidden,
+    retryHidden: elements.retry.hidden,
+    error: elements.err.textContent,
+    status: elements.status.textContent,
+    href: context.window.location.href,
+    calls,
+  }));
+})();
+"""
 
 
 class FakeRequest:
@@ -293,6 +370,122 @@ class TestDashboardGateCsrfUniqueness(unittest.TestCase):
         self.assertNotIn("HttpOnly", cookie.replace("gs_session", ""))
 
 
+class TestDashboardLoginPage(unittest.TestCase):
+    """The standalone form remembers keys through its existing login POST."""
+
+    def _html(self, next_url="/"):
+        try:
+            import dashboard as _d
+        except ModuleNotFoundError:
+            from transport import dashboard as _d
+        gate = _d.DashboardGate(
+            session_ttl_secs=3600,
+            api_key="testkey",
+            external_url="http://localhost",
+        )
+        request = FakeRequest(scope=_HTTP_SCOPE, query_params={"next": next_url})
+
+        async def run():
+            response = await gate.handle_login_get(request)
+            return await _collect_response(response, _HTTP_SCOPE)
+
+        return _body_of(_run(run())).decode("utf-8")
+
+    def _run_script(self, *, initial_key=None, responses, manual_key=None, retry=False, storage_unavailable=False, next_url=None):
+        if not shutil.which("node"):
+            self.skipTest("Node is required to exercise the standalone browser login script")
+        html = self._html()
+        match = re.search(r"<script[^>]*>(.*?)</script>", html, re.DOTALL)
+        self.assertIsNotNone(match, "login page should contain its inline script")
+        result = subprocess.run(
+            ["node", "-e", _LOGIN_SCRIPT_HARNESS],
+            input=json.dumps({
+                "script": match.group(1),
+                "initialKey": initial_key,
+                "responses": responses,
+                "manualKey": manual_key,
+                "retry": retry,
+                "storageUnavailable": storage_unavailable,
+                "next": next_url,
+            }),
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        return json.loads(result.stdout)
+
+    def test_saved_key_uses_origin_local_storage_and_existing_csrf_login_post(self):
+        html = self._html("/crews?tab=active#crew=alpha")
+        self.assertIn("const STORAGE_KEY = 'gs_api_key';", html)
+        self.assertIn("savedKey = readSavedKey();", html)
+        self.assertIn("void submitKey(savedKey, true);", html)
+        self.assertIn("fetch('/dashboard/login'", html)
+        self.assertIn("csrfField.value = decodeURIComponent(match[1]);", html)
+        self.assertIn("new FormData(f)", html)
+
+    def test_manual_login_saves_only_after_success_and_uses_server_next(self):
+        html = self._html("/crews?tab=active")
+        self.assertIn("if (!automatic) {", html)
+        self.assertIn("if (saveKey(apiKey)) savedKey = apiKey;", html)
+        self.assertIn("dest = data.next || '/'", html)
+        self.assertNotIn("window.location.href = f.elements", html)
+
+    def test_storage_unavailable_keeps_manual_login_available_without_claiming_memory(self):
+        html = self._html()
+        self.assertIn("catch (_e) { return null; }", html)
+        self.assertIn("catch (_e) { return false; }", html)
+        self.assertIn("continue with the session without claiming it was remembered", html)
+        self.assertIn("f.hidden = false;", html)
+
+    def test_only_unauthorized_clears_a_saved_key_and_transient_failures_offer_retry(self):
+        html = self._html()
+        self.assertIn("if (r.status === 401)", html)
+        self.assertIn("else if (r.status === 429)", html)
+        self.assertIn("Your saved key was kept", html)
+        self.assertIn("retry.hidden = !(retryable && !!savedKey);", html)
+        self.assertIn("retry.addEventListener('click'", html)
+
+    def test_manual_success_remembers_key_and_uses_the_server_redirect(self):
+        result = self._run_script(manual_key="fresh-key", responses=[200], next_url="/crews?tab=active")
+        self.assertEqual(result["storedKey"], "fresh-key")
+        self.assertEqual(result["href"], "/crews?tab=active")
+        self.assertEqual(result["calls"], [{
+            "url": "/dashboard/login",
+            "method": "POST",
+            "key": "fresh-key",
+            "csrf": "csrf-token",
+        }])
+
+    def test_saved_key_401_clears_it_and_reveals_manual_login(self):
+        result = self._run_script(initial_key="stale-key", responses=[401])
+        self.assertIsNone(result["storedKey"])
+        self.assertFalse(result["formHidden"])
+        self.assertTrue(result["retryHidden"])
+        self.assertIn("saved API key was rejected", result["error"])
+
+    def test_rate_limit_network_and_server_failures_retain_the_saved_key_and_offer_retry(self):
+        for response in (429, "network", 500):
+            with self.subTest(response=response):
+                result = self._run_script(initial_key="saved-key", responses=[response])
+                self.assertEqual(result["storedKey"], "saved-key")
+                self.assertFalse(result["formHidden"])
+                self.assertFalse(result["retryHidden"])
+                self.assertIn("saved key was kept", result["error"])
+
+    def test_retry_after_a_rate_limit_uses_the_retained_key(self):
+        result = self._run_script(initial_key="saved-key", responses=[429, 200], retry=True)
+        self.assertEqual(result["storedKey"], "saved-key")
+        self.assertEqual(result["href"], "/safe?tab=active")
+        self.assertEqual(len(result["calls"]), 2)
+        self.assertTrue(all(call["key"] == "saved-key" and call["csrf"] == "csrf-token" for call in result["calls"]))
+
+    def test_blocked_storage_leaves_manual_sign_in_working_without_saving(self):
+        result = self._run_script(manual_key="fresh-key", responses=[200], storage_unavailable=True)
+        self.assertIsNone(result["storedKey"])
+        self.assertEqual(result["href"], "/safe?tab=active")
+        self.assertEqual(result["status"], "")
+
+
 # ── TestDashboardGateCsrfRejection ────────────────────────────────────────────
 
 
@@ -360,6 +553,20 @@ class TestDashboardGateCsrfRejection(unittest.TestCase):
             cookies={"gs_csrf": self._CSRF_TOKEN},
         )
         self.assertEqual(_status_of(msgs), 200)
+
+    def test_successful_login_returns_only_the_server_sanitized_next_url(self):
+        gate = self._gate()
+        msgs = self._post(
+            gate,
+            form_data={
+                "csrf_token": self._CSRF_TOKEN,
+                "ga_api_key": "testkey",
+                "next": "//evil.example/path",
+            },
+            cookies={"gs_csrf": self._CSRF_TOKEN},
+        )
+        self.assertEqual(_status_of(msgs), 200)
+        self.assertEqual(json.loads(_body_of(msgs)), {"ok": True, "next": "/"})
 
     def test_matching_csrf_wrong_api_key_returns_401(self):
         gate = self._gate()

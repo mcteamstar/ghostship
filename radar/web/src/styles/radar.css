@@ -421,6 +421,8 @@ body { padding: 0; }
   border: 1px solid transparent; border-radius: var(--radius-sm); font-size: .75rem;
 }
 .radar-header .status-bar:has(.error) { border-color: var(--color-border); }
+.radar-header .radar-logout { margin-inline-start: auto; }
+.radar-header .radar-logout [role="status"] { max-width: 22rem; color: var(--color-error); font-size: .75rem; }
 .radar-notice { margin: 0; padding: .5rem var(--workspace-gutter); }
 .radar-fleet, .radar-inspector { min-width: 0; }
 .radar-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
@@ -673,7 +675,7 @@ body { padding: 0; }
   .radar-header .fleet-summary { order: 1; flex-basis: 100%; gap: .2rem .65rem; font-size: .75rem; }
   .radar-header .status-bar { margin-inline-start: 0; padding: 0; font-size: .7rem; }
   .radar-header .status-bar:has(.error) { order: 2; flex-basis: 100%; }
-  .radar-shell:has(> .has-crew) > .radar-header:not(:has(.error)) {
+  .radar-shell:has(> .has-crew) > .radar-header:not(:has(.error)):not(:has(.radar-logout)) {
     position: absolute; width: 1px; height: 1px; padding: 0; border: 0;
     overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }

@@ -38,4 +38,8 @@ describe("narrow layout (6.4)", () => {
     expect(row.closest("tbody")).toHaveAccessibleName("Active 1");
     expect(row.querySelector(".badge")).toBeNull();
   });
+
+  it("keeps the header visible on a narrow open detail when saved-key logout is available", () => {
+    expect(css).toContain(".radar-header:not(:has(.error)):not(:has(.radar-logout))");
+  });
 });

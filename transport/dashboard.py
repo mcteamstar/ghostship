@@ -580,6 +580,10 @@ class DashboardGate:
   .err {{ color: #e07070; font-size: 0.85rem; margin-top: 0.8rem; display: none; }}
   .err.show {{ display: block; }}
   .err.shake {{ animation: shake 0.4s ease-in-out; }}
+  .retry {{ margin-top: 0.6rem; width: 100%; padding: 0.65rem;
+           background: #333; border: 1px solid #555; border-radius: 4px;
+           color: #e8e8e8; font-size: 0.95rem; cursor: pointer; }}
+  .status {{ color: #aaa; font-size: 0.85rem; text-align: center; }}
   @keyframes float {{
     0%   {{ transform: translateY(-6px); }}
     50%  {{ transform: translateY(6px); }}
@@ -618,13 +622,42 @@ class DashboardGate:
     <button type="submit">Sign in</button>
     <p class="err" id="err" role="alert">Invalid API key.</p>
   </form>
+  <p class="status" id="status" role="status" aria-live="polite"></p>
+  <button type="button" class="retry" id="retry" hidden>Retry sign in</button>
 </div>
 <script{nonce_attr}>
+  const STORAGE_KEY = 'gs_api_key';
   const f = document.getElementById('f');
   const err = document.getElementById('err');
   const key = document.getElementById('k');
   const toggle = document.getElementById('toggle');
   const csrfField = document.getElementById('csrf_token');
+  const status = document.getElementById('status');
+  const retry = document.getElementById('retry');
+  const submit = f.querySelector('button[type="submit"]');
+  let savedKey = null;
+  let busy = false;
+
+  function readSavedKey() {{
+    try {{ return localStorage.getItem(STORAGE_KEY); }} catch (_e) {{ return null; }}
+  }}
+
+  function saveKey(value) {{
+    try {{ localStorage.setItem(STORAGE_KEY, value); return true; }} catch (_e) {{ return false; }}
+  }}
+
+  function clearSavedKey() {{
+    try {{ localStorage.removeItem(STORAGE_KEY); }} catch (_e) {{}}
+  }}
+
+  function showFailure(message, retryable) {{
+    status.textContent = '';
+    err.textContent = message;
+    err.classList.add('show');
+    err.classList.add('shake');
+    f.hidden = false;
+    retry.hidden = !(retryable && !!savedKey);
+  }}
 
   // Cookie-echo CSRF (H-1 / TRN-272): read the gs_csrf cookie set by the
   // server on this GET and echo it in the hidden form field before submit.
@@ -646,26 +679,88 @@ class DashboardGate:
   // animation ends so adding it again restarts it.
   err.addEventListener('animationend', () => {{ err.classList.remove('shake'); }});
 
-  f.addEventListener('submit', async e => {{
-    e.preventDefault();
+  async function submitKey(apiKey, automatic) {{
+    if (busy) return;
+    busy = true;
+    submit.disabled = true;
+    retry.disabled = true;
+    err.classList.remove('show');
+    status.textContent = automatic ? 'Restoring your session…' : '';
+
     // Refresh the CSRF echo immediately before submit in case the cookie was
     // updated (e.g. page loaded, then navigated away and back without reload).
     const match = document.cookie.match(/(?:^|;\\s*)gs_csrf=([^;]+)/);
     if (match) {{ csrfField.value = decodeURIComponent(match[1]); }}
+    key.value = apiKey;
     const fd = new FormData(f);
-    const r = await fetch('/dashboard/login', {{method:'POST', body: fd}});
+    let r;
+    try {{
+      r = await fetch('/dashboard/login', {{method:'POST', body: fd}});
+    }} catch (_e) {{
+      busy = false;
+      submit.disabled = false;
+      retry.disabled = false;
+      showFailure(automatic
+        ? 'Sign-in could not reach the server. Your saved key was kept. Check your connection and retry.'
+        : 'Sign-in could not reach the server. Check your connection and retry.', automatic);
+      return;
+    }}
+
     if (r.ok) {{
+      // Persist only after a manual sign-in has been accepted. If browser storage
+      // is blocked, continue with the session without claiming it was remembered.
+      if (!automatic) {{
+        if (saveKey(apiKey)) savedKey = apiKey;
+      }}
       // Redirect to the server-sanitised next URL from the JSON response body,
       // not the raw submitted FormData field, so the open-redirect guard in
       // _validate_next_url() is always authoritative.
       let dest = '/';
       try {{ const data = await r.json(); dest = data.next || '/'; }} catch (_e) {{}}
       window.location.href = dest;
-    }} else {{
-      err.classList.add('show');
-      err.classList.add('shake');
+      return;
     }}
+
+    busy = false;
+    submit.disabled = false;
+    retry.disabled = false;
+    if (r.status === 401) {{
+      // A saved key is stale only when the site explicitly rejects that key.
+      if (automatic || (savedKey && apiKey === savedKey)) {{
+        clearSavedKey();
+        savedKey = null;
+      }}
+      if (automatic) key.value = '';
+      showFailure(automatic ? 'The saved API key was rejected. Sign in again.' : 'Invalid API key.', false);
+    }} else if (r.status === 429) {{
+      showFailure(automatic
+        ? 'Sign-in is rate limited. Your saved key was kept. Retry in a moment or enter a key manually.'
+        : 'Sign-in is rate limited. Please retry in a moment.', automatic);
+    }} else {{
+      showFailure(automatic
+        ? 'Sign-in could not be completed. Your saved key was kept. Please retry or enter a key manually.'
+        : 'Sign-in could not be completed. Please retry.', automatic);
+    }}
+  }}
+
+  f.addEventListener('submit', e => {{
+    e.preventDefault();
+    void submitKey(key.value, false);
   }});
+
+  retry.addEventListener('click', () => {{
+    if (!savedKey) return;
+    f.hidden = true;
+    err.classList.remove('show');
+    void submitKey(savedKey, true);
+  }});
+
+  savedKey = readSavedKey();
+  if (savedKey) {{
+    key.value = savedKey;
+    f.hidden = true;
+    void submitKey(savedKey, true);
+  }}
 </script>
 </body>
 </html>"""

@@ -11,7 +11,9 @@ http://localhost:64057/          # local dev (no API key)
 https://your-portal-hostname/    # production (API key required)
 ```
 
-When `GA_API_KEY` is set, you will be redirected to `/dashboard/login` first. Log in once; the `gs_session` cookie covers all subsequent dashboard and Radar requests in the same browser session.
+When `GA_API_KEY` is set, you will be redirected to `/dashboard/login` first. After a successful manual sign-in, this browser remembers the installation key in origin-scoped local storage. When the session expires, the login page silently submits that saved key through the existing CSRF-protected login endpoint and restores the `gs_session` cookie. The key is used only for login; protected dashboard and Radar requests continue to use the HttpOnly `gs_session` cookie. If browser storage is unavailable, manual sign-in still works and the key is not remembered.
+
+Use **Logout** in the top-right of Radar to forget the saved key and revoke the current session. Radar clears the local key before calling the existing CSRF-protected `/dashboard/logout` endpoint. A confirmed logout returns to the login page. If the request fails, Radar says revocation was not confirmed and offers a retry; the server session may still be active until logout succeeds or the session expires.
 
 ## Fleet and crew views
 
