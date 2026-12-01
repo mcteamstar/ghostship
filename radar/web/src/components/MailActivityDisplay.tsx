@@ -27,7 +27,7 @@ export function MailActivityDisplay({
       <svg
         className="mail-activity-sparkline"
         role="img"
-        aria-label={`Cumulative mail activity over 60 minutes: ${lastHour} messages in the last hour`}
+        aria-label={`Cumulative mail activity over 60 minutes. Retained total: ${activity.retained_total}. ${lastHour} messages in the last hour`}
         viewBox="0 0 59 20"
         preserveAspectRatio="none"
       >

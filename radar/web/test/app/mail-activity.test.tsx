@@ -26,7 +26,7 @@ describe("fleet mail activity", () => {
 
     expect(await screen.findByText("Retained 0 · 0 in last hour")).toBeInTheDocument();
     expect(screen.getByRole("img", {
-      name: "Cumulative mail activity over 60 minutes: 0 messages in the last hour",
+      name: "Cumulative mail activity over 60 minutes. Retained total: 0. 0 messages in the last hour",
     })).toBeInTheDocument();
   });
 
