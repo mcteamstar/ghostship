@@ -214,6 +214,21 @@ Radar SHALL let an operator expand and collapse a crew, copy a crew ID, open a d
 - **WHEN** an operator activates the copy control for a crew by keyboard
 - **THEN** the crew ID is copied and the control confirms it without expanding the row
 
+### Requirement: Copy feedback follows the latest operation
+The crew ID copy control SHALL display feedback only for the latest copy operation while mounted. An earlier asynchronous result or timer SHALL NOT replace or clear newer feedback. Unmounting SHALL invalidate pending operations and cancel their feedback timers.
+
+#### Scenario: Copy operations resolve out of order
+- **WHEN** a newer copy operation completes before an earlier operation
+- **THEN** the earlier result does not replace the newer operation's feedback
+
+#### Scenario: An older feedback timer expires
+- **WHEN** a later copy operation is still showing feedback as an earlier operation's timer expires
+- **THEN** the earlier timer does not clear the later feedback
+
+#### Scenario: Clipboard write resolves after unmount
+- **WHEN** the copy control unmounts while a clipboard write is pending and that write later resolves
+- **THEN** it does not update feedback or schedule a feedback timer
+
 ### Requirement: Radar preserves the Refresh auth action
 
 Radar SHALL show a Credentials section with a Refresh auth button in each open crew detail. Activating it SHALL send one same-origin `POST /api/crews/{crew_id}/auth/refresh` with no body and SHALL show the returned outcome in that crew's detail.
@@ -354,6 +369,17 @@ The crew inspector SHALL show message history in a dedicated Messages view, with
 - **WHEN** multiple nonempty groups match the active query and mailbox scope
 - **THEN** the operator can choose a date, sender or mailbox according to the current grouping and jump directly to its heading
 - **AND** focus moves to that heading in the current view without changing the query, scope or grouping
+
+### Requirement: Mailbox history timeout covers the proxy request window
+Radar SHALL allow mailbox history requests to complete for at least the configured upstream proxy timeout plus response handling time. If the proxy times out, Radar SHALL show an unavailable or timeout state and SHALL NOT present the result as an empty mailbox.
+
+#### Scenario: Mailbox response arrives after the general browser timeout
+- **WHEN** mailbox history responds after the browser's general request timeout but within the configured mailbox request budget
+- **THEN** the browser keeps the request active and renders the returned history
+
+#### Scenario: Mailbox proxy request times out
+- **WHEN** the proxy returns its timeout or unreachable response
+- **THEN** Radar shows mailbox history as unavailable with its retry action available
 
 ### Requirement: Fleet freshness stays visible during outages
 Radar SHALL keep the last successful refresh time visible beside the fetch error and label stale and critically stale fleet data in text at the existing thresholds. It SHALL announce error and severity transitions without announcing every successful poll.
