@@ -1,10 +1,12 @@
 # Tasks
 
-## 1. Use trusted client identity for dashboard throttling
+## 1. Use trusted client identity for dashboard failed-key throttling
 
-- [ ] 1.1 Update `bin/lib/caddy_install.py`'s `/dashboard/*` proxy route to overwrite `X-Ghostship-Client-IP`; use that value in Transport only after `X-Transport-Token` validation, and verify forged browser headers are replaced and separate Portal clients receive distinct throttle buckets.
-- [ ] 1.2 Pass `network.trusted_proxy_cidr` through `ComposeConfig` as `GA_TRUSTED_PROXY_CIDR`; resolve custom-proxy XFF only for configured peers and validate the selected IPv4/IPv6 address, verifying untrusted or malformed values fall back to the peer.
-- [ ] 1.3 Add regression coverage for Portal header replacement, token-validation ordering, custom CIDR propagation, malformed-address fallback, and peer fallback; verify dashboard login and Compose generation test suites pass against both the dashboard-login and installation spec deltas.
+- [ ] 1.1 Update `bin/lib/caddy_install.py`'s `/dashboard/*` proxy route to overwrite `X-Ghostship-Client-IP`; use that value in `DashboardGate` only after `X-Transport-Token` validation, and verify forged browser headers are replaced and separate Portal clients receive distinct failed-key throttle buckets.
+- [ ] 1.2 Pass `network.trusted_proxy_cidr` through `ComposeConfig` as `GA_TRUSTED_PROXY_CIDR`; resolve XFF for `DashboardGate` only from configured peers and validate the selected IPv4/IPv6 address, falling back to the socket peer for untrusted, missing, or malformed values.
+- [ ] 1.3 Preserve and cover the outer `RateLimitMiddleware` request-volume behavior: its `/dashboard/login` and `/dashboard/auth` 600/60 bucket remains distinct from `DashboardGate` failed-key throttling, and configured trusted CIDRs continue to affect source resolution for all rate-limited endpoints.
+- [ ] 1.4 Update `docs/configuration.md` and `config/ghostship.yaml.example` to remove the obsolete claim that `network.trusted_proxy_cidr` is inert on stock installs, and document its endpoint-wide effect on request-volume limiter source resolution and the need for trusted proxies to sanitize XFF.
+- [ ] 1.5 Add regression coverage for Portal header replacement, transport-token validation ordering, custom CIDR propagation, malformed-address fallback, and peer fallback. Update installation docs/config tests (including the stale assertion in `tests/unit/test_install.py`) and test generated Compose with both empty and configured CIDRs.
 
 ## 2. Align Radar mailbox request timing with the proxy
 
@@ -13,5 +15,5 @@
 
 ## 3. Make copy feedback follow the latest click
 
-- [ ] 3.1 Add per-button operation generations and cancel superseded feedback timers, including on unmount; verify out-of-order clipboard completions and earlier timer expiry cannot replace or clear newer feedback.
-- [ ] 3.2 Add focused CopyButton tests for successive clicks, clipboard failures, and cleanup; verify the Radar component test suite passes.
+- [ ] 3.1 Add per-button operation generations and cancel superseded feedback timers, including on unmount; invalidate pending operations so clipboard promises resolving after unmount cannot update feedback or schedule timers.
+- [ ] 3.2 Add focused CopyButton tests for successive clicks, out-of-order clipboard completions, clipboard failures, and unmount cleanup; verify the Radar component test suite passes.

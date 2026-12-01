@@ -2,14 +2,15 @@
 
 ## Why
 
-Dashboard login attempts routed through one Portal peer can share a throttle bucket, so one user's mistakes may block other users. Radar also has a shorter browser timeout than its mailbox proxy and a race between overlapping clipboard operations, producing misleading or stale UI feedback.
+Dashboard's failed-API-key throttle identifies browsers by the shared Portal peer, so one user's mistakes can temporarily block other dashboard users. Radar also has a shorter browser timeout than its mailbox proxy and a race between overlapping clipboard operations, producing misleading or stale UI feedback.
 
 ## What Changes
 
-- Give Portal-proxied dashboard requests a sanitized client identity, use it only on authenticated Portal traffic, and otherwise use the peer address. Pass the existing `network.trusted_proxy_cidr` setting through generated Compose for custom proxy deployments.
+- Give the failed-login throttle a sanitized client identity for Portal traffic, used only after Transport validates the Portal token; otherwise use the peer address or a valid forwarded address from a configured trusted proxy. Keep the separate request-volume limiter on its existing identity rules. Passing `network.trusted_proxy_cidr` through generated Compose activates its existing forwarded-address behavior for all rate-limited endpoints when configured.
+- Update the operator docs and example config to explain that trusted-proxy CIDRs now reach the Transport process through the stock installer.
 - Give mailbox-history requests a browser timeout that allows the proxy's configured upstream request to finish, and show a consistent timeout state.
-- Make CopyButton feedback safe when clipboard writes overlap or resolve out of order.
-- Add focused tests for proxy identity, timeout handling, and asynchronous copy feedback.
+- Make CopyButton feedback safe when clipboard writes overlap or resolve out of order, including writes that resolve after the button unmounts.
+- Add focused tests for proxy identity, Compose configuration and docs, timeout handling, and asynchronous copy feedback.
 
 ## Capabilities
 
@@ -25,4 +26,4 @@ None.
 
 ## Impact
 
-Affected areas include `bin/lib/caddy_install.py`'s `/dashboard/*` proxy route, `bin/lib/compose.py`, `transport/dashboard.py`, trusted-proxy identity helpers, `radar/server.py`, `radar/web/src/api/request.ts`, `radar/web/src/components/CopyButton.tsx`, and dashboard/Radar tests. The change builds on the completed TRN-339 trusted-proxy contract and leaves its general rate-limit behavior intact.
+Affected areas include `bin/lib/caddy_install.py`'s `/dashboard/*` proxy route, `bin/lib/compose.py`, `transport/dashboard.py`, trusted-proxy identity helpers, `docs/configuration.md`, `config/ghostship.yaml.example`, `tests/unit/test_install.py`, `radar/server.py`, `radar/web/src/api/request.ts`, `radar/web/src/components/CopyButton.tsx`, and dashboard/Radar tests. The change builds on the completed TRN-339 trusted-proxy contract and keeps the failed-login throttle distinct from the existing request-volume limiter.

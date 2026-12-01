@@ -14,7 +14,7 @@ Radar SHALL allow mailbox history requests to complete for at least the configur
 - **THEN** Radar shows mailbox history as unavailable with its retry action available
 
 ### Requirement: Copy feedback follows the latest operation
-The crew ID copy control SHALL display feedback for the latest user-initiated copy operation. A prior asynchronous result or timer SHALL NOT replace or clear feedback for a newer operation.
+The crew ID copy control SHALL display feedback only for the latest copy operation while mounted. An earlier asynchronous result or timer SHALL NOT replace or clear newer feedback. Unmounting SHALL invalidate pending operations and cancel their feedback timers.
 
 #### Scenario: Copy operations resolve out of order
 - **WHEN** a newer copy operation completes before an earlier operation
@@ -23,3 +23,7 @@ The crew ID copy control SHALL display feedback for the latest user-initiated co
 #### Scenario: An older feedback timer expires
 - **WHEN** a later copy operation is still showing feedback as an earlier operation's timer expires
 - **THEN** the earlier timer does not clear the later feedback
+
+#### Scenario: Clipboard write resolves after unmount
+- **WHEN** the copy control unmounts while a clipboard write is pending and that write later resolves
+- **THEN** it does not update feedback or schedule a feedback timer
