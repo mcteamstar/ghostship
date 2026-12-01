@@ -44,6 +44,20 @@ describe("CopyButton feedback", () => {
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
 
+  it("clears earlier feedback while the latest clipboard write is pending", async () => {
+    const pending = deferred<void>();
+    writeText().mockResolvedValueOnce(undefined).mockReturnValueOnce(pending.promise);
+    render(<CopyButton crewId="crew-alpha" />);
+    const button = screen.getByRole("button", { name: "Copy crew ID crew-alpha" });
+    await clickAndFlush(button);
+    expect(screen.getByRole("status")).toHaveTextContent("Copied crew ID crew-alpha");
+
+    fireEvent.click(button);
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    await act(async () => { pending.resolve(); await pending.promise; });
+    expect(screen.getByRole("status")).toHaveTextContent("Copied crew ID crew-alpha");
+  });
+
   it("ignores an older clipboard completion after a newer operation succeeds", async () => {
     const older = deferred<void>();
     const newer = deferred<void>();
@@ -55,6 +69,21 @@ describe("CopyButton feedback", () => {
     await act(async () => { newer.resolve(); await newer.promise; });
     expect(screen.getByRole("status")).toHaveTextContent("Copied crew ID crew-alpha");
     await act(async () => { older.reject(new Error("older failure")); await older.promise.catch(() => {}); });
+    expect(screen.getByRole("status")).toHaveTextContent("Copied crew ID crew-alpha");
+  });
+
+  it("ignores an older completion while the latest clipboard write is pending", async () => {
+    const older = deferred<void>();
+    const newer = deferred<void>();
+    writeText().mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    render(<CopyButton crewId="crew-alpha" />);
+    const button = screen.getByRole("button", { name: "Copy crew ID crew-alpha" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+
+    await act(async () => { older.resolve(); await older.promise; });
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    await act(async () => { newer.resolve(); await newer.promise; });
     expect(screen.getByRole("status")).toHaveTextContent("Copied crew ID crew-alpha");
   });
 

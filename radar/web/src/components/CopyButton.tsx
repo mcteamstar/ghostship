@@ -24,6 +24,7 @@ export function CopyButton({ crewId }: { crewId: string }) {
     const operation = ++generation.current;
     clearTimeout(timer.current);
     timer.current = undefined;
+    setFeedback(null);
     try {
       const clipboard = navigator.clipboard;
       if (!clipboard?.writeText) throw new Error("Clipboard access is unavailable");
