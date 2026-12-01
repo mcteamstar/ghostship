@@ -153,20 +153,27 @@ Radar SHALL show a loading state for each of the agents and mailbox-subject sect
 - **THEN** the section shows its empty state, which differs from the unavailable state
 
 ### Requirement: Expired session is reported clearly
-
-Radar SHALL detect that a request was redirected to the login page or answered with an HTML page instead of data, and SHALL show a "Session expired, sign in again" state with a link to the login page. It SHALL NOT show a JSON parse error. A response that is empty or has another non-JSON, non-HTML body SHALL be an ordinary request failure, not a session expiry.
+Radar SHALL detect that a request was redirected to the login page or answered with an HTML page instead of data. If a saved API key exists for the current origin, Radar SHALL navigate to the same-origin login flow while preserving the current location so the key can restore the session. Without a saved key, Radar SHALL show a "Session expired, sign in again" state with a link to the login page. It SHALL NOT show a JSON parse error. A response that is empty or has another non-JSON, non-HTML body SHALL be an ordinary request failure, not a session expiry.
 
 #### Scenario: Poll after session expiry
-- **WHEN** a fleet poll is redirected to `/dashboard/login`
+- **WHEN** a fleet poll is redirected to `/dashboard/login` and no saved key exists
+- **THEN** Radar shows "Session expired, sign in again" with a sign-in link and stops showing parse errors
+
+#### Scenario: Poll after session expiry with a saved key
+- **WHEN** a fleet poll is redirected to `/dashboard/login` and a saved key exists
+- **THEN** Radar opens the login flow with the current location preserved so a valid key can restore the session and return to the page
+
+#### Scenario: Poll after session expiry without a saved key
+- **WHEN** a fleet poll is redirected to `/dashboard/login` and no saved key exists
 - **THEN** Radar shows "Session expired, sign in again" with a sign-in link and stops showing parse errors
 
 #### Scenario: Detail fetch after session expiry
-- **WHEN** a crew detail request is redirected to the login page
+- **WHEN** a crew detail request is redirected to the login page and no saved key exists
 - **THEN** the detail shows the same session-expired state
 
 #### Scenario: Login page served as a 200
 - **WHEN** a request is answered with HTTP 200 and an HTML body
-- **THEN** Radar shows the session-expired state with a sign-in link
+- **THEN** Radar handles it as session expiry and follows the saved-key or manual-login path
 
 #### Scenario: Empty 200 is not a session expiry
 - **WHEN** a request is answered with HTTP 200, no content type and an empty body
@@ -291,7 +298,6 @@ Radar SHALL expose one selected crew at a time in an inspector alongside the fle
 - **WHEN** a successful fleet response no longer contains the selected crew
 - **THEN** Radar clears the selection and informs the operator while preserving the fleet controls
 
-
 #### Scenario: Browse crews without returning to the list
 - **WHEN** the selected crew is in the filtered fleet and another crew is available in the current sort order
 - **THEN** previous and next controls move through that sequence without clearing filters or changing the active inspector view
@@ -319,7 +325,6 @@ Radar SHALL use a full-width fleet header titled Ghostship Radar and display Gho
 - **THEN** search, status filter, sort order and selected crew are preserved
 - **AND** crew status, attention cues and available dashboard and copy actions remain accessible
 
-
 #### Scenario: Scan a long desktop list
 - **WHEN** the operator scrolls the fleet results in a desktop pane with room for independent scrolling
 - **THEN** fleet controls stay available and the visible table column headings stay aligned with both groups
@@ -339,7 +344,6 @@ The crew inspector SHALL show message history in a dedicated Messages view, with
 #### Scenario: History is unavailable or capped
 - **WHEN** the history read fails or reaches its configured limit
 - **THEN** Radar distinguishes an unavailable response from an empty mailbox and indicates when a successful snapshot is limited
-
 
 #### Scenario: Read a long message history
 - **WHEN** the operator scrolls mail in the desktop inspector
@@ -374,7 +378,6 @@ Radar SHALL load history when a crew is selected, retain it while that crew stay
 #### Scenario: Switch crews while history is loading
 - **WHEN** the operator switches crews before the history response arrives
 - **THEN** Radar cancels the pending read and never renders the previous crew's response in the new inspector
-
 
 #### Scenario: Review crew details and return to messages
 - **WHEN** the operator switches to Overview and back while the same crew remains selected
@@ -425,3 +428,18 @@ Radar SHALL provide case-insensitive search over retained subjects, sender ident
 #### Scenario: No deliveries match
 - **WHEN** a query produces no matches in a nonempty snapshot
 - **THEN** Radar shows a no-match state and lets the operator clear message filters
+
+### Requirement: Radar offers a header logout action
+When a remembered API key exists for the current origin, Radar SHALL show an accessible Logout button at the top right of the header. Successful logout SHALL clear the local key, revoke the current `gs_session` through the existing CSRF-protected endpoint, and navigate to the login page.
+
+#### Scenario: Operator logs out
+- **WHEN** an operator selects Logout and the logout request succeeds
+- **THEN** Radar removes the saved key, the server revokes and clears the session cookie, and the browser returns to the login page
+
+#### Scenario: Open-access install has no remembered key
+- **WHEN** Radar is used on an install that has no saved key for the current origin
+- **THEN** the header does not offer a logout action that cannot log out an authenticated session
+
+#### Scenario: Logout request fails
+- **WHEN** the server cannot confirm logout
+- **THEN** Radar has already removed the saved key, reports that session revocation did not complete, and offers a retry instead of claiming the session was revoked
