@@ -112,7 +112,9 @@ async def api_crew_mail_activity(request: Request) -> Response:
     url = f"{TRANSPORT_URL}/internal/crews/mail-activity"
     headers = {"X-Transport-Token": _TRANSPORT_SECRET}
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        # Aggregation reads each crew mailbox through Podman's archive API;
+        # this fleet-wide request takes longer than the registry-only proxies.
+        async with httpx.AsyncClient(timeout=30.0) as client:
             resp = await client.get(url, headers=headers)
     except httpx.RequestError as exc:
         logger.error("Transport unreachable for mail activity (%s)", type(exc).__name__)

@@ -33,6 +33,9 @@ export const REQUEST_TIMEOUT_MS = 10_000;
 /** Mail-history proxy calls may take 15 s upstream; keep browser requests alive longer. */
 export const MAIL_HISTORY_TIMEOUT_MS = 20_000;
 
+/** Fleet mail activity reads every retained crew mailbox through Podman archives. */
+export const MAIL_ACTIVITY_TIMEOUT_MS = 35_000;
+
 /**
  * Owns the signal of one request: the caller's cancel, plus the timeout. Call
  * `dispose` once the body has been read so the timer does not outlive the request.

@@ -1,6 +1,6 @@
 // Radar's browser endpoints. The paths match the routes in radar/server.py.
 import type { AgentsPayload, FleetPayload, MailActivityPayload, MailSubjectsPayload } from "./types";
-import { RequestError, getJson, type RequestOptions } from "./request";
+import { MAIL_ACTIVITY_TIMEOUT_MS, RequestError, getJson, type RequestOptions } from "./request";
 import { isAgentsPayload, isFleetPayload, isMailActivityPayload, isMailSubjectsPayload } from "./guards";
 
 export const FLEET_URL = "/api/crews";
@@ -32,7 +32,10 @@ export async function fetchFleet(options: RequestOptions = {}): Promise<FleetPay
 }
 
 export async function fetchMailActivity(options: RequestOptions = {}): Promise<MailActivityPayload> {
-  const body = await getJson<unknown>(MAIL_ACTIVITY_URL, options);
+  const body = await getJson<unknown>(MAIL_ACTIVITY_URL, {
+    ...options,
+    timeoutMs: options.timeoutMs ?? MAIL_ACTIVITY_TIMEOUT_MS,
+  });
   return checked(body, isMailActivityPayload, "mail activity");
 }
 

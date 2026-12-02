@@ -228,6 +228,7 @@ class TestRadarApiCrewMailActivity(unittest.TestCase):
         real_async_client = client_library.AsyncClient
 
         def async_client(*args, **kwargs):
+            seen["timeout"] = kwargs.get("timeout")
             kwargs["transport"] = transport
             return real_async_client(*args, **kwargs)
 
@@ -250,6 +251,7 @@ class TestRadarApiCrewMailActivity(unittest.TestCase):
         self.assertEqual(_status_of(messages), 200)
         self.assertTrue(seen["url"].endswith("/internal/crews/mail-activity"))
         self.assertEqual(seen["token"], "test-transport-secret")
+        self.assertEqual(seen["timeout"], 30.0)
 
     def test_passes_complete_payload_through(self):
         payload = {"window_start": "start", "window_end": "end", "bucket_seconds": 60, "crews": []}

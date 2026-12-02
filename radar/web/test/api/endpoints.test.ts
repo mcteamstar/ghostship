@@ -9,7 +9,7 @@ import {
   mailSubjectsUrl,
   refreshAuthUrl,
 } from "../../src/api/endpoints";
-import { RequestError } from "../../src/api/request";
+import { MAIL_ACTIVITY_TIMEOUT_MS, REQUEST_TIMEOUT_MS, RequestError } from "../../src/api/request";
 import { isFleetPayload, isMailActivityPayload, isMailSubjectsPayload } from "../../src/api/guards";
 import { MAILBOX_ORDER } from "../../src/api/types";
 
@@ -111,6 +111,28 @@ describe("typed fetchers", () => {
     fetchMock.mockResolvedValue(json(payload));
     await expect(fetchMailActivity()).resolves.toEqual(payload);
     expect(fetchMock.mock.calls[0]?.[0]).toBe(MAIL_ACTIVITY_URL);
+  });
+
+  it("keeps mail activity requests alive beyond the ordinary API timeout", async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    try {
+      fetchMock.mockImplementation((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+        signal = init.signal as AbortSignal;
+        signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+      }));
+
+      const request = fetchMailActivity().catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 1);
+      expect(signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(MAIL_ACTIVITY_TIMEOUT_MS - REQUEST_TIMEOUT_MS - 2);
+      expect(signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(signal?.aborted).toBe(true);
+      await expect(request).resolves.toMatchObject({ kind: "network", message: "Request timed out" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("rejects a malformed activity response instead of interpreting it as zero", async () => {
