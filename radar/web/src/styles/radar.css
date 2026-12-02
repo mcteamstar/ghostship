@@ -423,8 +423,6 @@ body { padding: 0; }
 .radar-header .status-bar:has(.error) { border-color: var(--color-border); }
 .radar-header .radar-logout { margin-inline-start: auto; }
 .radar-header .radar-logout [role="status"] { max-width: 22rem; color: var(--color-error); font-size: .75rem; }
-.mail-activity-freshness { margin: 0; color: var(--color-muted); font-size: .72rem; }
-.mail-activity-freshness.error { color: var(--color-warn); }
 .radar-notice { margin: 0; padding: .5rem var(--workspace-gutter); }
 .radar-fleet, .radar-inspector { min-width: 0; }
 .radar-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
@@ -530,14 +528,11 @@ body { padding: 0; }
 .crew-state .captain-badge, .crew-card-state .captain-badge, .inspector-state .captain-badge { margin: 0; }
 .compact-last-task { display: none; }
 
-.mail-activity { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .45rem; min-width: 0; }
-.mail-activity-copy { min-width: 0; font-size: .76rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.mail-activity-sparkline { display: block; width: min(100%, 4.5rem); height: 1.15rem; color: var(--color-link); overflow: visible; }
-.mail-activity-sparkline polyline {
-  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round;
-  stroke-linejoin: round; vector-effect: non-scaling-stroke;
+.mail-activity-count, .mail-activity-unavailable {
+  font-size: .78rem; font-variant-numeric: tabular-nums;
 }
-.mail-activity-unavailable { color: var(--color-warn); font-size: .76rem; overflow-wrap: anywhere; }
+.mail-activity-unavailable { color: var(--color-warn); }
+.crew-card-mail { font-size: .8rem; }
 
 .radar-cards {
   list-style: none; padding: 0; margin: .45rem 0 0; display: grid; gap: .65rem;

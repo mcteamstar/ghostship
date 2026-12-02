@@ -99,7 +99,7 @@ The response contains a shared one-hour window and one result for every register
 }
 ```
 
-`retained_total` counts each retained, valid crew-sent `Message-ID` once across recipient mailboxes. It is a retained-mail count, not a permanent lifetime counter; deleting older mail lowers it. Messages from `admiral@localhost` are excluded. Each of the 60 `buckets` counts messages by the Maildir delivery time in the one-hour window (`window_start` inclusive and `window_end` exclusive). Radar displays the bucket sum as the last-hour total and plots its cumulative sparkline. An unavailable crew has no total or buckets, so the UI never treats a failed read as zero.
+`retained_total` counts each retained, valid crew-sent `Message-ID` once across recipient mailboxes. It is a retained-mail count, not a permanent lifetime counter; deleting older mail lowers it. Messages from `admiral@localhost` are excluded. Each of the 60 `buckets` counts messages by the Maildir delivery time in the one-hour window (`window_start` inclusive and `window_end` exclusive). Radar displays only the retained total under the concise `Mail` label; it does not display the buckets. An unavailable crew has no total or buckets, so the UI shows an unavailable marker rather than treating a failed read as zero.
 
 ```bash
 curl -b gs_session=<token> https://your-host/api/crews/mail-activity | jq

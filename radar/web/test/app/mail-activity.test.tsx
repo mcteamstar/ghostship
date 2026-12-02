@@ -17,20 +17,18 @@ afterEach(() => {
 });
 
 describe("fleet mail activity", () => {
-  it("shows zero activity with a flat sparkline and a text alternative", async () => {
+  it("shows zero as the retained mail total", async () => {
     routeFetch({
       "/api/crews": () => jsonResponse(fleet([crew()])),
       "/api/crews/mail-activity": () => jsonResponse(activity(0)),
     });
     render(<App />);
 
-    expect(await screen.findByText("Retained 0 · 0 in last hour")).toBeInTheDocument();
-    expect(screen.getByRole("img", {
-      name: "Cumulative mail activity over 60 minutes. Retained total: 0. 0 messages in the last hour",
-    })).toBeInTheDocument();
+    expect(await screen.findByLabelText("Mail 0")).toBeInTheDocument();
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
   });
 
-  it("shows the last-hour sum and sparkline in both List and Cards", async () => {
+  it("shows only the retained mail total in List and Cards", async () => {
     const buckets: Array<[number, number]> = [[10, 2], [59, 1]];
     routeFetch({
       "/api/crews": () => jsonResponse(fleet([crew()])),
@@ -38,11 +36,11 @@ describe("fleet mail activity", () => {
     });
     render(<App />);
 
-    expect(await screen.findByText("Retained 8 · 3 in last hour")).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: /3 messages in the last hour/ })).toBeInTheDocument();
+    expect(await screen.findByLabelText("Mail 8")).toBeInTheDocument();
+    expect(screen.queryByText(/last hour/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cards" }));
-    expect(screen.getByText("Retained 8 · 3 in last hour")).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: /3 messages in the last hour/ })).toBeInTheDocument();
+    expect(screen.getByLabelText("Mail 8").parentElement).toHaveTextContent("Mail 8");
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
   });
 
   it("shows unavailable instead of zero for a crew whose activity could not be read", async () => {
@@ -54,11 +52,11 @@ describe("fleet mail activity", () => {
     });
     render(<App />);
 
-    expect(await screen.findByText("Mail activity unavailable.")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Mail count unavailable")).toHaveTextContent("—");
     expect(screen.queryByText(/Retained 0/)).not.toBeInTheDocument();
   });
 
-  it("keeps the last good summary and freshness time visible through a failed refresh, then recovers", async () => {
+  it("keeps the last total through a failed refresh without extra status copy", async () => {
     vi.useFakeTimers();
     let fail = false;
     routeFetch({
@@ -70,17 +68,16 @@ describe("fleet mail activity", () => {
     render(<App />);
 
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    expect(screen.getByText(/^Mail activity refreshed at/)).toBeInTheDocument();
-    expect(screen.getByText("Retained 4 · 1 in last hour")).toBeInTheDocument();
+    expect(screen.getByLabelText("Mail 4")).toBeInTheDocument();
+    expect(screen.queryByText(/mail activity refreshed|refresh mail activity/i)).not.toBeInTheDocument();
 
     fail = true;
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-    expect(screen.getByText(/Could not refresh mail activity\. Showing the last successful snapshot from/)).toBeInTheDocument();
-    expect(screen.getByText("Retained 4 · 1 in last hour")).toBeInTheDocument();
+    expect(screen.getByLabelText("Mail 4")).toBeInTheDocument();
 
     fail = false;
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-    expect(screen.getByText(/^Mail activity refreshed at/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Mail 4")).toBeInTheDocument();
   });
 
   it("keeps the activity column readable in the 360 px stacked list rules", async () => {
@@ -92,10 +89,9 @@ describe("fleet mail activity", () => {
     });
     const { container } = render(<App />);
 
-    expect(await screen.findByText("Retained 1 · 1 in last hour")).toBeInTheDocument();
-    expect(container.querySelector(".mail-activity-sparkline")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Mail 1")).toBeInTheDocument();
+    expect(container.querySelector(".mail-activity-sparkline")).not.toBeInTheDocument();
     expect(css).toContain(".radar-list .data-row .fleet-mail-col { grid-column: 1 / -1; }");
-    expect(css).toContain(".mail-activity-copy");
-    expect(css).toContain("overflow-wrap: anywhere");
+    expect(css).toContain(".mail-activity-count");
   });
 });

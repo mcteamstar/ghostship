@@ -25,7 +25,7 @@ describe("narrow layout (6.4)", () => {
     const labels = Array.from(container.querySelectorAll<HTMLElement>('tr[data-crew-id="alpha"] td[data-label]')).map(
       (cell) => cell.dataset.label,
     );
-    expect(labels).toEqual(["Sent mail", "Last task"]);
+    expect(labels).toEqual(["Mail", "Last task"]);
   });
 
   it("keeps the crew name and expand control under a shared status group", async () => {

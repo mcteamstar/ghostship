@@ -16,34 +16,10 @@ import { Dashboard } from "./components/DashboardLink";
 import { captainIsStale, crewComp, matchesFilter, showsGatewayWarning } from "./fleet/crewState";
 import { orderFleet, type SortDir } from "./fleet/order";
 import { useFleet, type FleetFetcher } from "./fleet/useFleet";
-import { useMailActivity, type MailActivityState } from "./fleet/useMailActivity";
+import { useMailActivity } from "./fleet/useMailActivity";
 
 const filters = ["All", "Active", "Asleep", "Needs attention"] as const;
 type Filter = typeof filters[number];
-
-function MailActivityFreshness({ activity }: { activity: MailActivityState }) {
-  const lastSuccess = activity.lastSuccessAt === null ? null : new Date(activity.lastSuccessAt);
-  const time = lastSuccess?.toLocaleTimeString();
-
-  if (!activity.data) {
-    return <p className="mail-activity-freshness" role="status">
-      {activity.error ? "Mail activity unavailable." : "Loading mail activity…"}
-    </p>;
-  }
-  if (activity.error) {
-    return <p className="mail-activity-freshness error" role="status">
-      Could not refresh mail activity. Showing the last successful snapshot from {time}.
-    </p>;
-  }
-  if (activity.pending) {
-    return <p className="mail-activity-freshness" role="status">
-      Refreshing mail activity… Last successful snapshot: {time}.
-    </p>;
-  }
-  return <p className="mail-activity-freshness">
-    Mail activity refreshed at <time dateTime={lastSuccess?.toISOString()}>{time}</time>
-  </p>;
-}
 
 function matchesStatus(crew: Crew, filter: Filter) {
   if (filter === "All") return true;
@@ -175,7 +151,6 @@ export function App({ fetcher = fetchFleet, navigate = browserNavigate }: {
         {fleet.data && <FleetSummary data={fleet.data} />}
         <StatusBar fleet={fleet} />
         <LogoutControl />
-        <MailActivityFreshness activity={mailActivity} />
       </header>
       {notice && <p className="radar-notice" role="status">{notice}</p>}
       <div className={active ? "radar-workspace has-crew" : "radar-workspace"}>
@@ -239,8 +214,8 @@ export function App({ fetcher = fetchFleet, navigate = browserNavigate }: {
                         {signals(crew, group.showStatus)}
                       </span>}
                       <span>{crewComp(crew)} · {crew.acp_backend || "kiro"}</span>
-                      <MailActivityDisplay activity={mailActivityByCrew.get(crew.crew_id)}
-                        loading={!mailActivity.data && mailActivity.pending} />
+                      <span className="crew-card-mail">Mail <MailActivityDisplay activity={mailActivityByCrew.get(crew.crew_id)}
+                        loading={!mailActivity.data && mailActivity.pending} /></span>
                       <span>Last task <Timestamp iso={crew.last_task_at} /></span>
                     </button>
                     <div className="crew-card-actions">{actions(crew)}</div>
@@ -251,7 +226,7 @@ export function App({ fetcher = fetchFleet, navigate = browserNavigate }: {
               <thead><tr>
                 <th scope="col">Crew</th>
                 {showSignalsColumn && <th scope="col">Status</th>}
-                <th scope="col" className="fleet-mail-col">Sent mail</th>
+                <th scope="col" className="fleet-mail-col">Mail</th>
                 <th scope="col" className="fleet-time-col" aria-sort={sort === "desc" ? "descending" : sort === "asc" ? "ascending" : "none"}>
                   Last task
                 </th>
@@ -275,7 +250,7 @@ export function App({ fetcher = fetchFleet, navigate = browserNavigate }: {
                       </small>
                     </td>
                     {showSignalsColumn && <td data-label="Status"><div className="crew-state">{signals(crew, group.showStatus)}</div></td>}
-                    <td className="fleet-mail-col" data-label="Sent mail">
+                    <td className="fleet-mail-col" data-label="Mail">
                       <MailActivityDisplay activity={mailActivityByCrew.get(crew.crew_id)}
                         loading={!mailActivity.data && mailActivity.pending} />
                     </td>

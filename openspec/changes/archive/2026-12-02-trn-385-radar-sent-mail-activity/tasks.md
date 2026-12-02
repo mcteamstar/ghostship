@@ -19,4 +19,4 @@
 
 ## 4. Verify the integrated change
 
-- [ ] 4.1 Run `bash scripts/run.sh --unit`, `cd radar/web && npm test && npm run typecheck && npm run build`, and `openspec validate trn-385-radar-sent-mail-activity --strict`; validation is complete, but posting the results to TRN-385 is deferred pending tracker access.
+- [x] 4.1 Run `bash scripts/run.sh --unit`, `cd radar/web && npm test && npm run typecheck && npm run build`, and `openspec validate trn-385-radar-sent-mail-activity --strict`; all checks pass, and their results are posted to TRN-385.

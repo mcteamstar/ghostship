@@ -305,8 +305,8 @@ describe("fleet table ordering and sections (4.2)", () => {
     });
     const { container } = render(<App />);
     await screen.findByText(/Refreshed at:/);
-    expect(container.querySelector('tr[data-crew-id="busy"] [data-label="Sent mail"]'))
-      .toHaveTextContent("Retained 7 · 1 in last hour");
+    expect(container.querySelector('tr[data-crew-id="busy"] [data-label="Mail"]'))
+      .toHaveTextContent("7");
     expect(container.querySelector('tr[data-crew-id="busy"] [data-label="Active tasks"]')).toBeNull();
   });
 
