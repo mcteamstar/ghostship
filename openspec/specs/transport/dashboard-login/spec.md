@@ -105,4 +105,3 @@ The dashboard failed-key throttle SHALL key failures by the validated client IP:
 #### Scenario: Invalid Transport token cannot select a throttle identity
 - **WHEN** a request presents a missing or invalid `X-Transport-Token` and a forged Portal identity
 - **THEN** Transport rejects the request before the failed-key throttle observes or records the identity
-
