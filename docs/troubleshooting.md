@@ -432,6 +432,49 @@ reboot or `podman machine stop`). Its name is `$MACHINE_NAME` (default
 If the machine does not appear in `podman machine list`, it was never
 initialised — run `./install.sh` to create it.
 
+### Container DNS slow or failing after a Podman upgrade (macOS)
+
+**Symptoms:**
+
+- `ghostship auth login kiro --method identity-center` completes in the
+  browser, then fails after about three minutes with "Signed in, but kiro-cli
+  did not select a Kiro profile within 180s". The transport log shows the
+  login CLI printing "Fetching profiles..." then "Logged in successfully".
+- `npm ci` hangs while building the Radar image, or fails with
+  `getaddrinfo EAI_AGAIN registry.npmjs.org`.
+- Crews pause for several seconds before each outbound request.
+
+**Cause:** on macOS, container DNS goes through `gvproxy`, a host process that
+belongs to the running Podman machine. Upgrading Podman (for example with
+`brew upgrade podman`) does not replace a `gvproxy` that is already running.
+A stale `gvproxy` can answer IPv6 (AAAA) lookups with SERVFAIL after a few
+seconds. glibc containers then stall on every lookup, and Alpine (musl)
+containers fail the lookup outright, even though IPv4 works.
+
+**Check:** compare the running `gvproxy` with the installed Podman, and time
+an AAAA lookup from inside the machine:
+
+```bash
+ps -axo lstart,args | grep '[g]vproxy'   # path shows the Podman version it came from
+podman --version
+podman machine ssh "$MACHINE_NAME" 'dig +tries=1 +time=10 @192.168.127.1 example.com AAAA | grep status'
+# Healthy: "status: NOERROR" straight away. Stale: "status: SERVFAIL" after ~4s.
+```
+
+**Fix:** restart the Podman machine. `ghostship stop` stops the transport and
+the dedicated machine, and `ghostship start` brings both back with a fresh
+`gvproxy` from the installed Podman:
+
+```bash
+ghostship stop && ghostship start
+```
+
+With `GA_DEDICATED_MACHINE=false`, `ghostship stop` leaves the machine
+running, so restart it directly with
+`podman machine stop && podman machine start`. Crew containers stop with the
+machine; relaunch any you still need. Restart the machine after every Podman
+upgrade on macOS.
+
 ### Dedicated Podman service socket permissions (Linux)
 
 **Symptom:** `ghostship status` or any podman command fails with "permission
