@@ -86,6 +86,12 @@ class TestEvaluate(_Base):
         self.assertIs(state["ok"], False)
         self.assertIn("not signed in", state["reason"])
 
+    def test_unavailable_gateway_sandbox_is_unknown_not_signed_out(self):
+        self.prereq = {"authenticated": False, "sandbox_unavailable": True}
+        state = ks.evaluate("k1", self.crew())
+        self.assertIsNone(state["ok"])
+        self.assertIn("sandbox is unavailable", state["reason"])
+
     def test_gateway_unreachable_is_unknown(self):
         self.prereq = RuntimeError("connection refused")
         self.assertIsNone(ks.evaluate("k1", self.crew())["ok"])
@@ -116,6 +122,17 @@ class TestDispatchGuard(_Base):
         self.assertIsNone(ks.dispatch_guard("k1", self.crew()))
         self.assertTrue(self.crews["k1"]["kiro_signin"]["ok"])
 
+    def test_stale_signed_out_record_does_not_block_when_probe_sandbox_is_unavailable(self):
+        old = (datetime.now(timezone.utc) - timedelta(seconds=ks.RECHECK_SECS + 5)).isoformat()
+        self.crews["k1"]["kiro_signin"] = {"ok": False, "reason": "old", "checked_at": old}
+        self.prereq = {"authenticated": False, "sandbox_unavailable": True}
+        self.assertIsNone(ks.dispatch_guard("k1", self.crew()))
+        self.assertIsNone(self.crews["k1"]["kiro_signin"]["ok"])
+        self.assertIn("sandbox is unavailable", self.crews["k1"]["kiro_signin"]["reason"])
+        self.assertTrue(ks._fresh(self.crews["k1"]["kiro_signin"]))
+        self.assertIsNone(ks.dispatch_guard("k1", self.crew()))
+        self.assertEqual(self.api_calls, 1)
+
     def test_clear_removes_record(self):
         self.crews["k1"]["kiro_signin"] = {"ok": False, "reason": "x", "checked_at": "2026-01-01T00:00:00+00:00"}
         ks.clear("k1")
@@ -137,6 +154,15 @@ class TestExplainFailure(_Base):
 
     def test_marker_but_signin_ok_leaves_error(self):
         self.assertIsNone(ks.explain_failure("k1", self.crew(), self.MCP_TIMEOUT))
+
+    def test_stale_signed_out_record_becomes_unknown_after_sandbox_probe_failure(self):
+        old = (datetime.now(timezone.utc) - timedelta(seconds=ks.RECHECK_SECS + 5)).isoformat()
+        self.crews["k1"]["kiro_signin"] = {"ok": False, "reason": "old", "checked_at": old}
+        self.prereq = {"authenticated": False, "sandbox_unavailable": True}
+        self.assertIsNone(ks.explain_failure("k1", self.crew(), self.MCP_TIMEOUT))
+        self.assertIsNone(self.crews["k1"]["kiro_signin"]["ok"])
+        self.assertIsNone(ks.explain_failure("k1", self.crew(), self.MCP_TIMEOUT))
+        self.assertEqual(self.api_calls, 1)
 
     def test_unrelated_error_never_probes(self):
         self.assertIsNone(ks.explain_failure("k1", self.crew(), "rate_limit"))

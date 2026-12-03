@@ -11,8 +11,14 @@
   The 0.14.1 hot patch improves startup
   readiness and MCP broker restart/session recovery. Headless mode is not
   adopted because its loopback-only listener cannot serve Transport's
-  cross-container gateway path. Corsair lifecycle validation remains pending;
-  Carrier is not part of this Corsair deployment.
+  cross-container gateway path. Corsair validation passed for startup,
+  authentication, dispatch/pickup, stop/wake/resume, persistent data, per-crew
+  isolation, direct Playwright, and rollback compatibility with a disposable
+  home. Carrier was not changed.
+- Treat a KiroCrew prerequisite probe blocked by an unavailable sandbox as
+  inconclusive rather than signed out. Recheck after the final auth-injection
+  gateway restart and replace stale negative probe state so it does not block
+  dispatch or trigger repeated slow checks.
 - Make the built-in Indy and SDD Academy orders repository-agnostic. Review
   scopes and verification commands are discovered from each target repository.
 - Redesign Radar with fleet triage, navigation and history, crew workspace

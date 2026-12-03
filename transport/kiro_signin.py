@@ -90,6 +90,16 @@ def evaluate(crew_id: str, crew: dict) -> dict:
     except Exception as exc:
         return {"ok": None, "reason": f"could not ask the crew: {exc}", "checked_at": now}
     if not isinstance(prereq, dict) or not prereq.get("authenticated"):
+        if isinstance(prereq, dict) and prereq.get("sandbox_unavailable"):
+            # KiroCrew cannot prove the CLI sign-in when its prerequisite probe
+            # cannot establish the configured sandbox (rootless Podman can
+            # reject the read-only scratch mask). That is an unknown result, not
+            # a confirmed sign-out; let ACP verify auth on the real dispatch.
+            return {
+                "ok": None,
+                "reason": "KiroCrew could not verify Kiro sign-in because its sandbox is unavailable",
+                "checked_at": now,
+            }
         return {"ok": False, "reason": "kiro-cli in the crew is not signed in", "checked_at": now}
     return {"ok": True, "reason": "", "checked_at": now}
 
@@ -182,8 +192,9 @@ def dispatch_guard(crew_id: str, crew: dict) -> dict | None:
         return None
     if not _fresh(state):
         state = evaluate(crew_id, crew)
-        if state["ok"] is not None:
-            record(crew_id, state)
+        # Replace stale negatives even when the new probe is inconclusive;
+        # otherwise every dispatch repeats the same slow sandbox check.
+        record(crew_id, state)
         if state["ok"] is not False:
             return None
     return not_authenticated(crew_id, state.get("reason", "signed out"))
@@ -203,8 +214,7 @@ def explain_failure(crew_id: str, crew: dict | None, error: Any, *, probe: bool 
         if not probe:
             return None
         state = evaluate(crew_id, crew)
-        if state["ok"] is not None:
-            record(crew_id, state)
+        record(crew_id, state)
     if not state or state.get("ok") is not False:
         return None
     na = not_authenticated(crew_id, state.get("reason", "signed out"))

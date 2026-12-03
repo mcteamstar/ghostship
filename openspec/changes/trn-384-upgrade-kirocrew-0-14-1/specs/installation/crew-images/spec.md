@@ -55,6 +55,11 @@ Before release, maintainers SHALL test the v0.14.1 headless gateway and Crew API
 - **WHEN** the headless gateway or Crew API is incompatible with a required flow or provides no demonstrated operational benefit
 - **THEN** Ghostship retains its existing gateway startup and API path and records the evaluation outcome.
 
+#### Scenario: Headless listener is loopback-only
+- **WHEN** the candidate headless gateway binds only to loopback inside the crew container
+- **THEN** Ghostship SHALL retain the current gateway path because the transport runs in a separate container
+- **AND** maintainers SHALL record that the remaining headless API and performance matrix was not run because the required proxy boundary already fails.
+
 ### Requirement: MCP backends are not shared and Playwright stays direct
 
 Ghostship SHALL explicitly disable KiroCrew 0.14.1 MCP backend sharing in each crew's generated configuration. Playwright SHALL remain direct in the native harness configuration instead of being routed through KiroCrew's MCP gateway. Academy SHALL continue to materialize only the composition and persona MCP servers declared for each agent. The crew container remains the isolation boundary.
@@ -70,3 +75,16 @@ Ghostship SHALL explicitly disable KiroCrew 0.14.1 MCP backend sharing in each c
 - **WHEN** v0.14.1 enables full memory context for a subagent
 - **THEN** that context remains in the same crew's KiroCrew home volume
 - **AND** no memory state is shared with another crew.
+
+### Requirement: Inconclusive sandbox probes do not deny authenticated Kiro dispatch
+
+Ghostship SHALL treat a KiroCrew prerequisite result that is unauthenticated only because its sandbox is unavailable as unknown, not as confirmed sign-out. A confirmed unauthenticated result without a sandbox failure SHALL continue to block dispatch.
+
+#### Scenario: sandbox prevents a conclusive sign-in probe
+- **WHEN** the prerequisite API reports `authenticated: false` and `sandbox_unavailable: true`
+- **THEN** Ghostship treats the probe as inconclusive instead of caching a confirmed sign-out
+- **AND** Ghostship allows the real dispatch request to determine whether the stored Kiro credential works.
+
+#### Scenario: KiroCrew confirms the crew is signed out
+- **WHEN** the prerequisite API reports `authenticated: false` without `sandbox_unavailable`
+- **THEN** Ghostship records confirmed sign-out and blocks dispatch with the login guidance.
