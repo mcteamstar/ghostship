@@ -29,13 +29,6 @@ CREW_HOME_VOLUME_PREFIX = "gs-home-"
 GA_PORTSIDE_NETWORK = "ga-portside"
 GA_STARBOARD_NETWORK = "ga-starboard"
 
-# glibc resolver options for every container the transport creates on a
-# bridge network. "no-aaaa" resolves IPv4 only. On macOS, Podman's DNS
-# forwarder (gvproxy) answers AAAA queries with SERVFAIL after ~4s, so each
-# dual-stack lookup stalls 5-20s; kiro-cli's Kiro profile fetch then times out
-# and login stores no profile. ga-starboard has IPv6 disabled, so nothing is lost.
-CONTAINER_DNS_OPTIONS: tuple[str, ...] = ("no-aaaa",)
-
 # ── Worker personas ───────────────────────────────────────────────────────────
 PERSONA_NAMES = ("ghost", "spectre", "banshee", "wraith", "reaper", "raven")
 

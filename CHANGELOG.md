@@ -8,9 +8,6 @@
   inspection, and mailbox history.
 - Bound mailbox reads and harden installer inputs, with improved dispatch,
   authentication, and repository guidance.
-- Resolve IPv4 only in crew, login and transport containers. Podman's macOS
-  DNS forwarder stalls IPv6 lookups, which made kiro-cli's Kiro profile fetch
-  time out so IAM Identity Center logins stored no profile.
 
 ## v0.13.2
 

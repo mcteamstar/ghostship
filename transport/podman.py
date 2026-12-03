@@ -44,9 +44,9 @@ BUNDLE_STORAGE_ROOT = "/tmp/ga-bundle-storage"
 # CREW_VOLUME_PREFIX canonical home is transport/constants.py.
 # constants.py is a zero-dependency leaf, so importing it here is cycle-safe.
 try:
-    from constants import CONTAINER_DNS_OPTIONS, CREW_VOLUME_PREFIX  # container: flat /app/
+    from constants import CREW_VOLUME_PREFIX  # container: flat /app/
 except ModuleNotFoundError:
-    from transport.constants import CONTAINER_DNS_OPTIONS, CREW_VOLUME_PREFIX  # local dev
+    from transport.constants import CREW_VOLUME_PREFIX  # local dev
 
 logger = logging.getLogger(__name__)
 
@@ -261,7 +261,6 @@ class PodmanClient(ContainerRuntime):
             "env": env,
             "netns": {"nsmode": "bridge"},
             "Networks": {network: {}},
-            "dns_option": list(CONTAINER_DNS_OPTIONS),
             "volumes": [
                 {"name": workspace_volume,
                  "dest": KIRO_WORKSPACE_ROOT},

@@ -75,10 +75,6 @@ class TestMinimalConfig:
         assert "ga-portside" in transport_nets
         assert "ga-starboard" in transport_nets
 
-    def test_transport_resolves_ipv4_only(self) -> None:
-        doc = _parsed(_minimal_config())
-        assert doc["services"]["ga-transport"]["dns_opt"] == ["no-aaaa"]
-
     def test_radar_on_portside_only(self) -> None:
         doc = _parsed(_minimal_config())
         radar_nets = doc["services"]["ga-radar"]["networks"]

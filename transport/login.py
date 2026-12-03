@@ -71,9 +71,9 @@ _GA_CLAUDE_LOGIN_CONTAINER_PREFIX = "ga-claude-login-"
 _GA_CODEX_LOGIN_CONTAINER_PREFIX = "ga-codex-login-"
 
 try:
-    from constants import CONTAINER_DNS_OPTIONS, GA_STARBOARD_NETWORK  # noqa: F401
+    from constants import GA_STARBOARD_NETWORK  # noqa: F401
 except ModuleNotFoundError:
-    from transport.constants import CONTAINER_DNS_OPTIONS, GA_STARBOARD_NETWORK  # noqa: F401
+    from transport.constants import GA_STARBOARD_NETWORK  # noqa: F401
 
 
 # ── HTTP login/logout handler dependencies (TRN-242) ──────────────────────────
@@ -748,7 +748,6 @@ class KiroLoginFlow(LoginFlow):
             "image": cfg.kc_base_image,
             "netns": {"nsmode": "bridge"},
             "Networks": {GA_STARBOARD_NETWORK: {}},
-            "dns_option": list(CONTAINER_DNS_OPTIONS),
         }
 
 
@@ -875,7 +874,6 @@ class ClaudeLoginFlow(LoginFlow):
             "image": cfg.kc_image,
             "netns": {"nsmode": "bridge"},
             "Networks": {GA_STARBOARD_NETWORK: {}},
-            "dns_option": list(CONTAINER_DNS_OPTIONS),
         }
 
 
@@ -948,7 +946,6 @@ class CodexLoginFlow(LoginFlow):
             "image": cfg.kc_image,
             "netns": {"nsmode": "bridge"},
             "Networks": {GA_STARBOARD_NETWORK: {}},
-            "dns_option": list(CONTAINER_DNS_OPTIONS),
         }
 
 
