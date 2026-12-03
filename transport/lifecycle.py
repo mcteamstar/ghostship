@@ -1439,6 +1439,15 @@ def _patch_crew_config(
 
     full_overrides: dict[str, Any] = {
         "agent": agent_overrides,
+        # KiroCrew 0.14.0 changed MCP backend sharing from opt-in to on by
+        # default. Keep sharing off: crew sessions do not need one shared MCP
+        # process, and KiroCrew's separate sandbox for gateway backends cannot
+        # seal masked paths under rootless Podman. Leave Playwright direct too,
+        # so it runs inside the crew container without that gateway sandbox.
+        "mcp_gateway": {
+            "enabled": False,
+            "stub_overrides": {"playwright": False},
+        },
         "stt": {"enabled": False},
         "session": {
             "eager_spawn": False,

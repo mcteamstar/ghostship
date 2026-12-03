@@ -1,10 +1,10 @@
 """Pre-seed the kiro-cli SQLite DB with schema and migrations.
 
-Verified 2026-11-22 against the KiroCrew v0.13.1 GHCR index
-sha256:080c81417fd67d03ca28fdd983cb309efbcea8ee618adaeeb75a2ed96bcf58d1,
-amd64 manifest sha256:a6b29dacc90f862c7f81cf1065d36f413f586609f479a1f42fad278de5754861,
-and arm64 manifest sha256:2a6477e5acbbf1d411a2128264bbb9d47f9811c6d66840195a187fa954fb7d3d.
-Both images label the bundled Kiro CLI as 2.27.1. Running
+Verified 2026-12-03 against the KiroCrew v0.14.1 GHCR index
+sha256:2136b0a36b101d1d2b679234167a93e0a5f2801ee6cd252c0f263681673f1817,
+amd64 manifest sha256:4636b94f9ad3d4ed4c9b87440a0d2b8e6764607a2d3d409747ea00c5448765ce,
+and arm64 manifest sha256:3a57ff242af93a2527bdd119cf458b14b467464047d7810994be08e05dc70d29.
+Both images label the bundled Kiro CLI as 2.37.1. Running
 ``kiro-cli-chat whoami`` in fresh, network-isolated containers initialized the
 same ``data.sqlite3`` schema on both architectures: 11 chat migrations
 (versions 0 through 10), eight tables, and the two explicit conversation

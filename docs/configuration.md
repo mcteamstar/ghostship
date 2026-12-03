@@ -57,7 +57,7 @@ These variables are written into the transport container's environment by `insta
 | `GA_DASHBOARD_PORT_RANGE_START` | `64058` | First host port in the dashboard proxy port range. Config-file-only. |
 | `GA_DASHBOARD_PORT_RANGE_SIZE` | `64` | Number of host ports in the dashboard proxy port range. Config-file-only. |
 | `GA_PICKUP_MAX_POLL_SECS` | `30` | Cap, in seconds, on one polling round of `pickup(..., timeout_secs=N)`. A capped round returns `"reason": "timeout"`; call again to keep waiting. |
-| `KC_BASE_IMAGE` | _(Containerfile default, currently `ghcr.io/kirodotdev/kirocrew@sha256:080c81417fd67d03ca28fdd983cb309efbcea8ee618adaeeb75a2ed96bcf58d1` — the pinned KiroCrew v0.13.1 multi-arch index digest; bundled Kiro CLI 2.27.1)_ | KiroCrew base image for the crew build. `install.sh` passes it as a build arg only when set; otherwise the admission Containerfile's `ARG` default applies. |
+| `KC_BASE_IMAGE` | _(Containerfile default, currently `ghcr.io/kirodotdev/kirocrew@sha256:2136b0a36b101d1d2b679234167a93e0a5f2801ee6cd252c0f263681673f1817` — the pinned KiroCrew v0.14.1 multi-arch index digest; bundled Kiro CLI 2.37.1)_ | KiroCrew base image for the crew build. `install.sh` passes it as a build arg only when set; otherwise the admission Containerfile's `ARG` default applies. |
 | `GA_DASHBOARD_DEFAULT` | `false` | When `true`, every `launch()` call allocates a dashboard by default. Equivalent to always passing `dashboard=True`. Explicit `dashboard=False` on a `launch()` call overrides this. |
 | `GA_ORDERS_DIR` | _(unset)_ | Path on the **host** to an operator-managed directory of additional standing-order template `.md` files. Must be an absolute path (error otherwise). When set and the path exists, it is bind-mounted read-only at `/mnt/orders` inside the container; the container receives `GA_ORDERS_DIR=/mnt/orders`. A warning is logged if the path is set but missing. Config-file-only. |
 | `GA_PORTAL_TLS_MODE` | `off` | TLS mode for Caddy-owned listeners. See [portal.md](portal.md) for mode descriptions. Unrecognised values fall back to `off` with a WARNING. |
@@ -71,6 +71,13 @@ These variables are written into the transport container's environment by `insta
 Archive parsing also limits extended metadata to 64 KiB per parser read, 4 MiB total, and 16 nested headers. Transfers that exceed these limits return HTTP 413.
 
 **Git identity and Claude attribution are separate.** `GA_GIT_AUTHOR_NAME` and `GA_GIT_AUTHOR_EMAIL` (or `crew.git.author.name` and `crew.git.author.email` in `config/ghostship.yaml`) set the author and committer identity of crew commits. They do not control attribution text. Claude crews add no `Co-Authored-By` trailer to commits and no "Generated with Claude Code" text to PR descriptions. The claude toolchain bakes that setting into the crew image as a Claude Code managed setting, so no config is needed. Existing claude crews keep the image they launched with, so relaunch them after `ghostship upgrade`.
+
+KiroCrew 0.14.1's MCP backend sharing is explicitly disabled in each crew's
+generated configuration. Playwright is also kept direct in the native harness
+configuration, outside the gateway's separately sandboxed backend path. This
+avoids nested sandbox remount failures under rootless Podman; the crew container
+remains the isolation boundary. Academy still selects the MCP servers declared
+for each agent.
 
 ## Advanced / expert-only configuration
 
@@ -542,7 +549,7 @@ Ghostship does not write `knowledge.*` settings into crew configuration. The
 historical KiroCrew 0.9.0 check (PR #2448) found that its artifact watcher,
 "auto-add documents" path, and folder ingestion were opt-in. That check used
 `ghcr.io/kirodotdev/kirocrew:0.9.0` (`kiro_crew` 0.9.0), not the current pinned
-base image, so it does not establish the defaults in KiroCrew 0.13.1.
+base image, so it does not establish the defaults in KiroCrew 0.14.1.
 
 The 0.9.0 check also found no single `knowledge.auto_ingest` boolean; the
 separate `knowledge.auto_ingest_artifacts` and `knowledge.auto_add_documents`

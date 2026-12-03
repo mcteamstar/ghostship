@@ -337,9 +337,9 @@ class Config:
     # digest — resolves correctly on amd64 (Linux) and arm64 (macOS).
     # 2026-11-05: bumped v0.11.2 → v0.12.0 stable (TRN-299). Multi-arch index
     # digest — resolves correctly on amd64 (Linux) and arm64 (macOS).
-    # 2026-11-22: pinned KiroCrew v0.13.1 stable (TRN-363), Kiro CLI 2.27.1.
-    # Multi-arch index digest verified for Linux amd64 and arm64.
-    kc_base_image: str = "ghcr.io/kirodotdev/kirocrew@sha256:080c81417fd67d03ca28fdd983cb309efbcea8ee618adaeeb75a2ed96bcf58d1"
+    # 2026-12-03: pinned KiroCrew v0.14.1 stable (TRN-384), Kiro CLI 2.37.1.
+    # Verified multi-arch index; amd64 and arm64 manifests share the same DB schema.
+    kc_base_image: str = "ghcr.io/kirodotdev/kirocrew@sha256:2136b0a36b101d1d2b679234167a93e0a5f2801ee6cd252c0f263681673f1817"
 
     # ── Crew lifecycle ───────────────────────────────────────────────────────
     ga_max_crews: int = 100

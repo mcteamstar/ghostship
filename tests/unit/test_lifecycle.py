@@ -1473,12 +1473,26 @@ class TestPatchFollowsCrewBackend(unittest.TestCase):
             p.start()
         self.addCleanup(lambda: [p.stop() for p in self._patchers])
 
-    def _agent_overrides(self, backend):
+    def _config_overrides(self, backend):
         import base64
         import json
         rec = _ExecRecorder()
         self.life._patch_crew_config(rec, "gs-crew-x", backend=backend)
-        return json.loads(base64.b64decode(rec.calls[-1][-1]))["agent"]
+        return json.loads(base64.b64decode(rec.calls[-1][-1]))
+
+    def _agent_overrides(self, backend):
+        return self._config_overrides(backend)["agent"]
+
+    def test_mcp_gateway_sharing_is_disabled_for_each_crew(self):
+        for backend in ("kiro", "claude", "codex"):
+            with self.subTest(backend=backend):
+                self.assertEqual(
+                    self._config_overrides(backend)["mcp_gateway"],
+                    {
+                        "enabled": False,
+                        "stub_overrides": {"playwright": False},
+                    },
+                )
 
     def test_kiro_crew_under_claude_default(self):
         agent = self._agent_overrides("kiro")
