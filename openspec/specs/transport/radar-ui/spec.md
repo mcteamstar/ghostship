@@ -341,12 +341,12 @@ Radar SHALL use a full-width fleet header titled Ghostship Radar and display Gho
 - **AND** crew status, attention cues and available dashboard and copy actions remain accessible
 
 #### Scenario: Scan a long desktop list
-- **WHEN** the operator scrolls the fleet results in a desktop pane with room for independent scrolling
+- **WHEN** an operator scrolls the fleet results in a desktop pane with room for independent scrolling
 - **THEN** fleet controls stay available and the visible table column headings stay aligned with both groups
 - **AND** using a dashboard or copy action does not change the selected crew
 
 ### Requirement: Fleet shows internal mail activity
-Radar SHALL show each crew's retained unique crew-sent mail count with the concise label `Mail` in List and Cards. It SHALL NOT show a mail activity sparkline or one-hour count. The activity summary SHALL refresh independently of the five-second fleet poll.
+Radar SHALL show each crew's retained unique crew-sent mail count with the concise label `Mail` in List and Cards. It SHALL NOT show a mail activity sparkline, one-hour count, or separate mail refresh status copy. The activity summary SHALL refresh independently of the five-second fleet poll.
 
 #### Scenario: Crew has retained sent mail
 - **WHEN** a crew has retained crew-originated messages
