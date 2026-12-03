@@ -730,6 +730,15 @@ class TestLoginFlowContainerCreatePayload(unittest.TestCase):
         payload = CodexLoginFlow()._container_create_payload("ga-codex-login-test")
         self.assertEqual(payload["name"], "ga-codex-login-test")
 
+    def test_every_login_payload_resolves_ipv4_only(self):
+        # Podman's macOS DNS forwarder stalls AAAA lookups; without no-aaaa
+        # kiro-cli's profile fetch times out and login stores no profile.
+        from transport.login import ClaudeLoginFlow, CodexLoginFlow, KiroLoginFlow
+        for flow in (KiroLoginFlow(), ClaudeLoginFlow(), CodexLoginFlow()):
+            with self.subTest(backend=flow.backend):
+                payload = flow._container_create_payload("ga-login-test")
+                self.assertEqual(payload.get("dns_option"), ["no-aaaa"])
+
 
 class TestLoginFlowSingletons(unittest.TestCase):
     """Module-level singletons are distinct instances of the right classes."""

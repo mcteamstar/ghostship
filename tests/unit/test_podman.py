@@ -70,6 +70,22 @@ class TestContainerCreate(unittest.TestCase):
         call_kwargs = mock_client.request.call_args
         self.assertEqual(call_kwargs[0][0], "POST")
 
+    def test_container_create_resolves_ipv4_only(self):
+        """Crew containers get the no-aaaa resolver option (IPv4-only DNS)."""
+        mock_client = MagicMock()
+        mock_client.request.return_value = _response(201, b'{"Id": "abc123"}', {"Id": "abc123"})
+        pc = self._make_client(mock_client)
+        pc.container_create(
+            name="gs-test",
+            image="localhost/kirocrew:latest",
+            env={},
+            network="ga-starboard",
+            workspace_volume="gs-vol-test",
+            home_volume="gs-home-test",
+        )
+        spec = mock_client.request.call_args.kwargs["json"]
+        self.assertEqual(spec["dns_option"], ["no-aaaa"])
+
     def test_container_create_error_raises(self):
         """A 500 response from container_create raises HTTPStatusError."""
         mock_client = MagicMock()

@@ -247,6 +247,9 @@ def generate_compose(config: ComposeConfig) -> str:
                 "restart": "always",
                 "security_opt": ["label=disable"],
                 "networks": ["ga-portside", "ga-starboard"],
+                # IPv4-only lookups: Podman's macOS DNS forwarder stalls AAAA
+                # queries (see CONTAINER_DNS_OPTIONS in transport/constants.py).
+                "dns_opt": ["no-aaaa"],
                 "volumes": transport_volumes,
                 "environment": transport_environment,
                 "secrets": transport_secrets,
