@@ -31,32 +31,32 @@ components:
     declarations: [{kind: npm, path: crews/spec-ops/toolchains/codex.sh, package: '@agentclientprotocol/codex-acp'}]
     source: {type: npm, package: '@agentclientprotocol/codex-acp'}
     version_policy: Exact npm pin; upgrade with its bundled Codex CLI.
-    compatibility: {status: unknown, evidence: null}
-    review: {owner: Ghostship maintainers, last_reviewed: 2026-11-08, outcome: candidate-observed, next_review: 2026-12-08, evidence: https://github.com/mcteamstar/ghostship/blob/e98c54ebb43d41b63513536c4bada038a39cbbc3/docs/dependency-review-2026-11-08.md}
+    compatibility: {status: unknown, evidence: 'Codex ACP 2.13.0 passed an authenticated Corsair task with five tool calls. Full model catalogue coverage remains unverified.'}
+    review: {owner: Ghostship maintainers, last_reviewed: 2026-12-04, outcome: 2.13.0-corsair-smoke-passed, next_review: 2027-01-03, evidence: openspec/changes/archive/2026-12-04-trn-388-codex-scratch-sandbox/design.md}
   - id: codex-cli
     name: Codex CLI supplied by Codex ACP
     category: derived component
     declarations: [{kind: derived, path: crews/spec-ops/toolchains/codex.sh, parents: [codex-acp]}]
     source: {type: derived, parent: codex-acp}
     version_policy: Adapter-supplied; installed resolution unknown. Do not install a separate CLI version.
-    compatibility: {status: unsupported, evidence: 'Known initial finding: adapter model catalogue does not cover the model set advertised by KiroCrew. Verify model support, discovery and an actual-model fresh-crew turn before release.'}
-    review: {owner: Ghostship maintainers, last_reviewed: 2026-11-08, outcome: compatibility-unsupported, next_review: 2026-12-08, evidence: https://github.com/mcteamstar/ghostship/blob/e98c54ebb43d41b63513536c4bada038a39cbbc3/docs/dependency-review-2026-11-08.md}
+    compatibility: {status: unknown, evidence: 'Bundled Codex CLI 0.172.0 passed the Corsair fresh-crew turn. Model discovery and full catalogue coverage still need verification.'}
+    review: {owner: Ghostship maintainers, last_reviewed: 2026-12-04, outcome: fresh-crew-turn-passed-model-discovery-pending, next_review: 2027-01-03, evidence: openspec/changes/archive/2026-12-04-trn-388-codex-scratch-sandbox/design.md}
   - id: claude-agent-acp
     name: Claude ACP adapter
     category: agent adapter
     declarations: [{kind: npm, path: crews/spec-ops/toolchains/claude.sh, package: '@agentclientprotocol/claude-agent-acp'}]
     source: {type: npm, package: '@agentclientprotocol/claude-agent-acp'}
     version_policy: Exact npm pin; review with Claude Code.
-    compatibility: {status: unknown, evidence: null}
-    review: {owner: Ghostship maintainers, last_reviewed: 2026-11-08, outcome: candidate-observed, next_review: 2026-12-08, evidence: https://github.com/mcteamstar/ghostship/blob/e98c54ebb43d41b63513536c4bada038a39cbbc3/docs/dependency-review-2026-11-08.md}
+    compatibility: {status: unknown, evidence: 'https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp'}
+    review: {owner: Ghostship maintainers, last_reviewed: 2026-12-04, outcome: 0.114.0-pinned-runtime-validation-pending, next_review: 2027-01-03, evidence: 'https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp'}
   - id: claude-code
     name: Claude Code CLI
     category: agent CLI
     declarations: [{kind: npm, path: crews/spec-ops/toolchains/claude.sh, package: '@anthropic-ai/claude-code'}]
     source: {type: npm, package: '@anthropic-ai/claude-code'}
-    version_policy: Exact npm pin; coupled to Claude ACP.
-    compatibility: {status: unknown, evidence: null}
-    review: {owner: Ghostship maintainers, last_reviewed: 2026-11-08, outcome: candidate-observed, next_review: 2026-12-08, evidence: https://github.com/mcteamstar/ghostship/blob/e98c54ebb43d41b63513536c4bada038a39cbbc3/docs/dependency-review-2026-11-08.md}
+    version_policy: Exact npm pin; coupled to Claude ACP and must be >=2.1.328 when ACP 0.114.0 supplies MCP servers.
+    compatibility: {status: unknown, evidence: 'https://www.npmjs.com/package/@anthropic-ai/claude-code'}
+    review: {owner: Ghostship maintainers, last_reviewed: 2026-12-04, outcome: 2.1.332-pinned-runtime-validation-pending, next_review: 2027-01-03, evidence: 'https://www.npmjs.com/package/@anthropic-ai/claude-code'}
   - id: openspec-cli
     name: OpenSpec CLI
     category: development CLI
