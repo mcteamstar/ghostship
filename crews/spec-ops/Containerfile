@@ -51,7 +51,7 @@ RUN set -e; \
     rm -rf /tmp/toolchains
 LABEL org.ghostship.toolchains=$AGENT_TOOLCHAINS
 
-# Preserve the signing-key credential mask on rootless Linux (TRN-312).
+# Preserve the signing-key and scratch masks on rootless Linux.
 COPY patch_sandbox_seal.py /tmp/patch_sandbox_seal.py
 RUN python3 /tmp/patch_sandbox_seal.py && rm /tmp/patch_sandbox_seal.py
 

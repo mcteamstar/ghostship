@@ -485,12 +485,12 @@ When `codex` is in `AGENT_TOOLCHAINS`, the spec-ops image SHALL install a pinned
 
 ### Requirement: KiroCrew 0.7.x crew config options
 
-The crew config patch applied by the transport SHALL use `sandbox_allow_unsandboxed_exec: true` instead of `sandbox: "off"` for Podman rootless compatibility. It SHALL set `orchestrator.max_plan_duration_seconds` to a value above 7200 to accommodate long SDD runs. The Captain check-in cron SHALL include `minimal_context: true` to reduce token cost on low-overhead Raven patrols.
+The crew config patch applied by the transport SHALL set `orchestrator.max_plan_duration_seconds` to a value above 7200 to accommodate long SDD runs. The Captain check-in cron SHALL include `minimal_context: true` to reduce token cost on low-overhead Raven patrols. The `crew-lifecycle/configuration` capability defines the sandbox configuration for each backend.
 
 #### Scenario: sandbox_allow_unsandboxed_exec set in crew config
 
 - **WHEN** the transport applies the crew config patch via `_patch_crew_config`
-- **THEN** `config.local.json` inside the crew contains `agent.sandbox_allow_unsandboxed_exec = true` and does NOT contain `agent.sandbox = "off"`
+- **THEN** the effective `agent.sandbox` and `agent.sandbox_allow_unsandboxed_exec` values follow the rules for the crew's backend in `crew-lifecycle/configuration`
 
 #### Scenario: orchestrator.max_plan_duration_seconds set above 7200
 
