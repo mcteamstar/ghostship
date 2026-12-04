@@ -3,7 +3,7 @@
 ## 1. Build an isolated, disposable E2E stack
 
 - [ ] 1.1 Build a test-only crew image with a deterministic fake ACP executable implementing the protocol expected by the pinned KiroCrew adapter; verify a real Transport launch and batch dispatch return the fixed fixture response without provider credentials.
-- [ ] 1.2 Start Portal, Transport, and the fixture with unique temporary HOME/data, Podman store/socket, network, and port resources; add unconditional cleanup and verify both success and forced failure stop the Podman service and remove only job-scoped sockets, containers, networks, volumes, secrets, and temporary data.
+- [ ] 1.2 Start Portal, Transport, and the fixture with unique temporary HOME/data, Podman store/socket, network, and port resources. Verify the isolated fixtures manage their own crew lifetimes and both success and forced failure clean up only the job's resources.
 
 ## 2. Cover authenticated dashboard and transport flows
 
@@ -14,7 +14,7 @@
 ## 3. Cover Radar mailbox history in a real browser
 
 - [ ] 3.1 Build and serve the current Radar bundle in the isolated stack and add a pinned browser automation setup; verify the browser can authenticate and open a crew's Messages view without external fleet dependencies.
-- [ ] 3.2 Add browser assertions for authenticated mailbox history success, unavailable response, and retry; verify synthetic message bodies are never rendered and unavailable history is not shown as an empty mailbox.
+- [ ] 3.2 Assert authenticated mailbox history success and unavailable states, then retry against a recovered response. Verify Retry clears the unavailable state and shows the expected synthetic subjects without message bodies or attachments, and unavailable history never appears as an empty mailbox.
 
 ## 4. Gate pull requests on the isolated E2E suite
 
