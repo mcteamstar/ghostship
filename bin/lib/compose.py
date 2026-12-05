@@ -45,6 +45,7 @@ class ComposeConfig:
     # Required
     data_dir: str
     podman_sock: str
+    resource_prefix: str = "ga"
     port: str = "64057"
     host: str = "127.0.0.1"
     portal_bind: str = "127.0.0.1"
@@ -88,6 +89,7 @@ class ComposeConfig:
     ga_rate_limit_files: str = "60:60"
     ga_rate_limit_crew_api: str = "120:60"
     ga_rate_limit_dashboard_auth: str = "600:60"
+    ga_trusted_proxy_cidr: str = ""
     ga_dashboard_port_range_start: str = "64058"
     ga_dashboard_default: str = "false"
     ga_dashboard_port_range_size: str = "64"
@@ -124,6 +126,16 @@ class ComposeConfig:
 def generate_compose(config: ComposeConfig) -> str:
     """Return a PyYAML-serialised compose.yml string for the given config."""
 
+    prefix = config.resource_prefix.strip() or "ga"
+
+    def resource(name: str) -> str:
+        return f"{prefix}-{name}"
+
+    def secret_mount(source: str, target: str) -> str | dict[str, str]:
+        if source == target:
+            return source
+        return {"source": source, "target": target}
+
     # --- Transport volumes ---
     transport_volumes = [
         f"{config.data_dir}:/data",
@@ -135,7 +147,7 @@ def generate_compose(config: ComposeConfig) -> str:
         f"{config.data_dir}/academy/mcp:/mcp:ro",
         f"{config.data_dir}/crews:/crews:ro",
         f"{config.podman_sock}:{config.podman_sock}",
-        "ga-portal-admin:/run/ga-portal-admin:ro",
+        f"{resource('portal-admin')}:/run/ga-portal-admin:ro",
     ]
     if config.ga_orders_dir:
         transport_volumes.append(f"{config.ga_orders_dir}:/mnt/orders:ro")
@@ -200,6 +212,7 @@ def generate_compose(config: ComposeConfig) -> str:
         "GA_RATE_LIMIT_FILES": config.ga_rate_limit_files,
         "GA_RATE_LIMIT_CREW_API": config.ga_rate_limit_crew_api,
         "GA_RATE_LIMIT_DASHBOARD_AUTH": config.ga_rate_limit_dashboard_auth,
+        "GA_TRUSTED_PROXY_CIDR": config.ga_trusted_proxy_cidr,
         "GA_DASHBOARD_PORT_RANGE_START": config.ga_dashboard_port_range_start,
         "GA_DASHBOARD_DEFAULT": config.ga_dashboard_default,
         "GA_DASHBOARD_PORT_RANGE_SIZE": config.ga_dashboard_port_range_size,
@@ -208,17 +221,26 @@ def generate_compose(config: ComposeConfig) -> str:
         "GA_PORTAL_SESSION_TTL_SECS": config.ga_portal_session_ttl_secs,
         "GA_ORDERS_DIR": orders_dir_container,
         "KC_IMAGE": config.kc_image,
+        "GA_RESOURCE_PREFIX": prefix,
     }
 
     # --- Transport secrets ---
-    transport_secrets: list[str] = ["ga-transport-secret"]
+    transport_secrets: list[str | dict[str, str]] = [
+        secret_mount(resource("transport-secret"), "ga-transport-secret")
+    ]
     if config.ga_api_key:
-        transport_secrets.append("ga-api-key")
+        transport_secrets.append(
+            secret_mount(resource("api-key"), "ga-api-key")
+        )
 
     # --- Portal secrets ---
-    portal_secrets: list[str] = ["ga-transport-secret"]
+    portal_secrets: list[str | dict[str, str]] = [
+        secret_mount(resource("transport-secret"), "ga-transport-secret")
+    ]
     if config.ga_api_key:
-        portal_secrets.append("ga-api-key")
+        portal_secrets.append(
+            secret_mount(resource("api-key"), "ga-api-key")
+        )
 
     # --- Portal ports ---
     dashboard_ports = config.dashboard_port_range_start
@@ -230,47 +252,45 @@ def generate_compose(config: ComposeConfig) -> str:
     ]
 
     # --- Top-level secrets ---
-    top_secrets: dict = {
-        "ga-transport-secret": {"external": True},
-    }
+    top_secrets: dict = {resource("transport-secret"): {"external": True}}
     if config.ga_api_key:
-        top_secrets["ga-api-key"] = {"external": True}
+        top_secrets[resource("api-key")] = {"external": True}
 
     # --- Build the document ---
     doc: dict = {
         "services": {
             "ga-transport": {
                 "image": "localhost/transport:latest",
-                "container_name": "ga-transport",
+                "container_name": resource("transport"),
                 "restart": "always",
                 "security_opt": ["label=disable"],
-                "networks": ["ga-portside", "ga-starboard"],
+                "networks": [resource("portside"), resource("starboard")],
                 "volumes": transport_volumes,
                 "environment": transport_environment,
                 "secrets": transport_secrets,
             },
             "ga-radar": {
                 "image": "localhost/ga-radar:latest",
-                "container_name": "ga-radar",
+                "container_name": resource("radar"),
                 "restart": "unless-stopped",
-                "networks": ["ga-portside"],
+                "networks": [resource("portside")],
                 "environment": {
                     "TRANSPORT_URL": "http://ga-transport:64057",
                 },
-                "secrets": ["ga-transport-secret"],
+                "secrets": [secret_mount(resource("transport-secret"), "ga-transport-secret")],
                 "depends_on": ["ga-transport"],
             },
             "ga-portal": {
                 "image": "docker.io/caddy:2",
-                "container_name": "ga-portal",
+                "container_name": resource("portal"),
                 "restart": "always",
                 "ports": portal_ports,
-                "networks": ["ga-portside"],
+                "networks": [resource("portside")],
                 "secrets": portal_secrets,
                 "volumes": [
                     f"{config.data_dir}/caddy/initial-config.json:/config/initial-config.json:ro",
-                    "ga-portal-data:/data",
-                    "ga-portal-admin:/run/ga-portal-admin:rw",
+                    f"{resource('portal-data')}:/data",
+                    f"{resource('portal-admin')}:/run/ga-portal-admin:rw",
                 ],
                 "command": [
                     "caddy",
@@ -282,13 +302,13 @@ def generate_compose(config: ComposeConfig) -> str:
             },
         },
         "networks": {
-            "ga-portside": {"external": True},
-            "ga-starboard": {"external": True},
+            resource("portside"): {"external": True},
+            resource("starboard"): {"external": True},
         },
         "secrets": top_secrets,
         "volumes": {
-            "ga-portal-data": None,
-            "ga-portal-admin": None,
+            resource("portal-data"): None,
+            resource("portal-admin"): None,
         },
     }
 
@@ -336,6 +356,7 @@ def _config_from_env() -> ComposeConfig:
     return ComposeConfig(
         data_dir=data_dir,
         podman_sock=podman_sock,
+        resource_prefix=env.get("GA_RESOURCE_PREFIX", "ga"),
         port=port,
         host=host,
         portal_bind=portal_bind,
@@ -377,6 +398,7 @@ def _config_from_env() -> ComposeConfig:
         ga_rate_limit_files=env.get("GA_RATE_LIMIT_FILES", "60:60"),
         ga_rate_limit_crew_api=env.get("GA_RATE_LIMIT_CREW_API", "120:60"),
         ga_rate_limit_dashboard_auth=env.get("GA_RATE_LIMIT_DASHBOARD_AUTH", "600:60"),
+        ga_trusted_proxy_cidr=env.get("GA_TRUSTED_PROXY_CIDR", ""),
         ga_dashboard_port_range_start=dashboard_start,
         ga_dashboard_default=env.get("GA_DASHBOARD_DEFAULT", "false"),
         ga_dashboard_port_range_size=dashboard_size,

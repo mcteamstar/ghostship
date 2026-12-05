@@ -135,3 +135,92 @@ def test_multi_task_orders_key_intents_by_change_or_review_track() -> None:
     assert "same `<change>/<persona>` key" in sdd
     assert "start those change/persona work items sequentially" in sdd
     assert "stop all further starts across the change list" in sdd
+
+
+def test_independent_review_discovers_and_partitions_test_inventory() -> None:
+    import transport.captain as captain
+
+    root = Path(__file__).resolve().parents[2]
+    order = captain._substitute_placeholders((root / "academy" / "orders" / "independent-review.md").read_text())
+
+    assert "tracked plus in-scope untracked test inventory" in order
+    assert "shard with the fewest assigned test files" in order
+    assert "normalized repository-relative path" in order
+    assert "empty shard scopes are allowed" in order
+    assert "every discovered test file to exactly one shard" in order
+    for fixed_scope in ("transport/", "tests/unit/", "tests/integration/"):
+        assert fixed_scope not in order
+
+
+def test_independent_review_derives_privacy_scope_from_target_repository() -> None:
+    import transport.captain as captain
+
+    root = Path(__file__).resolve().parents[2]
+    order = captain._substitute_placeholders((root / "academy" / "orders" / "independent-review.md").read_text())
+    normalized_order = order.lower()
+
+    assert "tracked and untracked maintained text files" in normalized_order
+    assert "project-specific identifiers" in normalized_order
+    assert "wherever they are located" in normalized_order
+    assert "do not limit the scan to conventional directory names" in normalized_order
+    assert "do not assume identifiers from this project" in normalized_order
+    for project_specific_example in ("docs/", "openspec/", "TRN-nnn", "/Users/<name>/", "~/development/"):
+        assert project_specific_example not in order
+
+
+def test_sdd_derives_checkout_and_worktree_paths_from_execution_context() -> None:
+    import transport.captain as captain
+
+    root = Path(__file__).resolve().parents[2]
+    order = captain._substitute_placeholders((root / "academy" / "orders" / "spec-driven-development.md").read_text())
+
+    assert "git rev-parse --show-toplevel" in order
+    assert "sibling path derived from main_repo_root" in order
+    assert "absolute-worktree-path-recorded-for-this-change" in order
+    assert "Git's existing worktree list" in order
+    for fixed_checkout in (
+        "/home/kirocrew/workplace/kirocrew-workspace/repo",
+        "git -C repo worktree",
+        "../repo-<change-name>",
+        "/repo-<change-name>",
+    ):
+        assert fixed_checkout not in order
+
+
+def test_sdd_discovers_and_reuses_target_repository_verification_command() -> None:
+    import transport.captain as captain
+
+    root = Path(__file__).resolve().parents[2]
+    order = captain._substitute_placeholders((root / "academy" / "orders" / "spec-driven-development.md").read_text())
+    normalized_order = order.lower()
+
+    assert "repository-documented verification command" in normalized_order
+    assert "project manifests, and ci configuration" in normalized_order
+    assert "record each command and the repository source" in normalized_order
+    assert "rerun the same command or commands after resolution" in normalized_order
+    assert "do not guess a command" in normalized_order
+    assert "do not report verification as passing" in normalized_order
+    assert "bash scripts/run.sh --unit" not in order
+
+
+def test_builtin_orders_do_not_assume_ghostship_repository_layout() -> None:
+    root = Path(__file__).resolve().parents[2]
+    order_dir = root / "academy" / "orders"
+    repository_specific_assumptions = (
+        "transport/",
+        "tests/unit/",
+        "tests/integration/",
+        "docs/",
+        "openspec/",
+        "TRN-nnn",
+        "/Users/<name>/",
+        "~/development/",
+        "bash scripts/run.sh",
+        "/home/kirocrew/workplace/kirocrew-workspace/repo",
+        "../repo-<change-name>",
+    )
+
+    for order_file in order_dir.glob("*.md"):
+        text = order_file.read_text(encoding="utf-8")
+        for assumption in repository_specific_assumptions:
+            assert assumption not in text, f"{assumption!r} is hardcoded in {order_file.name}"

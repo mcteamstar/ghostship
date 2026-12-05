@@ -3,7 +3,7 @@ name: ghostship-capability
 description: Configure what ghostship crews can do — agent personas, skills, steering, MCP server catalogue, security policies, crew compositions, and environment variables. Use when the task is about changing what agents know or can access, adding a new composition, wiring an MCP server into the catalogue, or tuning configuration — not about installing ghostship (ghostship-admin) or driving an already-running fleet (ghostship-command).
 metadata:
   author: ghostship
-  version: "0.13.2"
+  version: "0.14.0"
 ---
 
 # Ghostship Capability
@@ -65,6 +65,12 @@ replacing existing guidance.
 
 Then add `"scout"` to `manifest.json`'s `agents` list (or keep `"*"` to
 load all agents automatically).
+
+**Change backend selection** — `backends.default` takes a scalar naming the
+runtime default backend (`kiro`, `claude` or `codex`); kiro is always enabled.
+Claude and Codex are enabled by the presence of their `backends.claude` /
+`backends.codex` sections in the config (an empty mapping enables the backend
+with its built-in defaults). The legacy list form is no longer accepted.
 
 **Change model selection** — use `model.default` for the global fallback,
 `backends.<backend>.model.default` for a backend fallback, or
@@ -180,14 +186,16 @@ For HTTP servers:
 }
 ```
 
-Secrets like `${MY_SERVER_TOKEN}` are resolved from the transport environment
-at crew setup time. Supply them through the deployment's environment or secret
-mechanism; keep secret values out of the YAML config and the MCP catalogue:
-
-```bash
-# Example runtime environment (do not put literal secrets in ghostship.yaml)
-MY_SERVER_TOKEN="sk-..."
-```
+Secrets like `${MY_SERVER_TOKEN}` are resolved from the **transport container's
+environment** at crew setup time. Keep secret values out of the YAML config and
+the MCP catalogue. The generated `compose.yml` passes only the allowlisted
+config-file values (`GA_*`/`KIRO_*`/`KC_*`) — the stock installer has **no
+arbitrary environment passthrough**, shell exports do not reach the container,
+and unrecognised YAML keys are warned about and ignored. An entry that
+references a secret the transport never received will be written with the
+literal `${MY_SERVER_TOKEN}` string and will auth-fail at call time. A custom
+compose deployment can add an arbitrary variable, but that is unverified and
+unsupported — prefer not to rely on it.
 
 Servers with a `headers` field are automatically marked `poolable: false`
 (they carry per-session credentials and can't be shared across sessions).
@@ -204,7 +212,9 @@ in the relevant `manifest.json`:
 }
 ```
 
-An empty `[]` means no MCP servers. The field must be present.
+The `mcpServers` key is optional — a manifest without it stages no
+`.agents/mcp/servers.json` and adds no composition entries to personas. An
+empty `[]` is equivalent to omitting the key.
 
 ---
 
@@ -249,7 +259,7 @@ FROM ghcr.io/kirodotdev/kirocrew:0.8.0
 - `"agents": "*"` loads all agents in `academy/agents/`; pass a list to restrict
 - `"skills": "*"` loads all skills; pass a list to restrict
 - `"steering": "*"` loads all steering files; pass a list to restrict
-- `"mcpServers": []` is required (even if empty)
+- `"mcpServers"` is optional — omit it (or pass `[]`) to stage no MCP servers
 
 **4. Rebuild:**
 
@@ -292,6 +302,7 @@ Common settings (full reference: `docs/configuration.md`):
 
 | YAML setting | Purpose |
 |:-------------|:--------|
+| `backends.default` | Scalar naming the runtime default backend (kiro always; claude/codex via their sections) |
 | `model.default` | Global model fallback |
 | `backends.<backend>.model.default` | Backend-specific model fallback |
 | `backends.<backend>.model.override` | Force a model for one backend |
@@ -299,7 +310,9 @@ Common settings (full reference: `docs/configuration.md`):
 | `crew.memory.min_free_mem_gb` | Available-memory floor before starting a crew |
 | `crew.idle_timeout_secs` | Idle duration before a crew container is stopped |
 
-Secrets referenced in the MCP catalogue (e.g. `${MY_TOKEN}`) must be supplied
-through the deployment's runtime environment or secret mechanism; they're
-injected into the transport environment at install time. Do not put secret
-values in the YAML config or the MCP catalogue.
+Secrets referenced in the MCP catalogue (e.g. `${MY_TOKEN}`) are substituted
+from the transport container's environment at crew setup time. The stock
+installer passes only the allowlisted config-file values to the container, so
+arbitrary catalogue secrets are not supported — the entry ships with the
+literal `${MY_TOKEN}` string and the server auth-fails at call time. Do not
+put secret values in the YAML config or the MCP catalogue.

@@ -16,6 +16,8 @@ config.py.
 
 from __future__ import annotations
 
+import os
+
 # ── Crew gateway ──────────────────────────────────────────────────────────────
 # KiroCrew gateway port — fixed by upstream, not configurable from this transport.
 CREW_GATEWAY_PORT = 5476
@@ -26,8 +28,9 @@ CREW_VOLUME_PREFIX = "gs-vol-"
 CREW_HOME_VOLUME_PREFIX = "gs-home-"
 
 # ── Podman networks ───────────────────────────────────────────────────────────
-GA_PORTSIDE_NETWORK = "ga-portside"
-GA_STARBOARD_NETWORK = "ga-starboard"
+_RESOURCE_PREFIX = os.environ.get("GA_RESOURCE_PREFIX", "ga").strip() or "ga"
+GA_PORTSIDE_NETWORK = f"{_RESOURCE_PREFIX}-portside"
+GA_STARBOARD_NETWORK = f"{_RESOURCE_PREFIX}-starboard"
 
 # ── Worker personas ───────────────────────────────────────────────────────────
 PERSONA_NAMES = ("ghost", "spectre", "banshee", "wraith", "reaper", "raven")

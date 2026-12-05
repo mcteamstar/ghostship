@@ -102,6 +102,31 @@ async def api_crews(request: Request) -> Response:
     )
 
 
+async def api_crew_mail_activity(request: Request) -> Response:
+    """GET /api/crews/mail-activity — proxy the fleet activity summary.
+
+    Portal sessions are enforced by the Caddy route in front of Radar. The
+    transport secret is added here, and all upstream failures become one safe
+    unavailable response so an empty or partial fleet is never implied.
+    """
+    url = f"{TRANSPORT_URL}/internal/crews/mail-activity"
+    headers = {"X-Transport-Token": _TRANSPORT_SECRET}
+    try:
+        # Aggregation reads each crew mailbox through Podman's archive API;
+        # this fleet-wide request takes longer than the registry-only proxies.
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.get(url, headers=headers)
+    except httpx.RequestError as exc:
+        logger.error("Transport unreachable for mail activity (%s)", type(exc).__name__)
+        return JSONResponse({"error": "mail activity unavailable"}, status_code=502)
+
+    if resp.status_code != 200:
+        logger.error("Transport returned %d for fleet mail activity", resp.status_code)
+        return JSONResponse({"error": "mail activity unavailable"}, status_code=502)
+
+    return Response(content=resp.content, status_code=200, media_type="application/json")
+
+
 async def api_crew_agents(request: Request) -> Response:
     """GET /api/crews/{crew_id}/agents — proxy to ga-transport per-crew agents endpoint (TRN-304).
 
@@ -188,6 +213,23 @@ async def api_crew_mail_subjects(request: Request) -> Response:
 # the upstream URL keeps a browser-supplied path segment from rewriting the
 # transport path it is proxied to.
 _CREW_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,48}[a-z0-9]$|^[a-z0-9]$")
+
+async def api_crew_mail_history(request: Request) -> Response:
+    crew_id = request.path_params["crew_id"]
+    if not _CREW_ID_RE.fullmatch(crew_id):
+        return JSONResponse({"error": "crew not found"}, status_code=404)
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.get(
+                f"{TRANSPORT_URL}/internal/crews/{crew_id}/mail-history",
+                headers={"X-Transport-Token": _TRANSPORT_SECRET},
+            )
+    except httpx.RequestError:
+        return JSONResponse({"error": "mailbox history unavailable"}, status_code=502)
+    if response.status_code != 200:
+        return JSONResponse({"error": "mailbox history unavailable"}, status_code=502)
+    return Response(response.content, media_type="application/json")
+
 
 # The refresh checks the stored profile, compares the container and may exec into
 # it, behind the credential lock. The transport runs these steps one after another:
@@ -320,8 +362,10 @@ def build_app(static_dir: Path) -> Starlette:
         routes=[
             Route("/health", health),
             Route("/api/crews", api_crews),
+            Route("/api/crews/mail-activity", api_crew_mail_activity),
             Route("/api/crews/{crew_id}/agents", api_crew_agents),
             Route("/api/crews/{crew_id}/mail-subjects", api_crew_mail_subjects),
+            Route("/api/crews/{crew_id}/mail-history", api_crew_mail_history),
             Route("/api/crews/{crew_id}/auth/refresh", api_crew_auth_refresh, methods=["POST"]),
             Route("/", index),
             Mount(

@@ -135,6 +135,12 @@ class TestMinimalConfig:
         keys = list(doc["services"].keys())
         assert keys == ["ga-transport", "ga-radar", "ga-portal"]
 
+    def test_trusted_proxy_cidr_is_passed_through_when_empty_or_configured(self) -> None:
+        for cidr in ("", "10.0.0.0/8,2001:db8::/32"):
+            doc = _parsed(_minimal_config(ga_trusted_proxy_cidr=cidr))
+            env = doc["services"]["ga-transport"]["environment"]
+            assert env["GA_TRUSTED_PROXY_CIDR"] == cidr
+
 
 # ---------------------------------------------------------------------------
 # (b) With GA_API_KEY — secret mount appears
@@ -171,6 +177,36 @@ class TestWithoutApiKey:
     def test_no_api_key_in_top_level_secrets(self) -> None:
         doc = _parsed(_minimal_config(ga_api_key=""))
         assert "ga-api-key" not in doc["secrets"]
+
+    def test_resource_prefix_is_scoped_without_changing_service_dns(self) -> None:
+        doc = _parsed(_minimal_config(
+            resource_prefix="e2e-run-123", ga_api_key="test-api-key"
+        ))
+        assert doc["services"]["ga-transport"]["container_name"] == "e2e-run-123-transport"
+        assert doc["services"]["ga-portal"]["container_name"] == "e2e-run-123-portal"
+        assert "e2e-run-123-portside" in doc["networks"]
+        assert "e2e-run-123-starboard" in doc["networks"]
+        assert "e2e-run-123-transport-secret" in doc["secrets"]
+        assert {
+            "source": "e2e-run-123-transport-secret",
+            "target": "ga-transport-secret",
+        } in doc["services"]["ga-transport"]["secrets"]
+        assert {
+            "source": "e2e-run-123-api-key",
+            "target": "ga-api-key",
+        } in doc["services"]["ga-transport"]["secrets"]
+        assert {
+            "source": "e2e-run-123-transport-secret",
+            "target": "ga-transport-secret",
+        } in doc["services"]["ga-radar"]["secrets"]
+        assert (
+            doc["services"]["ga-radar"]["environment"]["TRANSPORT_URL"]
+            == "http://ga-transport:64057"
+        )
+        assert (
+            doc["services"]["ga-transport"]["environment"]["GA_RESOURCE_PREFIX"]
+            == "e2e-run-123"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -301,3 +337,10 @@ class TestPortalPorts:
         assert f"{host}:64058-64121:64058-64121" in portal["ports"]
         assert transport["environment"]["GA_TRANSPORT_BIND"] == "0.0.0.0"
         assert transport["environment"]["GA_PORTAL_HOST"] == host
+
+
+def test_config_from_env_reads_trusted_proxy_cidr(monkeypatch) -> None:
+    monkeypatch.setenv("DATA_DIR", "/data/ghost-academy")
+    monkeypatch.setenv("PODMAN_SOCK", "/run/user/1000/podman/podman.sock")
+    monkeypatch.setenv("GA_TRUSTED_PROXY_CIDR", "10.0.0.0/8")
+    assert _config_from_env().ga_trusted_proxy_cidr == "10.0.0.0/8"

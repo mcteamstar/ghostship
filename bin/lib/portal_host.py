@@ -108,6 +108,7 @@ def resolve_api_key(
     ga_api_key_disabled: str = "",
     ga_api_key_source: str = "",
     ga_api_key_deprecated_off: str = "",
+    flag_source: str = "--api-key",
 ) -> dict:
     """Resolve and persist the endpoint API key.
 
@@ -131,13 +132,13 @@ def resolve_api_key(
         else:
             _write_secret(flag_file, "")
 
-    # Apply --api-key flag
+    # Apply --api-key / --api-key-stdin flag
     if api_key_flag_passed:
         _write_secret(flag_file, flag_api_key)
         if flag_api_key:
-            print(f"✓ API key from --api-key saved to {flag_file} (reused on future installs)")
+            print(f"✓ API key from {flag_source} saved to {flag_file} (reused on future installs)")
         else:
-            print("✓ Saved --api-key cleared")
+            print(f"✓ Saved {flag_source} cleared")
 
     # Resolve effective key
     result_key = ""

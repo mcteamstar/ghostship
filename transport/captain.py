@@ -25,6 +25,11 @@ except ModuleNotFoundError:
     from transport.podman import PodmanClient  # local dev
 
 try:
+    from mail_subjects import _HEADER_READ_LIMIT, _bounded_archive_read  # container: flat /app/
+except ModuleNotFoundError:
+    from transport.mail_subjects import _HEADER_READ_LIMIT, _bounded_archive_read  # local dev
+
+try:
     from registry import _load_registry, _registry_lock, _save_registry, _read_crew_secret, registry  # container
 except ModuleNotFoundError:
     from transport.registry import (  # local dev
@@ -664,7 +669,7 @@ def _read_maildir_subjects_from_tar(tar_bytes_or_stream: Any) -> list[dict]:
                 if fobj is None:
                     continue
                 try:
-                    header_bytes = fobj.read()
+                    header_bytes = fobj.read(_HEADER_READ_LIMIT)
                     msg = parser.parsebytes(header_bytes)
                     subject = msg.get("Subject", "")
                     if not subject:
@@ -724,16 +729,18 @@ def _read_mail_subjects_archive(
         messages in ``new/`` and ``cur/``. Returns an empty list on any archive
         API failure (container does not exist, mailbox absent, etc.).
     """
-    # best-effort: archive API may fail (container absent, mailbox missing, network error); return empty
+    # best-effort: archive API may fail (container absent, mailbox missing,
+    # network error); return empty. Reading is bounded per mailbox.
     try:
-        response = podman.container_archive_get(container, mailbox_path)
-        # Collect the full tar bytes from the response stream before parsing,
-        # since container_archive_get returns an httpx streaming response.
-        tar_bytes = b"".join(response.iter_bytes())
-        response.close()
-        return _read_maildir_subjects_from_tar(tar_bytes)
+        spool = _bounded_archive_read(podman, container, mailbox_path)
     except Exception:
         return []
+    try:
+        return _read_maildir_subjects_from_tar(spool)
+    except Exception:
+        return []
+    finally:
+        spool.close()
 
 
 # ── Captain sentinel file helpers (TRN-243) ───────────────────────────────────

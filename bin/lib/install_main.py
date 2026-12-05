@@ -17,6 +17,7 @@ install.sh can be a ~50-line prereq-check + exec shim.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import platform
 import re
@@ -55,7 +56,11 @@ from portal_host import (
     resolve_api_key as _resolve_api_key,
 )
 from compose import ComposeConfig, generate_compose
-from caddy_install import CaddyConfig, generate_caddy_config
+from caddy_install import (
+    CaddyConfig,
+    _normalise_trusted_proxy_cidrs,
+    generate_caddy_config,
+)
 import podman_setup as _podman_setup
 import wizard as _wizard
 
@@ -75,6 +80,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description="Install Ghost Academy",
         formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Prefer piped secret input over argv: --api-key-stdin (or the wizard's hidden "
+               "entry) instead of --api-key <key>, which is visible in the process list. "
+               "See docs/auth.md.",
     )
     p.add_argument("--config", default="", help="YAML config file path")
     p.add_argument("--identity-provider", dest="identity_provider", default="",
@@ -86,7 +94,9 @@ def _build_parser() -> argparse.ArgumentParser:
                    help="Default model across all backends")
     p.add_argument("--public-url", default="", dest="public_url", help="Public base URL")
     p.add_argument("--api-key", default=None, dest="api_key",
-                   help="MCP bearer-token API key")
+                   help="MCP bearer-token API key (visible in the process list — prefer --api-key-stdin)")
+    p.add_argument("--api-key-stdin", action="store_true", dest="api_key_stdin",
+                   help="Read the MCP bearer-token API key from stdin (not visible in the process list)")
     p.add_argument("--caddy-domain", default="", dest="caddy_domain",
                    help="Caddy ACME domain")
     p.add_argument("--caddy-tls-mode", default="", dest="caddy_tls_mode",
@@ -180,6 +190,11 @@ def main() -> None:
             print(f"Unknown argument: {u}", file=sys.stderr)
         sys.exit(1)
 
+    if args.api_key is not None and args.api_key_stdin:
+        print("✗ --api-key and --api-key-stdin are mutually exclusive; use one or the other",
+              file=sys.stderr)
+        sys.exit(1)
+
     ghostship_dir = str(_REPO_ROOT)
 
     # ── Resolve merged config (no eval) ──────────────────────────────────────
@@ -191,8 +206,13 @@ def main() -> None:
         os.environ[k] = v
 
     # ── Apply CLI flag overrides ──────────────────────────────────────────────
-    api_key_flag_passed = args.api_key is not None
-    flag_api_key = args.api_key or ""
+    if args.api_key_stdin:
+        api_key_flag_passed = True
+        flag_api_key = _read_api_key_stdin()
+    else:
+        api_key_flag_passed = args.api_key is not None
+        flag_api_key = args.api_key or ""
+    flag_source = "--api-key-stdin" if args.api_key_stdin else "--api-key"
     if args.identity_provider:
         os.environ["KIRO_IDENTITY_PROVIDER"] = args.identity_provider
     if args.region:
@@ -289,7 +309,9 @@ def main() -> None:
 
     if interactive_mode:
         wizard_env = {**os.environ, "GHOSTSHIP_DIR": ghostship_dir}
-        result = _wizard.interactive_setup(wizard_env)
+        result = _wizard.interactive_setup(
+            wizard_env, prompt_api_key=not api_key_flag_passed
+        )
         ga_crew_agent = result.get("ga_crew_agent", ga_crew_agent)
         os.environ["GA_CREW_AGENT"] = ga_crew_agent
         if result.get("kiro_identity_provider"):
@@ -298,6 +320,10 @@ def main() -> None:
             os.environ["KIRO_REGION"] = result["kiro_region"]
         if result.get("openai_base_url"):
             os.environ["OPENAI_BASE_URL"] = result["openai_base_url"]
+        if result.get("api_key") and not api_key_flag_passed:
+            api_key_flag_passed = True
+            flag_api_key = result["api_key"]
+            flag_source = "interactive wizard"
 
     if not interactive_mode:
         kiro_idp = _g("KIRO_IDENTITY_PROVIDER", "")
@@ -360,6 +386,7 @@ def main() -> None:
         ga_api_key_disabled=ga_api_key_disabled,
         ga_api_key_source=_g("GA_API_KEY_SOURCE"),
         ga_api_key_deprecated_off=_g("GA_API_KEY_DEPRECATED_OFF"),
+        flag_source=flag_source,
     )
     ga_api_key = resolved["ga_api_key"]
     ga_api_key_disabled = resolved["ga_api_key_disabled"]
@@ -373,14 +400,17 @@ def main() -> None:
     _podman_cmd = _build_podman_cmd(ghostship_dir, _OS, ga_dedicated_machine, ga_machine_name)
 
     # ── Network setup ─────────────────────────────────────────────────────────
-    _ensure_networks(_podman_cmd, ga_dedicated_machine, ga_machine_name)
+    resource_prefix = _g("GA_RESOURCE_PREFIX", "ga").strip() or "ga"
+    _ensure_networks(
+        _podman_cmd, ga_dedicated_machine, ga_machine_name, resource_prefix
+    )
 
     # ── Pre-warm + build images ───────────────────────────────────────────────
     _build_images(ghostship_dir, _podman_cmd, agent_toolchains, _g("AGENTS_REF"),
                   _g("KC_BASE_IMAGE"), _g("VERSION", _read_version(ghostship_dir)))
 
     # ── Podman secrets ────────────────────────────────────────────────────────
-    _manage_secrets(_podman_cmd, ga_api_key)
+    _manage_secrets(_podman_cmd, ga_api_key, resource_prefix)
 
     # ── Copy academy/crews ────────────────────────────────────────────────────
     _copy_academy(ghostship_dir, data_dir)
@@ -446,6 +476,7 @@ def main() -> None:
         ga_rate_limit_files=_g("GA_RATE_LIMIT_FILES", "60:60"),
         ga_rate_limit_crew_api=_g("GA_RATE_LIMIT_CREW_API", "120:60"),
         ga_rate_limit_dashboard_auth=_g("GA_RATE_LIMIT_DASHBOARD_AUTH", "600:60"),
+        ga_trusted_proxy_cidr=_g("GA_TRUSTED_PROXY_CIDR"),
         ga_dashboard_port_range_start=dashboard_start,
         ga_dashboard_default=_g("GA_DASHBOARD_DEFAULT", "false"),
         ga_dashboard_port_range_size=dashboard_size,
@@ -463,6 +494,7 @@ def main() -> None:
         ga_tls_keyfile=_g("GA_TLS_KEYFILE"),
         dashboard_port_range_start=dashboard_start,
         dashboard_port_range_end=dashboard_end,
+        resource_prefix=resource_prefix,
     )
     import stat as _stat
     compose_path = Path(data_dir) / "compose.yml"
@@ -477,6 +509,9 @@ def main() -> None:
         tls_mode=ga_portal_tls_mode,
         acme_domain=_g("GA_PORTAL_DOMAIN"),
         ga_api_key=ga_api_key,
+        trusted_proxy_cidrs=_normalise_trusted_proxy_cidrs(
+            _g("GA_TRUSTED_PROXY_CIDR")
+        ),
     )
     caddy_dir = Path(data_dir) / "caddy"
     caddy_dir.mkdir(parents=True, exist_ok=True)
@@ -491,7 +526,7 @@ def main() -> None:
 
     # ── Run transport ─────────────────────────────────────────────────────────
     _compose_up(_podman_cmd, data_dir, ga_dedicated_machine, ga_machine_name,
-                _OS, podman_sock, port)
+                _OS, podman_sock, port, resource_prefix)
 
     if ga_api_key:
         print("✓ MCP API-key authentication: enabled (see docs/auth.md)")
@@ -531,6 +566,21 @@ def main() -> None:
 def _die(msg: str) -> None:
     print(f"✗ {msg}", file=sys.stderr)
     sys.exit(1)
+
+
+def _read_api_key_stdin() -> str:
+    """Read the API key from stdin (piped) or a hidden prompt (tty)."""
+    import getpass
+    import warnings
+
+    if sys.stdin.isatty():
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", getpass.GetPassWarning)
+                return getpass.getpass("API key: ").strip()
+        except getpass.GetPassWarning:
+            _die("Terminal cannot hide API-key input; pipe the key to --api-key-stdin instead.")
+    return sys.stdin.read().strip()
 
 
 def _read_version(ghostship_dir: str) -> str:
@@ -599,9 +649,13 @@ def _write_containers_conf(machine_name: str) -> None:
         )
 
 
-def _ensure_networks(podman_cmd: list[str], dedicated: bool, machine_name: str) -> None:
-    """Ensure ga-portside and ga-starboard networks exist."""
-    for net in ("ga-portside", "ga-starboard"):
+def _ensure_networks(
+    podman_cmd: list[str], dedicated: bool, machine_name: str,
+    resource_prefix: str = "ga",
+) -> None:
+    """Ensure this installation's portside and starboard networks exist."""
+    resource_prefix = resource_prefix.strip() or "ga"
+    for net in (f"{resource_prefix}-portside", f"{resource_prefix}-starboard"):
         result = subprocess.run(
             [*podman_cmd, "network", "exists", net],
             capture_output=True,
@@ -609,9 +663,9 @@ def _ensure_networks(podman_cmd: list[str], dedicated: bool, machine_name: str) 
         if result.returncode != 0:
             subprocess.run([*podman_cmd, "network", "create", net], check=True)
     if dedicated:
-        print(f"✓ ga-portside and ga-starboard networks ready on dedicated instance '{machine_name}'")
+        print(f"✓ {resource_prefix}-portside and {resource_prefix}-starboard networks ready on dedicated instance '{machine_name}'")
     else:
-        print("✓ ga-portside and ga-starboard networks ready")
+        print(f"✓ {resource_prefix}-portside and {resource_prefix}-starboard networks ready")
 
 
 def _build_images(
@@ -769,34 +823,68 @@ def _build_radar_bundle(podman_cmd: list[str], ghostship_dir: str) -> None:
     )
 
 
+_HASH_CHUNK_SIZE = 1024 * 1024
+
+
 def _compute_transport_hash(ghostship_dir: str) -> str:
-    """Compute a hash of the transport source tree."""
+    """Compute a deterministic, shell-free hash of the transport source tree.
+
+    Walks ``transport/`` with sorted directory and file names, hashes each
+    file incrementally, then hashes the sorted relative-path/digest pairs.
+    The result is independent of the clone's absolute path and treats spaces or
+    shell metacharacters in paths as ordinary data.
+    """
+    transport_dir = Path(ghostship_dir) / "transport"
+    if not transport_dir.is_dir():
+        return ""
     try:
-        result = subprocess.run(
-            "find " + str(Path(ghostship_dir) / "transport") + " -type f | sort | xargs sha256sum 2>/dev/null | sha256sum | awk '{print $1}'",
-            shell=True, capture_output=True, text=True,
-        )
-        return result.stdout.strip()
+        files: list[tuple[str, str]] = []
+        for dirpath, dirnames, filenames in os.walk(transport_dir):
+            dirnames.sort()
+            for filename in sorted(filenames):
+                path = Path(dirpath) / filename
+                rel = path.relative_to(transport_dir).as_posix()
+                digest = hashlib.sha256()
+                with open(path, "rb") as f:
+                    while True:
+                        chunk = f.read(_HASH_CHUNK_SIZE)
+                        if not chunk:
+                            break
+                        digest.update(chunk)
+                files.append((rel, digest.hexdigest()))
+        files.sort(key=lambda item: item[0])
+        outer = hashlib.sha256()
+        for rel, digest in files:
+            outer.update(rel.encode("utf-8"))
+            outer.update(b"\0")
+            outer.update(bytes.fromhex(digest))
+            outer.update(b"\n")
+        return outer.hexdigest()
     except Exception:
         return ""
 
 
-def _manage_secrets(podman_cmd: list[str], ga_api_key: str) -> None:
-    """Create/remove ga-api-key and ga-transport-secret Podman secrets."""
-    subprocess.run([*podman_cmd, "secret", "rm", "ga-api-key"],
+def _manage_secrets(
+    podman_cmd: list[str], ga_api_key: str, resource_prefix: str = "ga"
+) -> None:
+    """Create/remove this installation's API-key and transport secrets."""
+    resource_prefix = resource_prefix.strip() or "ga"
+    api_secret = f"{resource_prefix}-api-key"
+    transport_secret = f"{resource_prefix}-transport-secret"
+    subprocess.run([*podman_cmd, "secret", "rm", api_secret],
                    capture_output=True)  # ignore errors
     if ga_api_key:
         result = subprocess.run(
-            [*podman_cmd, "secret", "create", "ga-api-key", "-"],
+            [*podman_cmd, "secret", "create", api_secret, "-"],
             input=ga_api_key.encode(),
             capture_output=True,
         )
         if result.returncode != 0:
             _die("Failed to create ga-api-key Podman secret")
-        print("✓ Podman secret 'ga-api-key' created")
+        print(f"✓ Podman secret '{api_secret}' created")
 
     result = subprocess.run(
-        [*podman_cmd, "secret", "inspect", "ga-transport-secret"],
+        [*podman_cmd, "secret", "inspect", transport_secret],
         capture_output=True,
     )
     if result.returncode != 0:
@@ -805,13 +893,13 @@ def _manage_secrets(podman_cmd: list[str], ga_api_key: str) -> None:
             capture_output=True, text=True, check=True,
         )
         subprocess.run(
-            [*podman_cmd, "secret", "create", "ga-transport-secret", "-"],
+            [*podman_cmd, "secret", "create", transport_secret, "-"],
             input=openssl.stdout.strip().encode(),
             check=True,
         )
-        print("✓ Podman secret 'ga-transport-secret' created (new)")
+        print(f"✓ Podman secret '{transport_secret}' created (new)")
     else:
-        print("✓ Podman secret 'ga-transport-secret' already exists (keeping existing)")
+        print(f"✓ Podman secret '{transport_secret}' already exists (keeping existing)")
 
 
 def _copy_academy(ghostship_dir: str, data_dir: str) -> None:
@@ -876,6 +964,7 @@ def _compose_up(
     os_name: str,
     podman_sock: str,
     port: str,
+    resource_prefix: str = "ga",
 ) -> None:
     """Start the compose stack."""
     # Kill stale rootlessport
@@ -906,15 +995,17 @@ def _compose_up(
     compose_file = str(Path(data_dir) / "compose.yml")
 
     # Remove old containers
-    subprocess.run([*podman_cmd, "rm", "-f", "ga-transport"],
+    resource_prefix = resource_prefix.strip() or "ga"
+    project_name = os.environ.get("GA_COMPOSE_PROJECT_NAME", "ga").strip() or "ga"
+    subprocess.run([*podman_cmd, "rm", "-f", f"{resource_prefix}-transport"],
                    capture_output=True, env=compose_env)
-    subprocess.run([*podman_cmd, "rm", "-f", "ga-portal"],
+    subprocess.run([*podman_cmd, "rm", "-f", f"{resource_prefix}-portal"],
                    capture_output=True, env=compose_env)
 
     # Compose up with retry
     for attempt in range(1, _COMPOSE_RETRY_ATTEMPTS + 1):
         result = subprocess.run(
-            ["podman-compose", "--project-name", "ga", "-f", compose_file,
+            ["podman-compose", "--project-name", project_name, "-f", compose_file,
              "up", "-d", "--force-recreate", "--remove-orphans"],
             env=compose_env,
         )
@@ -1007,8 +1098,9 @@ def _client_only_install(ghostship_dir: str, client_url: str, api_key: str) -> N
 
     cmd = [ghostship, "setup", "--url", client_url]
     if api_key:
-        cmd += ["--api-key", api_key]
-    subprocess.run(cmd, check=True)
+        # Pass the key over stdin rather than in argv (process-list visible).
+        cmd += ["--api-key-stdin"]
+    subprocess.run(cmd, check=True, input=api_key.encode() if api_key else None)
 
     path = os.environ.get("PATH", "")
     if local_bin not in path:

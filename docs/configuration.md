@@ -23,7 +23,7 @@ These variables are written into the transport container's environment by `insta
 | `GA_MAX_ARCHIVE_MEMBERS` | `100000` | Positive integer ceiling for archive members parsed during staging. Configure as `transfer.max_archive_members`. |
 | `GA_MAX_BUNDLE_STORAGE_BYTES` | `2147483648` (2 GiB) | Positive integer ceiling for one bundle checkout’s Git objects, temporary Git files, and checkout tree. Each bundle uses a disposable worker with a size-limited tmpfs; uploads fail safely before Git starts if the bound cannot be confirmed. Configure as `transfer.max_bundle_storage_bytes`. |
 | `TRANSPORT_DATA_DIR` | `/data` (pinned) | Container-side data directory the transport reads/writes. Effectively pinned to `/data` in the standard install: `DATA_DIR` is always bind-mounted as `/data`. Changing it would require a custom compose override. |
-| `GA_API_KEY` | _(unset)_ | API key delivered via Podman secret (`--secret ga-api-key`), from `network.api_key` or `install.sh --api-key <key>`. Resolution order: `--api-key` > `network.api_key` > the key saved by an earlier `--api-key` (`--api-key ""` clears the saved key). `network.api_key` has three states: a string enables auth; unset is fine on a loopback `HOST`, but on any other `HOST` the install warns and aborts and the transport refuses to start; `false` is the explicit opt-out that allows unauthenticated non-loopback access (for deployments behind their own auth layer — Tailscale, VPN, reverse proxy) with a warning. **Never log, print, or embed this value.** See [auth.md](auth.md). |
+| `GA_API_KEY` | _(unset)_ | API key delivered via Podman secret (`--secret ga-api-key`), from `network.api_key`, the interactive wizard's hidden entry, or `install.sh --api-key-stdin` / `--api-key`. Resolution order: `--api-key[-stdin]` / wizard entry > `network.api_key` > the key saved by an earlier `--api-key[-stdin]` (`--api-key ""` clears the saved key). `network.api_key` has three states: a string enables auth; unset is fine on a loopback `HOST`, but on any other `HOST` the install warns and aborts and the transport refuses to start; `false` is the explicit opt-out that allows unauthenticated non-loopback access (for deployments behind their own auth layer — Tailscale, VPN, reverse proxy) with a warning. **Never log, print, or embed this value.** See [auth.md](auth.md). |
 | `KIRO_IDENTITY_PROVIDER` | unset (Builder ID fallback) | kiro-cli identity provider URL for crew logins. See [auth.md](auth.md). |
 | `KIRO_REGION` | unset | AWS region for the identity provider. |
 | `GA_MIN_FREE_MEM_GB` | `2.0` | Minimum available memory (GB) before starting a crew container. On Linux, checked against `MemAvailable` from `/proc/meminfo`; if unavailable or malformed, the start fails closed. On non-Linux hosts, uses Podman info (`memAvailable`, falling back to `memFree`). The gate takes one reading and rejects a start immediately when available memory is below the threshold; it does not wait or poll. Set to `0` to disable. |
@@ -57,7 +57,7 @@ These variables are written into the transport container's environment by `insta
 | `GA_DASHBOARD_PORT_RANGE_START` | `64058` | First host port in the dashboard proxy port range. Config-file-only. |
 | `GA_DASHBOARD_PORT_RANGE_SIZE` | `64` | Number of host ports in the dashboard proxy port range. Config-file-only. |
 | `GA_PICKUP_MAX_POLL_SECS` | `30` | Cap, in seconds, on one polling round of `pickup(..., timeout_secs=N)`. A capped round returns `"reason": "timeout"`; call again to keep waiting. |
-| `KC_BASE_IMAGE` | _(Containerfile default, currently `ghcr.io/kirodotdev/kirocrew@sha256:080c81417fd67d03ca28fdd983cb309efbcea8ee618adaeeb75a2ed96bcf58d1` — the pinned KiroCrew v0.13.1 multi-arch index digest; bundled Kiro CLI 2.27.1)_ | KiroCrew base image for the crew build. `install.sh` passes it as a build arg only when set; otherwise the admission Containerfile's `ARG` default applies. |
+| `KC_BASE_IMAGE` | _(Containerfile default, currently `ghcr.io/kirodotdev/kirocrew@sha256:2136b0a36b101d1d2b679234167a93e0a5f2801ee6cd252c0f263681673f1817` — the pinned KiroCrew v0.14.1 multi-arch index digest; bundled Kiro CLI 2.37.1)_ | KiroCrew base image for the crew build. `install.sh` passes it as a build arg only when set; otherwise the admission Containerfile's `ARG` default applies. |
 | `GA_DASHBOARD_DEFAULT` | `false` | When `true`, every `launch()` call allocates a dashboard by default. Equivalent to always passing `dashboard=True`. Explicit `dashboard=False` on a `launch()` call overrides this. |
 | `GA_ORDERS_DIR` | _(unset)_ | Path on the **host** to an operator-managed directory of additional standing-order template `.md` files. Must be an absolute path (error otherwise). When set and the path exists, it is bind-mounted read-only at `/mnt/orders` inside the container; the container receives `GA_ORDERS_DIR=/mnt/orders`. A warning is logged if the path is set but missing. Config-file-only. |
 | `GA_PORTAL_TLS_MODE` | `off` | TLS mode for Caddy-owned listeners. See [portal.md](portal.md) for mode descriptions. Unrecognised values fall back to `off` with a WARNING. |
@@ -65,12 +65,19 @@ These variables are written into the transport container's environment by `insta
 | `PORT` | `64057` | Port Caddy listens on. Set via `install.sh --port <port>`. |
 | `GA_PORTAL_SESSION_TTL_SECS` | `86400` | TTL (seconds) for `gs_session` cookies issued by `/dashboard/login`. Sessions are in-memory and reset on transport restart. |
 | `GA_TRANSPORT_SECRET` | _(auto-generated by `install.sh`)_ | **Not user-settable directly.** Shared secret between `ga-portal` (Caddy) and `ga-transport`. Generated with `openssl rand -hex 32`, stored as Podman secret `ga-transport-secret`. Caddy injects it as `X-Transport-Token` on every upstream request; the transport rejects requests with a missing or wrong token with HTTP 401. Preserved across reinstalls. To rotate: delete the `ga-transport-secret` Podman secret and re-run `install.sh`. |
-| `GA_TRUSTED_PROXY_CIDR` | _(unset)_ | Comma-separated CIDR ranges for trusted immediate proxy peers (e.g. `10.0.0.0/8,172.16.0.0/12`). For rate-limit keys, `X-Forwarded-For` is consulted only when the ASGI peer address falls within one of these ranges; the first address in the header is used. When unset or empty, or when the peer is outside the ranges, the ASGI peer address is used. Leave unset when the transport is not behind a reverse proxy, or list only the proxy's own CIDR. Configure only proxies that sanitize or overwrite this header, since a trusted peer can influence rate-limit identity. |
+| `GA_TRUSTED_PROXY_CIDR` | _(unset)_ | Comma-separated CIDR ranges for trusted immediate proxy peers (e.g. `10.0.0.0/8,172.16.0.0/12`). The stock installer configures both Caddy Portal and Transport with these ranges. Caddy uses `X-Forwarded-For` only when the direct peer matches a range, parses the chain right-to-left, and forwards the resulting client IP to Transport; it accepts `X-Forwarded-Proto` for scheme metadata only from those same peers. Direct requests to Transport use the first address in `X-Forwarded-For` for rate-limit and failed-login attribution only when the ASGI peer is trusted. When unset or empty, or when the peer is outside the ranges, each service uses its direct peer address and connection scheme. Leave unset when no upstream proxy is in front of Portal or Transport. Configure only proxies that sanitize/append `X-Forwarded-For` and set `X-Forwarded-Proto`, since trusted peers can influence identity and scheme. |
 | `GA_REQUIRE_SECRET_ON_EXTERNAL_BIND` | `false` | Set to `true` to make the transport refuse to start when `GA_TRANSPORT_SECRET` is missing and `GA_TRANSPORT_BIND` is a wildcard or specific non-loopback address. When unset or `false` (the default), the guard logs a `CRITICAL` warning and continues in pass-through mode. This guard checks the transport's internal secret and bind; the separate API-key check uses `GA_API_KEY` against Caddy's published address (`HOST`). |
 
 Archive parsing also limits extended metadata to 64 KiB per parser read, 4 MiB total, and 16 nested headers. Transfers that exceed these limits return HTTP 413.
 
 **Git identity and Claude attribution are separate.** `GA_GIT_AUTHOR_NAME` and `GA_GIT_AUTHOR_EMAIL` (or `crew.git.author.name` and `crew.git.author.email` in `config/ghostship.yaml`) set the author and committer identity of crew commits. They do not control attribution text. Claude crews add no `Co-Authored-By` trailer to commits and no "Generated with Claude Code" text to PR descriptions. The claude toolchain bakes that setting into the crew image as a Claude Code managed setting, so no config is needed. Existing claude crews keep the image they launched with, so relaunch them after `ghostship upgrade`.
+
+KiroCrew 0.14.1's MCP backend sharing is explicitly disabled in each crew's
+generated configuration. Playwright is also kept direct in the native harness
+configuration, outside the gateway's separately sandboxed backend path. This
+avoids nested sandbox remount failures under rootless Podman; the crew container
+remains the isolation boundary. Academy still selects the MCP servers declared
+for each agent.
 
 ## Advanced / expert-only configuration
 
@@ -338,7 +345,8 @@ CLI flags override any config-file value:
 Flags accepted in `--client-only` mode:
 
 - `--url <transport-url>` — MCP endpoint the client connects to. Default: `http://localhost:64057/mcp`.
-- `--api-key <key>` — optional bearer token. When supplied, `ghostship setup` registers the MCP entry with an `Authorization: Bearer` header.
+- `--api-key <key>` — optional bearer token. **Visible in the process list — prefer `--api-key-stdin`.** When supplied, `ghostship setup` registers the MCP entry with an `Authorization: Bearer` header.
+- `--api-key-stdin` — same token, passed to `ghostship setup` over stdin (not visible in the process list).
 
 `--client-only` is idempotent. These flags are one-shot wiring options and are not config-file variables.
 
@@ -360,6 +368,8 @@ The transport applies per-endpoint HTTP rate limiting via a `RateLimitMiddleware
 
 Each limiter is a sliding window keyed on caller identity: source IP alone unless exactly one well-formed bearer token matches the configured API key, in which case the key is `SHA-256(token)[:8]:<ip>` (the raw token is never stored). Missing, malformed, duplicated, and incorrect credentials share the source-IP bucket. The source IP is the immediate ASGI peer address unless that peer falls within a CIDR in `GA_TRUSTED_PROXY_CIDR`. Only for a trusted peer does the middleware consult `X-Forwarded-For`, using its first address; when the header is absent, it falls back to the ASGI peer address. An unset or empty CIDR list means forwarded headers are ignored. Configure only proxies that sanitize or overwrite `X-Forwarded-For`, because the middleware trusts its first address from a peer in the configured ranges.
 
+The stock installer passes `network.trusted_proxy_cidr` to both Caddy Portal and Transport as `GA_TRUSTED_PROXY_CIDR`. Configured CIDRs affect source resolution for every request-volume endpoint, including the shared `/dashboard/login` and `/dashboard/auth` 600/60 bucket. That request-volume limiter remains separate from the dashboard failed-key throttle. Caddy parses forwarded chains from right to left; direct requests to Transport use the first forwarded address. Trusted proxies must append/sanitize `X-Forwarded-For` and set `X-Forwarded-Proto` before forwarding requests.
+
 When a caller exceeds a limit:
 
 ```
@@ -377,6 +387,20 @@ Each endpoint limiter tracks at most 10,000 caller buckets. Expired buckets are 
 Per-endpoint limits are configured via the `GA_RATE_LIMIT_*` env vars. See the env var table above.
 
 **State is in-memory only.** Restarting the transport resets all counters.
+
+### Bearer-throttle overrides (process-level)
+
+`BearerAuthMiddleware` applies a per-IP failure throttle on top of bearer auth: after too
+many failed bearer attempts from one source IP, further attempts are refused with HTTP
+`429` until the window passes. The defaults are 10 failures in a 300-second window, and
+they are overridable via two **process-level** settings — `GA_BEARER_THROTTLE_MAX_FAILURES`
+(default `10`) and `GA_BEARER_THROTTLE_WINDOW_SECS` (default `300`). These are read from the
+transport's process environment by `transport/auth.py` at middleware construction; they are
+**not** installer options — the stock installer does not define, parse or forward them, and
+there is no YAML key or `install.sh` flag for them. The transport process must receive them
+in its environment to tune them, but the stock generated `compose.yml` does not pass them
+through. Supplying them requires operator-managed environment configuration outside the
+stock installer path. An invalid value is ignored with a warning and the default is used.
 
 ## Extending the crew image
 
@@ -498,7 +522,7 @@ Any `${VAR}` reference in a catalogue entry's string values is substituted from 
 - **Variable set**: value is substituted.
 - **Variable unset**: a warning is logged, the literal `${VAR}` string is written, and crew setup continues (the server will auth-fail at call time).
 
-Pass secrets into the transport environment via the same `install.sh` configuration mechanism used for other `GA_*`/`KIRO_*` variables.
+Catalogue substitution reads only what the transport container has in its environment. The generated `compose.yml` passes a fixed allowlist of values (the config-file `GA_*`/`KIRO_*`/`KC_*` settings, plus a few internal constants) — the stock installer has **no arbitrary environment passthrough**: shell exports do not reach the container, and unrecognised YAML keys are warned about and ignored, never forwarded. There is no `install.sh` flag or YAML key for injecting an arbitrary secret into the transport environment. Editing the generated `compose.yml` to add one is an unverified, unsupported path — document the limitation rather than rely on it.
 
 ### Per-agent servers
 
@@ -525,7 +549,7 @@ Ghostship does not write `knowledge.*` settings into crew configuration. The
 historical KiroCrew 0.9.0 check (PR #2448) found that its artifact watcher,
 "auto-add documents" path, and folder ingestion were opt-in. That check used
 `ghcr.io/kirodotdev/kirocrew:0.9.0` (`kiro_crew` 0.9.0), not the current pinned
-base image, so it does not establish the defaults in KiroCrew 0.13.1.
+base image, so it does not establish the defaults in KiroCrew 0.14.1.
 
 The 0.9.0 check also found no single `knowledge.auto_ingest` boolean; the
 separate `knowledge.auto_ingest_artifacts` and `knowledge.auto_add_documents`
@@ -569,13 +593,12 @@ Run the transport on a remote Linux host and connect MCP clients from your local
 ### Install
 
 ```bash
-./install.sh --api-key <your-secret-key> \
-  --public-url https://mcp.your-domain.com
+./install.sh --api-key-stdin --public-url https://mcp.your-domain.com <<< "$API_KEY"
 ```
 
 | Flag | Purpose |
 |:-----|:--------|
-| `--api-key <key>` | Require bearer auth on all MCP requests |
+| `--api-key-stdin` | Require bearer auth on all MCP requests (pass the key via stdin; `--api-key` also works but is visible in the process list) |
 | `--public-url <url>` | Base URL for all externally-visible links (presigned URLs and MCP endpoint) |
 | `--port <port>` | Override the transport listen port |
 

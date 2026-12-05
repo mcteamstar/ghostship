@@ -241,3 +241,149 @@ class TestPostInstallAuth:
 
         assert login_calls == []
         assert any("already configured" in line for line in log)
+
+
+# ── TRN-378: optional hidden API-key entry ───────────────────────────────────
+
+
+def _write_config_inputs(tmp_path, overwrite=None):
+    """Inputs for the standard config write: backend, no extras, blank IPP."""
+    return ["kiro", "", ""]
+
+
+class TestHiddenApiKeyEntry:
+    def test_hidden_entry_returns_key_without_echoing(self, tmp_path: Path) -> None:
+        inputs = _make_inputs("kiro", "", "")
+        log, print_fn = _make_print()
+        secrets = []
+
+        def secret_fn(prompt):
+            secrets.append(prompt)
+            return "hidden-key-123"
+
+        env = {"GHOSTSHIP_DIR": str(tmp_path)}
+        result = interactive_setup(
+            env,
+            input_fn=inputs,
+            print_fn=print_fn,
+            secret_fn=secret_fn,
+            prompt_api_key=True,
+        )
+
+        assert result["api_key"] == "hidden-key-123"
+        # Secret was read through the injected non-echoing secret_fn, never via input_fn/print_fn.
+        assert secrets, "secret_fn was never asked"
+        assert not any("hidden-key-123" in line for line in log)
+
+    def test_getpass_echo_fallback_skips_key(self, tmp_path: Path, monkeypatch) -> None:
+        import getpass
+        import warnings
+
+        def getpass_with_echo_fallback(prompt):
+            warnings.warn("echo unavailable", getpass.GetPassWarning)
+            return "must-not-be-read"
+
+        monkeypatch.setattr(getpass, "getpass", getpass_with_echo_fallback)
+        inputs = _make_inputs("kiro", "", "")
+        log, print_fn = _make_print()
+        result = interactive_setup(
+            {"GHOSTSHIP_DIR": str(tmp_path)},
+            input_fn=inputs,
+            print_fn=print_fn,
+            prompt_api_key=True,
+        )
+
+        assert result["api_key"] == ""
+        assert any("key skipped" in line for line in log)
+
+    def test_standalone_setup_does_not_prompt_for_unforwardable_key(
+        self, monkeypatch, capsys, tmp_path: Path
+    ) -> None:
+        import sys
+        import bin.lib.wizard as wizard_module
+
+        captured = {}
+
+        def fake_setup(env, **kwargs):
+            captured.update(kwargs)
+            return {
+                "ga_crew_agent": "kiro",
+                "kiro_identity_provider": "",
+                "kiro_region": "",
+                "openai_base_url": "",
+                "api_key": "not-forwarded",
+                "wrote_config": True,
+            }
+
+        monkeypatch.setattr(wizard_module, "interactive_setup", fake_setup)
+        monkeypatch.setattr(
+            sys, "argv", ["wizard.py", "--mode", "setup", "--ghostship-dir", str(tmp_path)]
+        )
+        wizard_module.main()
+
+        assert captured["prompt_api_key"] is False
+        assert "not-forwarded" not in capsys.readouterr().out
+
+    def test_blank_entry_preserves_existing_config(self, tmp_path: Path) -> None:
+        config_dir = tmp_path / "config"
+        config_dir.mkdir()
+        yaml_path = config_dir / "ghostship.yaml"
+        yaml_path.write_text("# original\n", encoding="utf-8")
+
+        inputs = _make_inputs("kiro", "", "", "n")  # backend, extras, IPP, overwrite=n
+        log, print_fn = _make_print()
+
+        def secret_fn(prompt):
+            return ""
+
+        env = {"GHOSTSHIP_DIR": str(tmp_path)}
+        result = interactive_setup(
+            env,
+            input_fn=inputs,
+            print_fn=print_fn,
+            secret_fn=secret_fn,
+            prompt_api_key=True,
+        )
+
+        assert result["api_key"] == ""
+        assert yaml_path.read_text(encoding="utf-8") == "# original\n"
+        assert result["wrote_config"] is False
+
+    def test_key_is_never_written_into_config(self, tmp_path: Path) -> None:
+        inputs = _make_inputs("kiro", "", "")  # backend, extras, IPP
+        log, print_fn = _make_print()
+
+        def secret_fn(prompt):
+            return "never-in-the-file-9"
+
+        env = {"GHOSTSHIP_DIR": str(tmp_path)}
+        result = interactive_setup(
+            env,
+            input_fn=inputs,
+            print_fn=print_fn,
+            secret_fn=secret_fn,
+            prompt_api_key=True,
+        )
+
+        assert result["api_key"] == "never-in-the-file-9"
+        assert result["wrote_config"] is True
+        assert "never-in-the-file-9" not in (tmp_path / "config" / "ghostship.yaml").read_text(encoding="utf-8")
+
+    def test_prompt_skipped_when_disabled(self, tmp_path: Path) -> None:
+        inputs = _make_inputs("kiro", "", "")
+        log, print_fn = _make_print()
+
+        def secret_fn(prompt):  # must never be called
+            raise AssertionError("secret_fn must not be called when prompt_api_key=False")
+
+        env = {"GHOSTSHIP_DIR": str(tmp_path)}
+        result = interactive_setup(
+            env,
+            input_fn=inputs,
+            print_fn=print_fn,
+            secret_fn=secret_fn,
+            prompt_api_key=False,
+        )
+
+        assert result["api_key"] == ""
+        assert result["wrote_config"] is True

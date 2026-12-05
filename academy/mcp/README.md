@@ -79,9 +79,13 @@ tokens) without committing them to the repository.
   `${VAR}` string is written, and crew setup continues. The server will
   auth-fail at call time but does not block the crew from starting.
 
-Set secrets in the transport container's environment by passing them through
-`install.sh` configuration or environment variables that the transport
-container inherits.
+Catalogue substitution reads only the transport container's environment. The
+generated `compose.yml` passes a fixed allowlist of config-file values
+(`GA_*`/`KIRO_*`/`KC_*`); the stock installer has no arbitrary environment
+passthrough — shell exports do not reach the container, and unrecognised YAML
+keys are warned about and ignored. Arbitrary catalogue secrets are not a
+supported install path: the entry is written with the literal `${VAR}` string
+and the server auth-fails at call time.
 
 ## `poolable: false` — automatic for servers with `headers`
 

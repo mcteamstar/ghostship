@@ -342,6 +342,18 @@ The system SHALL expose `transport://comps` as the canonical MCP resource for li
 - **WHEN** `uninstall.sh` tears down `ga-transport`
 - **THEN** `podman compose down` stops and removes the container cleanly
 
+### Requirement: Generated Transport Compose passes trusted proxy CIDRs
+When `network.trusted_proxy_cidr` is configured, the standard installer SHALL pass its value to the Transport process as `GA_TRUSTED_PROXY_CIDR` in generated Compose. This activates the existing trusted-forwarded-address behavior for all request-volume limiters. When unset or empty, the Transport SHALL retain the empty default.
+
+#### Scenario: Trusted proxy CIDRs are configured
+- **WHEN** an operator sets `network.trusted_proxy_cidr` in the install configuration
+- **THEN** generated Transport Compose contains the same value in `GA_TRUSTED_PROXY_CIDR`
+- **AND** request-volume limiters use their existing trusted-peer source resolution
+
+#### Scenario: Trusted proxy CIDRs are unset
+- **WHEN** an operator leaves `network.trusted_proxy_cidr` unset or empty
+- **THEN** generated Transport Compose passes an empty `GA_TRUSTED_PROXY_CIDR` value and forwarded addresses remain untrusted by default
+
 ### Requirement: Shell scripts reorganised under scripts/
 `start.sh` and `uninstall.sh` SHALL be located at `bin/start.sh` and `bin/uninstall.sh` respectively. `install.sh` at the repo root SHALL remain as a shim that delegates to `bin/install.sh` with all arguments forwarded, preserving backward compatibility for existing workflows. The shim SHALL forward `--client-only` and all other flags unchanged.
 
@@ -473,12 +485,12 @@ When `codex` is in `AGENT_TOOLCHAINS`, the spec-ops image SHALL install a pinned
 
 ### Requirement: KiroCrew 0.7.x crew config options
 
-The crew config patch applied by the transport SHALL use `sandbox_allow_unsandboxed_exec: true` instead of `sandbox: "off"` for Podman rootless compatibility. It SHALL set `orchestrator.max_plan_duration_seconds` to a value above 7200 to accommodate long SDD runs. The Captain check-in cron SHALL include `minimal_context: true` to reduce token cost on low-overhead Raven patrols.
+The crew config patch applied by the transport SHALL set `orchestrator.max_plan_duration_seconds` to a value above 7200 to accommodate long SDD runs. The Captain check-in cron SHALL include `minimal_context: true` to reduce token cost on low-overhead Raven patrols. The `crew-lifecycle/configuration` capability defines the sandbox configuration for each backend.
 
 #### Scenario: sandbox_allow_unsandboxed_exec set in crew config
 
 - **WHEN** the transport applies the crew config patch via `_patch_crew_config`
-- **THEN** `config.local.json` inside the crew contains `agent.sandbox_allow_unsandboxed_exec = true` and does NOT contain `agent.sandbox = "off"`
+- **THEN** the effective `agent.sandbox` and `agent.sandbox_allow_unsandboxed_exec` values follow the rules for the crew's backend in `crew-lifecycle/configuration`
 
 #### Scenario: orchestrator.max_plan_duration_seconds set above 7200
 

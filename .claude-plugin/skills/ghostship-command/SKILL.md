@@ -3,7 +3,7 @@ name: ghostship-command
 description: Command a ghostship fleet over the `ghostship` MCP server — launch crew containers, seed and extract workspace files, dispatch OpenSpec work to the six agent personas, poll or steer running tasks, run a crew on autopilot via Captain, and tear crews down. Use whenever the `ghostship` MCP tools (crews, launch, supply, evac, dispatch, pickup, steer, captain, schedule, nuke) are available and there's fleet work to do — this skill has no assumed repo context, it is the context.
 metadata:
   author: ghostship
-  version: "0.13.2"
+  version: "0.14.0"
 ---
 
 # Ghostship Command
@@ -93,8 +93,10 @@ nuke(crew_id, confirm=True)         → destroys container + BOTH volumes
 `backend` picks the agent runtime for this crew — `"kiro"`, `"claude"` or
 `"codex"`. Omit it to use the transport default. Different crews can run
 different backends side by side; a crew keeps its backend until it is nuked.
-Only enabled backends are accepted (kiro always; the others when the operator
-listed them in `backends.default`) — anything else returns
+Only enabled backends are accepted — kiro is always enabled; claude and codex
+are enabled by the presence of their `backends.claude` / `backends.codex`
+sections (with `{}` for built-in defaults), and the scalar `backends.default`
+names the runtime default backend. Anything else returns
 `backend_not_enabled` with the enabled list. If that backend has no stored
 login, `launch` returns `not_authenticated` with a `login_url` for it.
 `crews()` shows each crew's `acp_backend`.
@@ -332,16 +334,17 @@ best fit the task. Pass both `template="willy"` and `message="do X"` together.
 Self-cancels on completion; continues on each check-in for open-ended/recurring
 instructions. Use for any task that doesn't need SDD structure.
 
-The built-in `privacy` template (aliases: `privacy-probe`, `scrub`) dispatches a single Banshee
-to scan the full codebase for infrastructure leakage and sensitive data exposure — hostnames,
-RFC-1918/Tailscale IP addresses, internal VM/service names, ticket references, real file paths,
-real names/emails, and internal URLs. RFC-standard example domains and loopback addresses are
-excluded. The Banshee mails its findings report directly to `raven@localhost` with subject
-`privacy probe complete`; Raven forwards to Admiral and self-cancels. Use for a targeted
-scrub before open-sourcing or when a manual `chore: scrub` commit is no longer enough.
+The built-in `repo-hygiene-sweep` template (alias: `sweepy`) performs one bounded
+read-only repository-maintenance pass: strict OpenSpec validation/lifecycle status,
+spec-content and contradiction review, spec/code and docs coherence, and a broad
+repository-wide privacy/sensitive-data sweep. It dispatches four read-only reviewers (specs, implementation, docs, privacy) and mails a consolidated report to Admiral.
+Pass an absolute target repository path in `message`; optionally pass comma-separated
+`change_name` values to scope the change-specific checks. It self-cancels after
+reporting and never edits, syncs or archives.
 
 **Available built-in templates:** `spec-driven-development` (`sdd`, `specky`),
-`independent-review` (`indy`), `free-will` (`free`, `willy`), `privacy` (`privacy-probe`, `scrub`). Read
+`independent-review` (`indy`), `free-will` (`free`, `willy`),
+`repo-hygiene-sweep` (`sweepy`). Read
 `transport://orders` for the index or `transport://orders/{name}` for a template's
 full body — the list is install-configurable and may include custom templates.
 

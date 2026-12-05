@@ -3,6 +3,7 @@
 // table: a label and tone are never taken from the response, so it cannot choose
 // markup or a CSS class. The transport's guidance text is shown as plain text.
 import { refreshAuthUrl } from "../api/endpoints";
+import { signalSessionExpired } from "./rememberedKey";
 
 export type RefreshStatus =
   | "refreshed"
@@ -109,11 +110,17 @@ export function noticeFromBody(body: unknown): RefreshNotice {
 export async function noticeFromResponse(response: Response): Promise<RefreshNotice> {
   // The portal answers an expired session with a redirect to the login page. Fetch
   // is set to "manual", so that arrives as an opaque redirect, not as a result.
-  if (response.type === "opaqueredirect" || response.redirected) return SESSION_EXPIRED;
+  if (response.type === "opaqueredirect" || response.redirected) {
+    signalSessionExpired();
+    return SESSION_EXPIRED;
+  }
   if (!response.ok) return { kind: "did-not-complete", reason: failureReason(response.status) };
   // A 200 with an HTML page is the login page served in place of the API.
   const contentType = response.headers.get("content-type") ?? "";
-  if (contentType.includes("text/html")) return SESSION_EXPIRED;
+  if (contentType.includes("text/html")) {
+    signalSessionExpired();
+    return SESSION_EXPIRED;
+  }
   let body: unknown;
   try {
     body = await response.json();

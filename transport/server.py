@@ -561,6 +561,7 @@ _caddy_portal = CaddyPortal(
     api_key=GA_API_KEY,
     port_range_start=GA_DASHBOARD_PORT_RANGE_START,
     port_range_size=GA_DASHBOARD_PORT_RANGE_SIZE,
+    trusted_proxy_networks=_parse_trusted_proxy_cidr(cfg.ga_trusted_proxy_cidr),
 )
 
 
@@ -915,6 +916,7 @@ _dashboard_gate = DashboardGate(
     port_range_size=cfg.ga_dashboard_port_range_size,
     portal_domain=cfg.ga_portal_domain,
     portal_tls_mode=cfg.ga_portal_tls_mode,
+    trusted_proxy_networks=_parse_trusted_proxy_cidr(cfg.ga_trusted_proxy_cidr),
 )
 
 # Per-crew asyncio lock registry serialising concurrent _ensure_crew_running
@@ -974,6 +976,17 @@ _STRIPPED_CREW_PROXY_HEADERS: frozenset[str] = frozenset({
     "cookie",
     "authorization",
     "x-transport-token",
+    # TRN-389: Portal-owned forwarding metadata authenticates the browser to
+    # ga-transport, not the crew gateway. Forwarding it downstream would leak
+    # the portal's client-identity/scheme observations (and let a crew echo
+    # them back) — strip them alongside the transport proof.
+    "x-ghostship-client-ip",
+    "x-ghostship-scheme",
+    "x-portal-dashboard-host",
+    # The Portal also receives standard forwarding headers from its caller.
+    # They describe the browser-to-Portal hop, not the crew-facing request.
+    "x-forwarded-for",
+    "x-forwarded-proto",
     # Strip Accept-Encoding so the crew gateway never sends compressed responses.
     # The transport strips Content-Encoding from upstream responses (to prevent
     # the browser from double-decompressing) but does NOT decompress the body —
@@ -1655,6 +1668,78 @@ async def _handle_internal_crews_get(request: Request) -> Response:
     return JSONResponse(payload)
 
 
+async def _handle_internal_crew_mail_activity_get(request: Request) -> Response:
+    """GET /internal/crews/mail-activity — aggregate retained crew mail.
+
+    This transport-secret-only endpoint is independent of the registry-only
+    ``GET /internal/crews`` poll. Each crew is summarized from bounded,
+    read-only mailbox archives; a failed read makes only that crew unavailable.
+    """
+    from starlette.concurrency import run_in_threadpool
+
+    try:
+        try:
+            from podman import _get_podman  # container: flat /app/
+            from mail_activity import BUCKET_COUNT, WINDOW_SECONDS, read_crew_mail_activity
+        except ModuleNotFoundError:
+            from transport.podman import _get_podman  # local dev
+            from transport.mail_activity import BUCKET_COUNT, WINDOW_SECONDS, read_crew_mail_activity
+
+        with registry:
+            crews = dict(registry._reg.get("crews", {}))
+    except Exception as exc:
+        logger.error("_handle_internal_crew_mail_activity_get: registry error: %s", exc)
+        return JSONResponse({"error": "mail activity unavailable"}, status_code=500)
+
+    try:
+        podman = _get_podman()
+    except Exception as exc:
+        logger.warning("Mail activity Podman client unavailable: %s", exc)
+        podman = None
+
+    window_end = datetime.now(timezone.utc)
+
+    def _summarize_crews() -> list[dict[str, Any]]:
+        summaries: list[dict[str, Any]] = []
+        for crew_id, info in crews.items():
+            try:
+                if podman is None:
+                    raise RuntimeError("Podman client unavailable")
+                summary = read_crew_mail_activity(
+                    podman,
+                    info.get("container", ""),
+                    window_end=window_end,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Mail activity unavailable for crew %s: %s", crew_id, exc,
+                )
+                summaries.append({"crew_id": crew_id, "available": False})
+                continue
+            summaries.append({
+                "crew_id": crew_id,
+                "available": True,
+                "retained_total": summary["retained_total"],
+                "buckets": summary["buckets"],
+            })
+        return summaries
+
+    crews_summary = await run_in_threadpool(_summarize_crews)
+    window_start = datetime.fromtimestamp(
+        window_end.timestamp() - WINDOW_SECONDS, timezone.utc,
+    )
+
+    def _iso_z(value: datetime) -> str:
+        return value.isoformat().replace("+00:00", "Z")
+
+    return JSONResponse({
+        "window_start": _iso_z(window_start),
+        "window_end": _iso_z(window_end),
+        "bucket_seconds": WINDOW_SECONDS // BUCKET_COUNT,
+        "crews": crews_summary,
+    })
+
+
 async def _handle_internal_crew_agents_get(request: Request) -> Response:
     """GET /internal/crews/{crew_id}/agents — on-demand task list for one crew (TRN-304).
 
@@ -1741,6 +1826,29 @@ async def _handle_internal_crew_mail_subjects_get(request: Request) -> Response:
         return JSONResponse({"error": "mail subjects unavailable"}, status_code=503)
 
     return JSONResponse({"mailboxes": mailboxes})
+
+
+async def _handle_internal_crew_mail_history_get(request: Request) -> Response:
+    """Read retained delivery metadata through the internal transport boundary."""
+    from starlette.concurrency import run_in_threadpool
+
+    crew_id = request.url.path.split("/")[3]
+    try:
+        info = _get_crew(crew_id)
+    except KeyError:
+        return JSONResponse({"error": "crew not found"}, status_code=404)
+    try:
+        try:
+            from podman import _get_podman
+            from mail_subjects import read_crew_mail_history
+        except ModuleNotFoundError:
+            from transport.podman import _get_podman
+            from transport.mail_subjects import read_crew_mail_history
+        history = await run_in_threadpool(read_crew_mail_history, _get_podman(), info["container"])
+    except Exception:
+        logger.warning("Mailbox history unavailable for crew %s", crew_id)
+        return JSONResponse({"error": "mailbox history unavailable"}, status_code=503)
+    return JSONResponse(history)
 
 
 async def _run_crew_auth_refresh(crew_id: str) -> Response:
@@ -2027,10 +2135,12 @@ if __name__ == "__main__":
         # Internal portside fleet data endpoint (TRN-286) — transport-secret-only,
         # no bearer key required. Consumed by ga-radar.
         ("GET",  "/internal/crews"): _handle_internal_crews_get,
+        ("GET",  "/internal/crews/mail-activity"): _handle_internal_crew_mail_activity_get,
         # Per-crew on-demand agents endpoint (TRN-304) — transport-secret-only.
         ("GET",  "/internal/crews/*/agents"): _handle_internal_crew_agents_get,
         # Per-crew mailbox subjects for Radar (TRN-370) — transport-secret-only.
         ("GET",  "/internal/crews/*/mail-subjects"): _handle_internal_crew_mail_subjects_get,
+        ("GET",  "/internal/crews/*/mail-history"): _handle_internal_crew_mail_history_get,
         # Per-crew credential refresh for Radar (TRN-367) — transport-secret-only.
         ("POST", "/internal/crews/*/auth/refresh"): _handle_internal_crew_auth_refresh_post,
     }
@@ -2043,9 +2153,14 @@ if __name__ == "__main__":
     )
     logger.info("OpenAPI schema generated (%d paths)", len(_openapi_schema.get("paths", {})))
 
+    # Parsed GA_TRUSTED_PROXY_CIDR networks (H-2 / TRN-272). Shared by the
+    # bearer throttle/audit attribution and the security-headers scheme
+    # verification (TRN-389); request-volume keys keep the same configuration.
+    _trusted_proxy_networks = _parse_trusted_proxy_cidr(cfg.ga_trusted_proxy_cidr)
     app = BearerAuthMiddleware(mcp_app,
         api_key=GA_API_KEY,
         file_app=_file_starlette,
+        trusted_proxy_networks=_trusted_proxy_networks,
         routes={
             ("GET",  "/login/kiro"): _handle_login_kiro_get,
             ("GET",  "/login/kiro/profiles"): _handle_login_kiro_profiles_get,
@@ -2089,10 +2204,12 @@ if __name__ == "__main__":
             # Internal portside fleet data endpoint (TRN-286) — transport-secret-only,
             # no bearer key required. Consumed by ga-radar on ga-portside.
             ("GET",  "/internal/crews"): _handle_internal_crews_get,
+            ("GET",  "/internal/crews/mail-activity"): _handle_internal_crew_mail_activity_get,
             # Per-crew on-demand agents endpoint (TRN-304) — transport-secret-only.
             ("GET",  "/internal/crews/*/agents"): _handle_internal_crew_agents_get,
             # Per-crew mailbox subjects for Radar (TRN-370) — transport-secret-only.
             ("GET",  "/internal/crews/*/mail-subjects"): _handle_internal_crew_mail_subjects_get,
+            ("GET",  "/internal/crews/*/mail-history"): _handle_internal_crew_mail_history_get,
             # Per-crew credential refresh for Radar (TRN-367) — transport-secret-only.
             ("POST", "/internal/crews/*/auth/refresh"): _handle_internal_crew_auth_refresh_post,
         },
@@ -2103,7 +2220,6 @@ if __name__ == "__main__":
     # GA_RATE_LIMIT_ENABLED=false.
     _rate_limiters = _build_rate_limiters()
     if _rate_limiters is not None:
-        _trusted_proxy_networks = _parse_trusted_proxy_cidr(cfg.ga_trusted_proxy_cidr)
         app = RateLimitMiddleware(
             app,
             limiters=_rate_limiters,
@@ -2127,6 +2243,7 @@ if __name__ == "__main__":
         enable_headers=GA_ENABLE_SECURITY_HEADERS,
         enforce_redirect=False,
         csp_enforce=True,
+        trusted_proxy_networks=_trusted_proxy_networks,
     )
     # TransportSecretMiddleware is the absolute outermost gate — it rejects any
     # request not from ga-portal (missing or wrong X-Transport-Token) before any

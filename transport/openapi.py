@@ -138,6 +138,7 @@ def _path_description(method: str, path: str, is_public: bool) -> str:
         ("POST",   "/logout"):                  "Invalidate the current session",
         ("GET",    "/version"):                 "Transport version (public)",
         ("GET",    "/openapi.json"):            "This OpenAPI schema (public)",
+        ("GET",    "/internal/crews/mail-activity"): "Aggregate retained crew-sent mail activity (X-Transport-Token auth)",
         ("POST",   "/dashboard/login"):         "Dashboard login — exchange API key for session cookie",
         ("POST",   "/dashboard/logout"):        "Dashboard logout — revoke session cookie",
         ("GET",    "/dashboard/auth"):          "Dashboard auth check — returns 200 if session is valid",

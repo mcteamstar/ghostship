@@ -377,6 +377,39 @@ class TestRestartKeepsBackend(_EnsureRunningBase):
         args, _kwargs = self.life._patch_crew_config.call_args
         self.assertIs(args[2], worker_entry)
 
+    def test_kiro_signin_recheck_runs_after_final_gateway_restart(self):
+        import base64
+        import json
+        import transport.kiro_signin as kiro_signin
+
+        self.crews[CREW_ID]["acp_backend"] = "kiro"
+        payload = base64.b64encode(json.dumps({
+            "v": 2,
+            "auth_kv": [["kirocli:odic:token", "synthetic-token"]],
+            "state": [["api.codewhisperer.profile", "synthetic-profile"]],
+        }).encode()).decode()
+        credential = {"method": "identity-center", "payload": payload.encode()}
+        events = []
+        real_start = self.podman.container_start
+
+        def start(container):
+            events.append("start")
+            return real_start(container)
+
+        self.podman.container_start = start
+        self.life._patch_crew_config.side_effect = lambda *_args, **_kwargs: events.append("patch")
+        self.life._wait_gateway.side_effect = lambda *_args, **_kwargs: events.append("ready") or True
+        with patch.object(self.life, "_inject_auth", side_effect=lambda *_args: events.append("inject")), \
+             patch.object(self.life._cred_store, "get", return_value=credential), \
+             patch.object(kiro_signin, "clear", side_effect=lambda _crew: events.append("clear")), \
+             patch.object(kiro_signin, "check_in_background", side_effect=lambda _crew: events.append("signin-check")):
+            self.launcher.ensure_running(dict(self.crews[CREW_ID]), CREW_ID)
+
+        self.assertLess(events.index("inject"), events.index("patch"))
+        self.assertLess(events.index("patch"), events.index("signin-check"))
+        self.assertLess(events.index("ready"), events.index("signin-check"))
+        self.assertLess(max(i for i, event in enumerate(events) if event == "start"), events.index("signin-check"))
+
     def test_restart_missing_named_profile_stops_provisional_container(self):
         self.crews[CREW_ID].update({"acp_backend": "codex", "acp_profile": "work"})
         with patch.object(self.life._cred_store, "get", return_value=None):
@@ -1473,12 +1506,26 @@ class TestPatchFollowsCrewBackend(unittest.TestCase):
             p.start()
         self.addCleanup(lambda: [p.stop() for p in self._patchers])
 
-    def _agent_overrides(self, backend):
+    def _config_overrides(self, backend):
         import base64
         import json
         rec = _ExecRecorder()
         self.life._patch_crew_config(rec, "gs-crew-x", backend=backend)
-        return json.loads(base64.b64decode(rec.calls[-1][-1]))["agent"]
+        return json.loads(base64.b64decode(rec.calls[-1][-1]))
+
+    def _agent_overrides(self, backend):
+        return self._config_overrides(backend)["agent"]
+
+    def test_mcp_gateway_sharing_is_disabled_for_each_crew(self):
+        for backend in ("kiro", "claude", "codex"):
+            with self.subTest(backend=backend):
+                self.assertEqual(
+                    self._config_overrides(backend)["mcp_gateway"],
+                    {
+                        "enabled": False,
+                        "stub_overrides": {"playwright": False},
+                    },
+                )
 
     def test_kiro_crew_under_claude_default(self):
         agent = self._agent_overrides("kiro")

@@ -543,7 +543,7 @@ def cmd_setup(args: list) -> int:
     if "--help" in args or "-h" in args:
         print(
             "Usage: ghostship setup [--agent kiro|claude|opencode|all] "
-            "[--url <url>] [--api-key <key>]\n"
+            "[--url <url>] [--api-key <key> | --api-key-stdin]\n"
             "\n"
             "  Register the ghostship MCP server and install skill symlinks\n"
             "  for detected agent clients (kiro-cli, Claude Code, opencode).\n"
@@ -552,7 +552,11 @@ def cmd_setup(args: list) -> int:
             "  --agent   Target: kiro, claude, opencode, or all.\n"
             "            Default: auto-detect installed agents.\n"
             "  --url     MCP server URL (default: http://localhost:64057/mcp)\n"
-            "  --api-key Bearer token for the MCP endpoint (optional)\n"
+            "  --api-key Bearer token for the MCP endpoint (optional; visible\n"
+            "            in the process list — prefer --api-key-stdin)\n"
+            "  --api-key-stdin\n"
+            "            Read the API key from stdin (not visible in the\n"
+            "            process list).\n"
         )
         return 0
     _exec_script("bin/setup.py", args)

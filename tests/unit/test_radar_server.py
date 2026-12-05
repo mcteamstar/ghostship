@@ -209,6 +209,83 @@ class TestRadarApiCrewsTransportDown(unittest.TestCase):
         self.assertIn("error", data)
 
 
+class TestRadarApiCrewMailActivity(unittest.TestCase):
+    """GET /api/crews/mail-activity proxies the protected fleet summary."""
+
+    def _call(self, *, status=200, content=b"{}", request_error=False):
+        server = _import_radar_server()
+        seen: dict = {}
+        client_library = server.httpx
+
+        def handle(request):
+            seen["url"] = str(request.url)
+            seen["token"] = request.headers.get("x-transport-token")
+            if request_error:
+                raise client_library.ConnectError("connection refused", request=request)
+            return client_library.Response(status, content=content, request=request)
+
+        transport = client_library.MockTransport(handle)
+        real_async_client = client_library.AsyncClient
+
+        def async_client(*args, **kwargs):
+            seen["timeout"] = kwargs.get("timeout")
+            kwargs["transport"] = transport
+            return real_async_client(*args, **kwargs)
+
+        scope = _make_scope("GET", "/api/crews/mail-activity")
+        messages, send = _collect_send()
+
+        async def _invoke():
+            from starlette.requests import Request
+            request = Request(scope, _receive)
+            response = await server.api_crew_mail_activity(request)
+            await response(scope, _receive, send)
+
+        with patch.object(server, "_TRANSPORT_SECRET", "test-transport-secret"), \
+             patch.object(server.httpx, "AsyncClient", side_effect=async_client):
+            _run(_invoke())
+        return messages, _body_of(messages), seen
+
+    def test_forwards_transport_token_to_internal_route(self):
+        messages, _body, seen = self._call(content=b'{"crews": []}')
+        self.assertEqual(_status_of(messages), 200)
+        self.assertTrue(seen["url"].endswith("/internal/crews/mail-activity"))
+        self.assertEqual(seen["token"], "test-transport-secret")
+        self.assertEqual(seen["timeout"], 30.0)
+
+    def test_passes_complete_payload_through(self):
+        payload = {"window_start": "start", "window_end": "end", "bucket_seconds": 60, "crews": []}
+        messages, body, _seen = self._call(content=json.dumps(payload).encode())
+        self.assertEqual(_status_of(messages), 200)
+        self.assertEqual(json.loads(body), payload)
+
+    def test_transport_failures_become_safe_unavailable_response(self):
+        for options in ({"status": 503, "content": b'{"partial": true}'}, {"request_error": True}):
+            with self.subTest(options=options):
+                messages, body, _seen = self._call(**options)
+                self.assertEqual(_status_of(messages), 502)
+                self.assertEqual(json.loads(body), {"error": "mail activity unavailable"})
+
+    def test_route_is_registered_as_a_get_endpoint(self):
+        server = _import_radar_server()
+        routes = {getattr(route, "path", None): getattr(route, "methods", None) for route in server.app.routes}
+        self.assertEqual(routes["/api/crews/mail-activity"], {"GET", "HEAD"})
+
+    def test_browser_path_stays_behind_the_portal_session_gate(self):
+        import fnmatch
+        from bin.lib.caddy_install import CaddyConfig, generate_caddy_config
+
+        config = generate_caddy_config(CaddyConfig(ga_api_key="portal-key"))
+        routes = config["apps"]["http"]["servers"]["ga-main"]["routes"]
+        radar_route = next(route for route in routes if route.get("@id") == "ga-radar")
+        patterns = radar_route["match"][0]["path"]
+        self.assertTrue(any(
+            fnmatch.fnmatchcase("/api/crews/mail-activity", pattern) for pattern in patterns
+        ))
+        self.assertEqual(radar_route["handle"][0]["rewrite"]["uri"], "/dashboard/auth")
+        self.assertEqual(radar_route["handle"][1]["upstreams"], [{"dial": "ga-radar:8080"}])
+
+
 BUNDLE_INDEX = (
     b"<!DOCTYPE html><html><head><title>Ghostship Fleet Radar</title></head><body>"
     b"<div id=\"root\"></div>"

@@ -119,22 +119,27 @@ Any call site in the codebase that passes `dangerously_skip_permissions=True` SH
 
 ### Requirement: Crew config patches sandbox=off for Podman rootless compatibility
 
-`_patch_crew_config` SHALL set `agent.sandbox` to `off` to avoid unsupported inner namespace remounts under rootless Podman. The Podman container remains the OS isolation boundary.
+Ghostship SHALL configure Kiro and Claude crews with `agent.sandbox: off` and `agent.sandbox_allow_unsandboxed_exec: true` for rootless Podman compatibility. The Podman container remains the outer OS isolation boundary. Codex crews SHALL use the Codex-specific settings below.
 
 #### Scenario: Crew spawns succeed on Podman rootless
-- **WHEN** a crew is launched on a Podman rootless host (the standard ghostship deployment)
-- **THEN** `config.local.json` contains `"sandbox": "off"` inside the `agent` block
-- **AND** agent dispatches complete without `AcpRuntimeDead: process exited (rc=1)`
+- **WHEN** Ghostship generates the crew config for Kiro or Claude on rootless Podman
+- **THEN** the `agent` block contains `sandbox: off` and `sandbox_allow_unsandboxed_exec: true`
 
 #### Scenario: Crew spawns succeed on Podman rootless with 0.6.0 image
-- **WHEN** a crew is launched using `ghcr.io/kirodotdev/kirocrew:0.6.0` on a Podman rootless host
-- **THEN** `config.local.json` contains `"sandbox": "off"` inside the `agent` block
-- **AND** agent dispatches complete without `AcpRuntimeDead: process exited (rc=1)`
+- **WHEN** a Kiro crew uses `ghcr.io/kirodotdev/kirocrew:0.6.0` on rootless Podman
+- **THEN** the `agent` block sets `sandbox: off` and dispatch does not need the inner namespace mounts
 
 #### Scenario: sandbox=off does not affect authentication or governance
-- **WHEN** `"sandbox": "off"` is patched into the crew config
-- **THEN** kiro-cli authentication, model selection, and all governance policy checks remain fully enforced
-- **AND** only the inner Linux user-namespace bind-mount step is bypassed
+- **WHEN** Ghostship configures a Kiro crew with `sandbox: off`
+- **THEN** Kiro CLI authentication, model selection and the applicable gateway governance policy remain in effect
+
+### Requirement: Codex requires the inner agent sandbox
+
+Ghostship SHALL configure Codex crews with `agent.sandbox: auto` and `agent.sandbox_allow_unsandboxed_exec: false` so their permission route uses KiroCrew's OS credential mask.
+
+#### Scenario: Codex crew configuration is generated
+- **WHEN** Ghostship applies its crew configuration for the Codex backend
+- **THEN** the effective `agent` configuration selects `sandbox: auto` and rejects fallback to execution without the inner sandbox
 
 ### Requirement: subagent_max_turns ceiling documentation
 

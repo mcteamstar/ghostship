@@ -208,14 +208,104 @@ class TestBuildRateLimiters(unittest.TestCase):
         for key in ("login_post", "login_get", "files", "crew_api", "mcp", "dashboard_auth"):
             self.assertIn(key, limiters)
 
+    def test_dashboard_volume_bucket_remains_600_requests_per_60_seconds(self):
+        from transport.auth import _build_rate_limiters
+        with unittest.mock.patch.dict(os.environ, {"GA_RATE_LIMIT_ENABLED": "true"}, clear=True):
+            limiter = _build_rate_limiters()["dashboard_auth"]
+        self.assertEqual(limiter.max_requests, 600)
+        self.assertEqual(limiter.window_secs, 60)
 
-# ── _request_source ───────────────────────────────────────────────────────────
+
+# ── _request_source / _verified_client_source (TRN-389) ───────────────────────
+
+def _networks(*cidrs):
+    import ipaddress
+    return [ipaddress.ip_network(cidr) for cidr in cidrs]
+
+
+class _FakeScopeRequest:
+    """Minimal stand-in for a Starlette Request: exposes .scope only."""
+
+    def __init__(self, scope):
+        self.scope = scope
+
 
 class TestRequestSource(unittest.TestCase):
-    def test_xff_first_hop_from_scope(self):
+    def test_xff_first_hop_from_trusted_peer(self):
         from transport.auth import _request_source
-        scope = _make_scope("GET", "/", headers={"x-forwarded-for": "1.2.3.4, 5.6.7.8"})
-        self.assertEqual(_request_source(scope), "1.2.3.4")
+        scope = _make_scope(
+            "GET", "/", headers={"x-forwarded-for": "1.2.3.4, 5.6.7.8"},
+            client=("10.0.0.2", 1),
+        )
+        self.assertEqual(_request_source(scope, _networks("10.0.0.0/8")), "1.2.3.4")
+
+    def test_xff_from_untrusted_peer_is_ignored(self):
+        from transport.auth import _request_source
+        scope = _make_scope(
+            "GET", "/", headers={"x-forwarded-for": "1.2.3.4"},
+            client=("203.0.113.9", 1),
+        )
+        self.assertEqual(
+            _request_source(scope, _networks("10.0.0.0/8")), "203.0.113.9"
+        )
+
+    def test_malformed_xff_from_trusted_peer_falls_back_to_peer(self):
+        from transport.auth import _request_source
+        scope = _make_scope(
+            "GET", "/", headers={"x-forwarded-for": "not-an-ip"},
+            client=("10.0.0.2", 1),
+        )
+        self.assertEqual(
+            _request_source(scope, _networks("10.0.0.0/8")), "10.0.0.2"
+        )
+
+    def test_duplicate_xff_from_trusted_peer_falls_back_to_peer(self):
+        from transport.auth import _request_source
+        scope = _make_scope("GET", "/", client=("10.0.0.2", 1))
+        scope["headers"] = [
+            (b"x-forwarded-for", b"1.2.3.4"),
+            (b"x-forwarded-for", b"5.6.7.8"),
+        ]
+        self.assertEqual(
+            _request_source(scope, _networks("10.0.0.0/8")), "10.0.0.2"
+        )
+
+    def test_no_networks_configured_ignores_xff(self):
+        from transport.auth import _request_source
+        scope = _make_scope(
+            "GET", "/", headers={"x-forwarded-for": "1.2.3.4"},
+            client=("10.0.0.2", 1),
+        )
+        self.assertEqual(_request_source(scope), "10.0.0.2")
+
+    def test_direct_ipv4_peer(self):
+        from transport.auth import _request_source
+        scope = _make_scope("GET", "/", client=("198.51.100.4", 1234))
+        self.assertEqual(_request_source(scope), "198.51.100.4")
+
+    def test_direct_ipv6_peer(self):
+        from transport.auth import _request_source
+        scope = _make_scope("GET", "/", client=("2001:db8::1", 1234))
+        self.assertEqual(_request_source(scope), "2001:db8::1")
+
+    def test_portal_identity_requires_validated_secret(self):
+        from transport.auth import _request_source
+        headers = {"x-ghostship-client-ip": "198.51.100.23"}
+        unvalidated = _make_scope("GET", "/", headers=headers, client=("10.0.0.2", 1))
+        self.assertEqual(_request_source(unvalidated), "10.0.0.2")
+        validated = _make_scope("GET", "/", headers=headers, client=("10.0.0.2", 1))
+        validated["_ga_transport_secret_validated"] = True
+        # Empty trusted CIDRs — Portal separation must not need any config.
+        self.assertEqual(_request_source(validated), "198.51.100.23")
+
+    def test_portal_malformed_identity_falls_back_to_peer(self):
+        from transport.auth import _request_source
+        scope = _make_scope(
+            "GET", "/", headers={"x-ghostship-client-ip": "not-an-ip"},
+            client=("10.0.0.2", 1),
+        )
+        scope["_ga_transport_secret_validated"] = True
+        self.assertEqual(_request_source(scope), "10.0.0.2")
 
     def test_asgi_client_ip_when_no_xff(self):
         from transport.auth import _request_source
@@ -226,6 +316,73 @@ class TestRequestSource(unittest.TestCase):
         from transport.auth import _request_source
         scope = {"type": "http", "headers": []}  # no headers, no client
         self.assertIsNone(_request_source(scope))
+
+    def test_request_caller_uses_same_resolution_as_scope(self):
+        from transport.auth import _request_source
+        scope = _make_scope(
+            "GET", "/", headers={"x-forwarded-for": "1.2.3.4"},
+            client=("10.0.0.2", 1),
+        )
+        networks = _networks("10.0.0.0/8")
+        self.assertEqual(
+            _request_source(_FakeScopeRequest(scope), networks),
+            _request_source(scope, networks),
+        )
+        # Malformed metadata: Request and scope callers share the peer fallback.
+        bad = _make_scope(
+            "GET", "/", headers={"x-forwarded-for": "nope"},
+            client=("10.0.0.2", 1),
+        )
+        self.assertEqual(
+            _request_source(_FakeScopeRequest(bad), networks),
+            _request_source(bad, networks),
+        )
+        self.assertEqual(_request_source(_FakeScopeRequest(bad), networks), "10.0.0.2")
+
+
+# ── _verified_request_scheme (TRN-389) ────────────────────────────────────────
+
+class TestVerifiedRequestScheme(unittest.TestCase):
+    def test_direct_https_is_authoritative(self):
+        from transport.auth import _verified_request_scheme
+        scope = _make_scope("GET", "/", scheme="https")
+        self.assertEqual(_verified_request_scheme(scope), "https")
+
+    def test_portal_scheme_requires_validated_secret(self):
+        from transport.auth import _verified_request_scheme
+        headers = {"x-ghostship-scheme": "https"}
+        unvalidated = _make_scope("GET", "/", headers=headers)
+        self.assertEqual(_verified_request_scheme(unvalidated), "http")
+        validated = _make_scope("GET", "/", headers=headers)
+        validated["_ga_transport_secret_validated"] = True
+        self.assertEqual(_verified_request_scheme(validated), "https")
+
+    def test_trusted_proxy_xfp_https(self):
+        from transport.auth import _verified_request_scheme
+        scope = _make_scope(
+            "GET", "/", headers={"x-forwarded-proto": "https"},
+            client=("10.0.0.2", 1),
+        )
+        self.assertEqual(
+            _verified_request_scheme(scope, _networks("10.0.0.0/8")), "https"
+        )
+
+    def test_untrusted_peer_xfp_is_ignored(self):
+        from transport.auth import _verified_request_scheme
+        scope = _make_scope(
+            "GET", "/", headers={"x-forwarded-proto": "https"},
+            client=("203.0.113.9", 1),
+        )
+        self.assertEqual(
+            _verified_request_scheme(scope, _networks("10.0.0.0/8")), "http"
+        )
+
+    def test_plaintext_without_metadata_stays_http(self):
+        from transport.auth import _verified_request_scheme
+        scope = _make_scope("GET", "/", client=("10.0.0.2", 1))
+        self.assertEqual(
+            _verified_request_scheme(scope, _networks("10.0.0.0/8")), "http"
+        )
 
 
 # ── TransportSecretMiddleware ─────────────────────────────────────────────────
@@ -243,6 +400,7 @@ class TestTransportSecretMiddleware(unittest.TestCase):
         _run(mw(scope, _receive, send))
         self.assertTrue(app.called)
         self.assertNotEqual(_status_of(messages), 401)
+        self.assertTrue(scope.get("_ga_transport_secret_validated"))
 
     def test_wrong_token_returns_401(self):
         mw, app = self._make("s3cr3t")
@@ -251,6 +409,7 @@ class TestTransportSecretMiddleware(unittest.TestCase):
         _run(mw(scope, _receive, send))
         self.assertFalse(app.called)
         self.assertEqual(_status_of(messages), 401)
+        self.assertNotIn("_ga_transport_secret_validated", scope)
 
     def test_missing_token_returns_401(self):
         mw, app = self._make("s3cr3t")
@@ -266,6 +425,7 @@ class TestTransportSecretMiddleware(unittest.TestCase):
         messages, send = _collect_send()
         _run(mw(scope, _receive, send))
         self.assertTrue(app.called)
+        self.assertNotIn("_ga_transport_secret_validated", scope)
 
     def test_websocket_wrong_token_is_denied_before_downstream(self):
         mw, app = self._make("s3cr3t")
@@ -613,6 +773,29 @@ class TestRateLimitMiddleware(unittest.TestCase):
         _run(mw(_make_scope("POST", "/dashboard/login", client=("5.5.5.11", 1)), _receive, _collect_send()[1]))
         self.assertTrue(limiter._hits)  # dashboard_auth limiter consumed
 
+    def test_trusted_cidr_source_applies_to_every_rate_limited_endpoint(self):
+        import ipaddress
+
+        keys = ("login_get", "login_post", "files", "crew_api", "mcp", "dashboard_auth")
+        limiter = self._limiter(max_requests=600, window_secs=60)
+        mw, _app = self._make_middleware(
+            {key: limiter for key in keys},
+            trusted_proxy_networks=[ipaddress.ip_network("10.0.0.0/8")],
+        )
+        endpoints = (
+            ("GET", "/login"), ("POST", "/login"), ("GET", "/files/a"),
+            ("GET", "/crews/a/api/status"), ("GET", "/mcp"),
+            ("POST", "/dashboard/login"), ("GET", "/dashboard/auth"),
+        )
+        for method, path in endpoints:
+            scope = _make_scope(
+                method, path, headers={"x-forwarded-for": "198.51.100.23, 10.0.0.1"},
+                client=("10.0.0.2", 5555),
+            )
+            self.assertIsNotNone(mw._match_endpoint(method, path))
+            _run(mw(scope, _receive, _collect_send()[1]))
+        self.assertEqual(len(limiter._hits["198.51.100.23"]), len(endpoints))
+
 
 # ── BearerAuthMiddleware — pass-through and rejection paths ───────────────────
 
@@ -716,6 +899,120 @@ class TestBearerAuthMiddleware(unittest.TestCase):
         self.assertEqual(kwargs.get("outcome"), "denied")
 
 
+# ── BearerAuthMiddleware — verified attribution (TRN-389) ─────────────────────
+
+class TestBearerVerifiedAttribution(unittest.TestCase):
+    """Bearer lockout and denial audits attribute the verified client source."""
+
+    def _make_mw(self, api_key="thekey123", trusted_proxy_networks=None):
+        from transport.auth import BearerAuthMiddleware
+        app = _RecordingApp()
+        mw = BearerAuthMiddleware(
+            app, api_key=api_key, trusted_proxy_networks=trusted_proxy_networks,
+        )
+        return mw, app
+
+    def _portal_scope(self, client_ip, peer="10.0.0.2", headers=None):
+        """A request that passed the transport-secret gate with Portal metadata."""
+        raw = [(b"x-ghostship-client-ip", client_ip.encode())]
+        for name, value in (headers or {}).items():
+            raw.append((name.lower().encode(), value.encode()))
+        scope = _make_scope("GET", "/mcp", client=(peer, 5555))
+        scope["headers"] = raw
+        scope["_ga_transport_secret_validated"] = True
+        return scope
+
+    def _failed_request(self, mw, scope):
+        messages, send = _collect_send()
+        _run(mw(scope, _receive, send))
+        return _status_of(messages)
+
+    def test_separate_portal_clients_have_independent_lockouts(self):
+        # Standard Portal, empty custom CIDRs: the shared socket peer must not
+        # pool clients — each Portal-owned IP gets its own throttle bucket.
+        mw, app = self._make_mw()
+        for _ in range(10):  # default: 10 failures / 300 s
+            self.assertEqual(
+                self._failed_request(mw, self._portal_scope("198.51.100.23")), 401
+            )
+        # Client A is locked out …
+        self.assertEqual(
+            self._failed_request(mw, self._portal_scope("198.51.100.23")), 429
+        )
+        # … while client B through the same Portal peer is unaffected.
+        self.assertEqual(
+            self._failed_request(mw, self._portal_scope("198.51.100.24")), 401
+        )
+        self.assertFalse(app.called)
+
+    def test_untrusted_forwarded_header_cannot_split_lockout_bucket(self):
+        # A direct peer forging X-Forwarded-For cannot escape its own bucket.
+        mw, app = self._make_mw(trusted_proxy_networks=_networks("10.0.0.0/8"))
+        for i in range(10):
+            scope = _make_scope(
+                "GET", "/mcp", client=("203.0.113.9", 1),
+                headers={"x-forwarded-for": f"198.51.100.{i}"},
+            )
+            self.assertEqual(self._failed_request(mw, scope), 401)
+        # The forged-header victim bucket is untouched; the real peer is locked.
+        scope = _make_scope("GET", "/mcp", client=("203.0.113.9", 1))
+        self.assertEqual(self._failed_request(mw, scope), 429)
+        self.assertFalse(app.called)
+
+    def test_trusted_proxy_attribution_for_lockout(self):
+        # A configured custom proxy: failures attribute to the valid XFF first hop.
+        mw, app = self._make_mw(trusted_proxy_networks=_networks("10.0.0.0/8"))
+        for _ in range(10):
+            scope = _make_scope(
+                "GET", "/mcp", client=("10.0.0.2", 1),
+                headers={"x-forwarded-for": "198.51.100.23, 10.0.0.3"},
+            )
+            self.assertEqual(self._failed_request(mw, scope), 401)
+        self.assertEqual(
+            self._failed_request(
+                mw,
+                _make_scope(
+                    "GET", "/mcp", client=("10.0.0.2", 1),
+                    headers={"x-forwarded-for": "198.51.100.23"},
+                ),
+            ),
+            429,
+        )
+        self.assertFalse(app.called)
+
+    def test_denial_audit_uses_verified_source(self):
+        # Denial audits carry the verified source, never a forged header.
+        mw, app = self._make_mw(trusted_proxy_networks=_networks("10.0.0.0/8"))
+        forged = _make_scope(
+            "GET", "/mcp", client=("203.0.113.9", 1),
+            headers={"x-forwarded-for": "1.2.3.4"},
+        )
+        with unittest.mock.patch("transport.auth._security.audit_auth_event") as audit:
+            self._failed_request(mw, forged)
+        self.assertEqual(audit.call_args.kwargs.get("source"), "203.0.113.9")
+
+        portal = self._portal_scope("198.51.100.23")
+        with unittest.mock.patch("transport.auth._security.audit_auth_event") as audit:
+            self._failed_request(mw, portal)
+        self.assertEqual(audit.call_args.kwargs.get("source"), "198.51.100.23")
+
+    def test_dashboard_login_and_volume_limits_unchanged(self):
+        # TRN-389 leaves the dashboard login limiter and the request-volume
+        # bucket policy in their own scopes: DashboardGate keeps its own
+        # resolution and RateLimitMiddleware keeps the TRN-339 key construction.
+        from transport.auth import RateLimitMiddleware
+        mw, _app = self._make_mw()
+        self.assertEqual(mw._trusted_proxy_networks, [])
+        volume = RateLimitMiddleware(_RecordingApp(), limiters={}, api_key="k")
+        scope = _make_scope(
+            "GET", "/mcp", client=("10.0.0.2", 1),
+            headers={"x-forwarded-for": "198.51.100.23"},
+        )
+        # Empty CIDRs — volume keys ignore XFF even though portal metadata is
+        # absent; the peer is the bucket key (TRN-339 contract preserved).
+        self.assertEqual(volume._caller_key(scope, None), "10.0.0.2")
+
+
 # ── BearerAuthMiddleware — route dispatch ─────────────────────────────────────
 
 class TestBearerAuthRouteDispatch(unittest.TestCase):
@@ -787,7 +1084,8 @@ class TestBearerAuthRouteDispatch(unittest.TestCase):
 # ── SecurityHeadersMiddleware ─────────────────────────────────────────────────
 
 class TestSecurityHeadersMiddleware(unittest.TestCase):
-    def _make(self, enable_headers=True, enforce_redirect=False, csp_enforce=False):
+    def _make(self, enable_headers=True, enforce_redirect=False, csp_enforce=False,
+              trusted_proxy_networks=None):
         from transport.auth import SecurityHeadersMiddleware
         app = _RecordingApp()
         mw = SecurityHeadersMiddleware(
@@ -795,6 +1093,7 @@ class TestSecurityHeadersMiddleware(unittest.TestCase):
             enable_headers=enable_headers,
             enforce_redirect=enforce_redirect,
             csp_enforce=csp_enforce,
+            trusted_proxy_networks=trusted_proxy_networks,
         )
         return mw, app
 
@@ -810,8 +1109,12 @@ class TestSecurityHeadersMiddleware(unittest.TestCase):
         )
 
     def test_hsts_on_https_response(self):
-        mw, app = self._make()
-        scope = _make_scope("GET", "/mcp", headers={"x-forwarded-proto": "https"})
+        # TRN-389: verified proxy metadata (trusted peer + XFP) counts as HTTPS.
+        mw, app = self._make(trusted_proxy_networks=_networks("10.0.0.0/8"))
+        scope = _make_scope(
+            "GET", "/mcp", headers={"x-forwarded-proto": "https"},
+            client=("10.0.0.2", 1),
+        )
         messages, send = _collect_send()
         _run(mw(scope, _receive, send))
         hsts = [v for k, v in _headers_of(messages) if k.lower() == b"strict-transport-security"]
@@ -829,9 +1132,63 @@ class TestSecurityHeadersMiddleware(unittest.TestCase):
         self.assertNotIn(b"strict-transport-security", header_names)
 
     def test_xfp_detection(self):
-        from transport.auth import SecurityHeadersMiddleware
-        scope = _make_scope("GET", "/mcp", headers={"x-forwarded-proto": "https"}, scheme="http")
-        self.assertTrue(SecurityHeadersMiddleware._is_https(scope))
+        # A verified proxy (socket peer inside a configured CIDR) forwards an
+        # HTTPS request over HTTP — the scheme is recognised.
+        mw, app = self._make(trusted_proxy_networks=_networks("10.0.0.0/8"))
+        scope = _make_scope(
+            "GET", "/mcp", headers={"x-forwarded-proto": "https"},
+            scheme="http", client=("10.0.0.2", 1),
+        )
+        self.assertTrue(mw._is_https(scope))
+
+    def test_untrusted_xfp_does_not_upgrade_scheme(self):
+        # TRN-389: a direct plaintext peer's forwarded scheme is ignored.
+        mw, app = self._make(trusted_proxy_networks=_networks("10.0.0.0/8"))
+        scope = _make_scope(
+            "GET", "/mcp", headers={"x-forwarded-proto": "https"},
+            scheme="http", client=("203.0.113.9", 1),
+        )
+        self.assertFalse(mw._is_https(scope))
+
+    def test_portal_scheme_metadata_without_trusted_cidrs(self):
+        # TRN-389: standard Portal terminates TLS; the internal hop is HTTP and
+        # no custom CIDRs are configured. Validated portal metadata still counts.
+        mw, app = self._make()
+        scope = _make_scope(
+            "GET", "/mcp", headers={"x-ghostship-scheme": "https"},
+            scheme="http", client=("10.0.0.2", 1),
+        )
+        scope["_ga_transport_secret_validated"] = True
+        self.assertTrue(mw._is_https(scope))
+
+    def test_portal_https_avoids_redirect_loop(self):
+        # TRN-389: with enforce_redirect on, a verified HTTPS request over an
+        # internal HTTP hop is served directly — never redirected back to HTTPS.
+        mw, app = self._make(enforce_redirect=True)
+        scope = _make_scope(
+            "GET", "/dashboard/login", headers={"x-ghostship-scheme": "https"},
+            scheme="http", client=("10.0.0.2", 1),
+        )
+        scope["_ga_transport_secret_validated"] = True
+        messages, send = _collect_send()
+        _run(mw(scope, _receive, send))
+        self.assertNotEqual(_status_of(messages), 301)
+        self.assertTrue(app.called)
+        hsts = [v for k, v in _headers_of(messages) if k.lower() == b"strict-transport-security"]
+        self.assertEqual(len(hsts), 1)
+
+    def test_untrusted_forwarded_scheme_still_redirected(self):
+        # TRN-389: plaintext rules follow the actual connection — an untrusted
+        # peer's forwarded HTTPS scheme does not suppress the 301.
+        mw, app = self._make(enforce_redirect=True)
+        scope = _make_scope(
+            "GET", "/dashboard", headers={"host": "example.com", "x-forwarded-proto": "https"},
+            scheme="http", client=("203.0.113.9", 1),
+        )
+        messages, send = _collect_send()
+        _run(mw(scope, _receive, send))
+        self.assertEqual(_status_of(messages), 301)
+        self.assertFalse(app.called)
 
     def test_enforce_redirect_sends_301(self):
         mw, app = self._make(enforce_redirect=True)
@@ -882,6 +1239,139 @@ class TestSecurityHeadersMiddleware(unittest.TestCase):
         # downstream app's own response passes through unwrapped.
         header_names = {k.lower() for k, _ in _headers_of(messages)}
         self.assertNotIn(b"x-content-type-options", header_names)
+
+
+# ── Ingress trust stack (TRN-389 task 2.1) ────────────────────────────────────
+
+class TestIngressTrustStack(unittest.TestCase):
+    """Disposable stack: TransportSecret → SecurityHeaders → BearerAuth.
+
+    Verifies the standard Portal route (validated secret + Portal-owned
+    metadata, no custom CIDRs) and a configured custom proxy (trusted peer +
+    XFF/XFP) retain their expected client address and scheme, while a direct
+    untrusted peer falls back to the socket peer and the plaintext scheme.
+    """
+
+    def _stack(self, api_key="thekey123", trusted_proxy_networks=None, secret="s3cr3t"):
+        from transport.auth import (
+            BearerAuthMiddleware,
+            SecurityHeadersMiddleware,
+            TransportSecretMiddleware,
+        )
+        app = _RecordingApp()
+        wrapped = BearerAuthMiddleware(
+            app, api_key=api_key, trusted_proxy_networks=trusted_proxy_networks,
+        )
+        wrapped = SecurityHeadersMiddleware(
+            wrapped,
+            enforce_redirect=True,
+            trusted_proxy_networks=trusted_proxy_networks,
+        )
+        wrapped = TransportSecretMiddleware(wrapped, transport_secret=secret)
+        return wrapped, app
+
+    def _request(self, mw, scope):
+        messages, send = _collect_send()
+        _run(mw(scope, _receive, send))
+        return messages
+
+    def _header(self, messages, name):
+        for k, v in _headers_of(messages):
+            if k.lower() == name:
+                return v
+        return None
+
+    def test_standard_portal_route_keeps_client_ip_and_https(self):
+        # No custom CIDRs configured — Portal separation comes from the
+        # validated secret channel alone.
+        mw, app = self._stack(trusted_proxy_networks=None)
+        scope = _make_scope(
+            "GET", "/mcp",
+            headers={
+                "x-transport-token": "s3cr3t",
+                "x-ghostship-client-ip": "198.51.100.23",
+                "x-ghostship-scheme": "https",
+                "authorization": "Bearer wrongkey",
+            },
+            client=("10.0.0.2", 5555),
+        )
+        with unittest.mock.patch("transport.auth._security.audit_auth_event") as audit:
+            messages = self._request(mw, scope)
+        # Denied (wrong key) — but attributed to the Portal client, not the peer.
+        self.assertEqual(_status_of(messages), 401)
+        self.assertEqual(audit.call_args.kwargs.get("source"), "198.51.100.23")
+        # Verified HTTPS through the internal HTTP hop: HSTS present, no 301.
+        self.assertNotEqual(_status_of(messages), 301)
+        self.assertIsNotNone(self._header(messages, b"strict-transport-security"))
+        self.assertFalse(app.called)
+
+    def test_configured_custom_proxy_keeps_xff_and_scheme(self):
+        mw, app = self._stack(trusted_proxy_networks=_networks("10.0.0.0/8"))
+        scope = _make_scope(
+            "GET", "/mcp",
+            headers={
+                "x-transport-token": "s3cr3t",
+                "x-forwarded-for": "198.51.100.7, 10.0.0.3",
+                "x-forwarded-proto": "https",
+                "authorization": "Bearer wrongkey",
+            },
+            client=("10.0.0.2", 5555),
+        )
+        with unittest.mock.patch("transport.auth._security.audit_auth_event") as audit:
+            messages = self._request(mw, scope)
+        self.assertEqual(_status_of(messages), 401)
+        self.assertEqual(audit.call_args.kwargs.get("source"), "198.51.100.7")
+        self.assertIsNotNone(self._header(messages, b"strict-transport-security"))
+        self.assertFalse(app.called)
+
+    def test_direct_untrusted_peer_falls_back_to_peer_and_plaintext(self):
+        mw, app = self._stack(trusted_proxy_networks=_networks("10.0.0.0/8"))
+        scope = _make_scope(
+            "GET", "/mcp",
+            headers={
+                "x-transport-token": "s3cr3t",
+                "x-forwarded-for": "1.2.3.4",
+                "x-forwarded-proto": "https",
+                "x-ghostship-client-ip": "198.51.100.23",
+                "x-ghostship-scheme": "https",
+                "authorization": "Bearer wrongkey",
+            },
+            client=("203.0.113.9", 5555),
+        )
+        # No transport secret validation happened at the edge — but the stack
+        # above validates the token itself. Simulate the unvalidated case by
+        # running Bearer + SecurityHeaders directly.
+        from transport.auth import BearerAuthMiddleware, SecurityHeadersMiddleware
+        app2 = _RecordingApp()
+        inner = BearerAuthMiddleware(
+            app2, api_key="thekey123", trusted_proxy_networks=_networks("10.0.0.0/8"),
+        )
+        inner = SecurityHeadersMiddleware(
+            inner, enforce_redirect=True, trusted_proxy_networks=_networks("10.0.0.0/8"),
+        )
+        with unittest.mock.patch("transport.auth._security.audit_auth_event") as audit:
+            messages = self._request(inner, scope)
+        # Plaintext rules follow the actual connection: the request is
+        # redirected before the bearer layer ever sees it, so no denial audit
+        # is emitted and no HSTS header is added.
+        self.assertEqual(_status_of(messages), 301)
+        self.assertFalse(audit.called)
+        self.assertIsNone(self._header(messages, b"strict-transport-security"))
+        self.assertFalse(app2.called)
+        self.assertFalse(app.called)
+
+    def test_missing_transport_token_rejected_before_anything_else(self):
+        # Route authorization is preserved independently of forwarding identity.
+        mw, app = self._stack()
+        scope = _make_scope(
+            "GET", "/mcp",
+            headers={"x-ghostship-client-ip": "198.51.100.23"},
+            client=("10.0.0.2", 5555),
+        )
+        messages = self._request(mw, scope)
+        self.assertEqual(_status_of(messages), 401)
+        self.assertFalse(app.called)
+        self.assertNotIn("_ga_transport_secret_validated", scope)
 
 
 # ── TRN-233: new route table tests ───────────────────────────────────────────

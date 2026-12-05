@@ -5,8 +5,12 @@
 #   ./install.sh [--config <path>] [--identity-provider <url>] \
 #                [--region <region>] [--port <port>] \
 #                [--model <model>] [--api-key <key>] \
+#                [--api-key-stdin] \
 #                [--caddy-domain <domain>] [--caddy-tls-mode <mode>] \
 #                [--client-only] [--url <url>] [--wizard]
+#
+# Secrets: prefer --api-key-stdin (piped) or the wizard's hidden entry over
+# --api-key <key> (visible in the process list). See docs/auth.md.
 #
 # All logic is in bin/lib/install_main.py; this shim validates prerequisites
 # and execs into Python to avoid any eval injection surface.
