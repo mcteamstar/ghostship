@@ -13,6 +13,10 @@ Pull-request CI SHALL run critical service-level end-to-end flows against an iso
 - **WHEN** the CI E2E suite exercises batch dispatch and bundle/diff evacuation
 - **THEN** it verifies the running transport's externally observable results using disposable test data
 
+#### Scenario: Crew launch uses synthetic job-local credentials
+- **WHEN** the job provisions its own Portal and Transport secrets and registers a synthetic static credential for the test backend
+- **THEN** normal launch and dispatch succeed through the local ACP fixture without provider authentication or access to stored operator credentials
+
 #### Scenario: Critical service-level flow fails
 - **WHEN** any required service-level E2E assertion fails
 - **THEN** the PR CI job fails and reports the failed flow

@@ -396,14 +396,17 @@ def main() -> None:
     _podman_cmd = _build_podman_cmd(ghostship_dir, _OS, ga_dedicated_machine, ga_machine_name)
 
     # ── Network setup ─────────────────────────────────────────────────────────
-    _ensure_networks(_podman_cmd, ga_dedicated_machine, ga_machine_name)
+    resource_prefix = _g("GA_RESOURCE_PREFIX", "ga").strip() or "ga"
+    _ensure_networks(
+        _podman_cmd, ga_dedicated_machine, ga_machine_name, resource_prefix
+    )
 
     # ── Pre-warm + build images ───────────────────────────────────────────────
     _build_images(ghostship_dir, _podman_cmd, agent_toolchains, _g("AGENTS_REF"),
                   _g("KC_BASE_IMAGE"), _g("VERSION", _read_version(ghostship_dir)))
 
     # ── Podman secrets ────────────────────────────────────────────────────────
-    _manage_secrets(_podman_cmd, ga_api_key)
+    _manage_secrets(_podman_cmd, ga_api_key, resource_prefix)
 
     # ── Copy academy/crews ────────────────────────────────────────────────────
     _copy_academy(ghostship_dir, data_dir)
@@ -487,6 +490,7 @@ def main() -> None:
         ga_tls_keyfile=_g("GA_TLS_KEYFILE"),
         dashboard_port_range_start=dashboard_start,
         dashboard_port_range_end=dashboard_end,
+        resource_prefix=resource_prefix,
     )
     import stat as _stat
     compose_path = Path(data_dir) / "compose.yml"
@@ -515,7 +519,7 @@ def main() -> None:
 
     # ── Run transport ─────────────────────────────────────────────────────────
     _compose_up(_podman_cmd, data_dir, ga_dedicated_machine, ga_machine_name,
-                _OS, podman_sock, port)
+                _OS, podman_sock, port, resource_prefix)
 
     if ga_api_key:
         print("✓ MCP API-key authentication: enabled (see docs/auth.md)")
@@ -638,9 +642,13 @@ def _write_containers_conf(machine_name: str) -> None:
         )
 
 
-def _ensure_networks(podman_cmd: list[str], dedicated: bool, machine_name: str) -> None:
-    """Ensure ga-portside and ga-starboard networks exist."""
-    for net in ("ga-portside", "ga-starboard"):
+def _ensure_networks(
+    podman_cmd: list[str], dedicated: bool, machine_name: str,
+    resource_prefix: str = "ga",
+) -> None:
+    """Ensure this installation's portside and starboard networks exist."""
+    resource_prefix = resource_prefix.strip() or "ga"
+    for net in (f"{resource_prefix}-portside", f"{resource_prefix}-starboard"):
         result = subprocess.run(
             [*podman_cmd, "network", "exists", net],
             capture_output=True,
@@ -648,9 +656,9 @@ def _ensure_networks(podman_cmd: list[str], dedicated: bool, machine_name: str) 
         if result.returncode != 0:
             subprocess.run([*podman_cmd, "network", "create", net], check=True)
     if dedicated:
-        print(f"✓ ga-portside and ga-starboard networks ready on dedicated instance '{machine_name}'")
+        print(f"✓ {resource_prefix}-portside and {resource_prefix}-starboard networks ready on dedicated instance '{machine_name}'")
     else:
-        print("✓ ga-portside and ga-starboard networks ready")
+        print(f"✓ {resource_prefix}-portside and {resource_prefix}-starboard networks ready")
 
 
 def _build_images(
@@ -849,22 +857,27 @@ def _compute_transport_hash(ghostship_dir: str) -> str:
         return ""
 
 
-def _manage_secrets(podman_cmd: list[str], ga_api_key: str) -> None:
-    """Create/remove ga-api-key and ga-transport-secret Podman secrets."""
-    subprocess.run([*podman_cmd, "secret", "rm", "ga-api-key"],
+def _manage_secrets(
+    podman_cmd: list[str], ga_api_key: str, resource_prefix: str = "ga"
+) -> None:
+    """Create/remove this installation's API-key and transport secrets."""
+    resource_prefix = resource_prefix.strip() or "ga"
+    api_secret = f"{resource_prefix}-api-key"
+    transport_secret = f"{resource_prefix}-transport-secret"
+    subprocess.run([*podman_cmd, "secret", "rm", api_secret],
                    capture_output=True)  # ignore errors
     if ga_api_key:
         result = subprocess.run(
-            [*podman_cmd, "secret", "create", "ga-api-key", "-"],
+            [*podman_cmd, "secret", "create", api_secret, "-"],
             input=ga_api_key.encode(),
             capture_output=True,
         )
         if result.returncode != 0:
             _die("Failed to create ga-api-key Podman secret")
-        print("✓ Podman secret 'ga-api-key' created")
+        print(f"✓ Podman secret '{api_secret}' created")
 
     result = subprocess.run(
-        [*podman_cmd, "secret", "inspect", "ga-transport-secret"],
+        [*podman_cmd, "secret", "inspect", transport_secret],
         capture_output=True,
     )
     if result.returncode != 0:
@@ -873,13 +886,13 @@ def _manage_secrets(podman_cmd: list[str], ga_api_key: str) -> None:
             capture_output=True, text=True, check=True,
         )
         subprocess.run(
-            [*podman_cmd, "secret", "create", "ga-transport-secret", "-"],
+            [*podman_cmd, "secret", "create", transport_secret, "-"],
             input=openssl.stdout.strip().encode(),
             check=True,
         )
-        print("✓ Podman secret 'ga-transport-secret' created (new)")
+        print(f"✓ Podman secret '{transport_secret}' created (new)")
     else:
-        print("✓ Podman secret 'ga-transport-secret' already exists (keeping existing)")
+        print(f"✓ Podman secret '{transport_secret}' already exists (keeping existing)")
 
 
 def _copy_academy(ghostship_dir: str, data_dir: str) -> None:
@@ -944,6 +957,7 @@ def _compose_up(
     os_name: str,
     podman_sock: str,
     port: str,
+    resource_prefix: str = "ga",
 ) -> None:
     """Start the compose stack."""
     # Kill stale rootlessport
@@ -974,15 +988,17 @@ def _compose_up(
     compose_file = str(Path(data_dir) / "compose.yml")
 
     # Remove old containers
-    subprocess.run([*podman_cmd, "rm", "-f", "ga-transport"],
+    resource_prefix = resource_prefix.strip() or "ga"
+    project_name = os.environ.get("GA_COMPOSE_PROJECT_NAME", "ga").strip() or "ga"
+    subprocess.run([*podman_cmd, "rm", "-f", f"{resource_prefix}-transport"],
                    capture_output=True, env=compose_env)
-    subprocess.run([*podman_cmd, "rm", "-f", "ga-portal"],
+    subprocess.run([*podman_cmd, "rm", "-f", f"{resource_prefix}-portal"],
                    capture_output=True, env=compose_env)
 
     # Compose up with retry
     for attempt in range(1, _COMPOSE_RETRY_ATTEMPTS + 1):
         result = subprocess.run(
-            ["podman-compose", "--project-name", "ga", "-f", compose_file,
+            ["podman-compose", "--project-name", project_name, "-f", compose_file,
              "up", "-d", "--force-recreate", "--remove-orphans"],
             env=compose_env,
         )

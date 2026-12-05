@@ -24,6 +24,7 @@ See `proposal.md`. The current PR workflow runs unit, component, integration, Po
 4. **Make CI cleanup unconditional.** Allocate a unique temporary HOME/data directory, Podman store/socket, compose project/network names, and test ports. Use a trap or equivalent fixture finalizer to stop the job's Podman service and remove only its socket, containers, networks, volumes, secrets, and temporary data on both success and failure.
 5. **Keep assertions black-box where possible.** Drive routes and the UI. Unit tests remain responsible for fine-grained parsing and state-machine edge cases.
 6. **Keep fixture lifetimes separate.** The existing live-fleet E2E modules retain their module-scoped shared crew. The isolated job owns its disposable stack and creates crews for the lifetime of each flow or fixture that needs them.
+7. **Satisfy the normal credential gate with job-local test values.** Generate the Portal API key and internal Transport secret for each run. Register a synthetic static credential for the test backend through the normal credential store flow. The fake ACP process must start without authenticating that value with a provider. Prefer the Codex backend with a test-only replacement for its ACP executable, since Kiro's additional sign-in check can block dispatch even after launch accepts a stored key.
 
 ## Risks / Trade-offs
 

@@ -85,9 +85,9 @@ class TestInstallSecretWiring:
             ), f"install_main.py references secret {name}"
 
     def test_transport_bearer_secret_still_wired(self, install_main_py_text: str) -> None:
-        # The non-credential secrets are still managed.
-        assert "ga-api-key" in install_main_py_text
-        assert "ga-transport-secret" in install_main_py_text
+        # Non-credential secrets remain managed under the install resource prefix.
+        assert 'api_secret = f"{resource_prefix}-api-key"' in install_main_py_text
+        assert 'transport_secret = f"{resource_prefix}-transport-secret"' in install_main_py_text
 
     def test_transport_secret_bind_guard_passed_to_compose(
         self, install_main_py_text: str
@@ -560,6 +560,24 @@ def _capture_install_bootstrap(
 
 
 class TestResolvedPodmanBootstrap:
+    def test_resource_prefix_reaches_generated_compose(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        result = _capture_install_bootstrap(
+            monkeypatch,
+            tmp_path,
+            ambient={"GA_RESOURCE_PREFIX": "isolated-run"},
+        )
+
+        compose_config = result["compose_config"]
+        document = result["compose_document"]
+        assert compose_config.resource_prefix == "isolated-run"
+        assert document["services"]["ga-transport"]["container_name"] == (
+            "isolated-run-transport"
+        )
+        assert "isolated-run-portside" in document["networks"]
+        assert "isolated-run-portal-admin" in document["volumes"]
+
     def test_repository_yaml_machine_settings_reach_setup(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:

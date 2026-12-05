@@ -178,6 +178,36 @@ class TestWithoutApiKey:
         doc = _parsed(_minimal_config(ga_api_key=""))
         assert "ga-api-key" not in doc["secrets"]
 
+    def test_resource_prefix_is_scoped_without_changing_service_dns(self) -> None:
+        doc = _parsed(_minimal_config(
+            resource_prefix="e2e-run-123", ga_api_key="test-api-key"
+        ))
+        assert doc["services"]["ga-transport"]["container_name"] == "e2e-run-123-transport"
+        assert doc["services"]["ga-portal"]["container_name"] == "e2e-run-123-portal"
+        assert "e2e-run-123-portside" in doc["networks"]
+        assert "e2e-run-123-starboard" in doc["networks"]
+        assert "e2e-run-123-transport-secret" in doc["secrets"]
+        assert {
+            "source": "e2e-run-123-transport-secret",
+            "target": "ga-transport-secret",
+        } in doc["services"]["ga-transport"]["secrets"]
+        assert {
+            "source": "e2e-run-123-api-key",
+            "target": "ga-api-key",
+        } in doc["services"]["ga-transport"]["secrets"]
+        assert {
+            "source": "e2e-run-123-transport-secret",
+            "target": "ga-transport-secret",
+        } in doc["services"]["ga-radar"]["secrets"]
+        assert (
+            doc["services"]["ga-radar"]["environment"]["TRANSPORT_URL"]
+            == "http://ga-transport:64057"
+        )
+        assert (
+            doc["services"]["ga-transport"]["environment"]["GA_RESOURCE_PREFIX"]
+            == "e2e-run-123"
+        )
+
 
 # ---------------------------------------------------------------------------
 # (d) Missing required field raises ValueError
