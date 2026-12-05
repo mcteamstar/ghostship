@@ -10,29 +10,17 @@ _session_id = "ghostship-e2e-session"
 
 
 def _read_message():
-    headers: dict[str, str] = {}
-    while True:
-        line = sys.stdin.buffer.readline()
-        if not line:
-            return None
-        if line in (b"\r\n", b"\n"):
-            break
-        name, separator, value = line.decode("ascii", errors="replace").partition(":")
-        if separator:
-            headers[name.strip().lower()] = value.strip()
-    length = int(headers.get("content-length", "0"))
-    if length <= 0:
-        raise ValueError("ACP frame is missing Content-Length")
-    payload = sys.stdin.buffer.read(length)
-    if len(payload) != length:
-        raise EOFError("truncated ACP frame")
-    return json.loads(payload)
+    # ACP stdio is newline-delimited JSON, not the Content-Length framing used
+    # by LSP.
+    line = sys.stdin.buffer.readline()
+    if not line:
+        return None
+    return json.loads(line)
 
 
 def _write_message(message: dict) -> None:
     body = json.dumps(message, separators=(",", ":")).encode("utf-8")
-    sys.stdout.buffer.write(f"Content-Length: {len(body)}\r\n\r\n".encode("ascii"))
-    sys.stdout.buffer.write(body)
+    sys.stdout.buffer.write(body + b"\n")
     sys.stdout.buffer.flush()
 
 
