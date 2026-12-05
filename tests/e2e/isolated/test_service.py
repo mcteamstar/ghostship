@@ -146,6 +146,7 @@ def _run() -> None:
     response = httpx.post(
         f"{BASE_URL}/login/codex/api-key",
         json={"secret": BACKEND_KEY},
+        headers={"Authorization": f"Bearer {PORTAL_KEY}"},
         timeout=15,
     )
     assert response.status_code == 200, f"Codex credential registration failed: {response.status_code} {response.text}"
