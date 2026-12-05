@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import logging
 import os
 import re
@@ -118,28 +119,127 @@ _RATE_LIMIT_DEFAULTS: dict[str, tuple[str, int, int]] = {
 }
 
 
-def _request_source(scope_or_request: Any) -> str | None:
-    """Best-effort client source (IP) for audit events; None if unavailable.
+# ── Verified client-source and scheme resolution (TRN-389) ────────────────────
+#
+# Two verified provenance channels feed client attribution and HTTPS detection:
+#
+# 1. Portal-owned metadata. Caddy overwrites ``X-Ghostship-Client-IP`` and
+#    ``X-Ghostship-Scheme`` with the values it observed on every request it
+#    proxies to Transport. Transport trusts them only on traffic that also
+#    passed the X-Transport-Token gate (``_ga_transport_secret_validated``,
+#    set by TransportSecretMiddleware) — a browser-supplied or
+#    unvalidated-peer-supplied value is never consumed.
+# 2. Configured trusted proxies. Standard ``X-Forwarded-For`` /
+#    ``X-Forwarded-Proto`` first hops are honoured only when the socket peer
+#    falls within a ``GA_TRUSTED_PROXY_CIDR`` network (H-2 / TRN-272, TRN-339).
+#
+# Anything else falls back to the socket peer (address) or the direct ASGI
+# scheme. Request-volume bucket key construction is deliberately untouched and
+# keeps its own TRN-339 resolution in ``RateLimitMiddleware._caller_key``.
 
-    Accepts either an ASGI scope dict or a Starlette Request object.
+_PORTAL_CLIENT_IP_HEADER = b"x-ghostship-client-ip"
+_PORTAL_SCHEME_HEADER = b"x-ghostship-scheme"
+
+
+def _peer_address(scope: dict) -> str | None:
+    """Return the socket peer IP from an ASGI scope, or None when absent."""
+    client = scope.get("client")
+    if client and isinstance(client, (tuple, list)):
+        return client[0]
+    return None
+
+
+def _is_trusted_peer(peer: str | None, trusted_proxy_networks) -> bool:
+    """True when the peer is a valid IP inside a configured proxy network."""
+    if not peer or not trusted_proxy_networks:
+        return False
+    try:
+        peer_address = ipaddress.ip_address(peer)
+    except ValueError:
+        return False
+    return any(peer_address in network for network in trusted_proxy_networks)
+
+
+def _single_header_value(scope: dict, name: bytes) -> str | None:
+    """Return the single raw value for a header, or None when absent or duplicated.
+
+    Duplicates are rejected rather than resolved: a repeated forwarding header
+    is either a client forgery or a misbehaving proxy, and neither may choose
+    the attribution.
+    """
+    values = [v for k, v in scope.get("headers", []) if k == name]
+    if len(values) != 1:
+        return None
+    return values[0].decode("latin-1")
+
+
+def _verified_client_source(scope: dict, trusted_proxy_networks=()) -> str | None:
+    """Resolve the verified client source IP for an ASGI scope; None if unavailable.
+
+    Resolution order: validated Portal-owned client identity, then a valid
+    first forwarded address from a configured trusted proxy, then the socket
+    peer. Malformed or unverified forwarding metadata never wins — the peer
+    fallback is stable and derived only from the connection.
+    """
+    if scope.get("_ga_transport_secret_validated"):
+        portal_value = _single_header_value(scope, _PORTAL_CLIENT_IP_HEADER)
+        if portal_value is not None:
+            try:
+                return str(ipaddress.ip_address(portal_value.strip()))
+            except ValueError:
+                pass  # malformed Portal metadata — fall through to the peer
+    peer = _peer_address(scope)
+    if _is_trusted_peer(peer, trusted_proxy_networks):
+        forwarded = _single_header_value(scope, b"x-forwarded-for")
+        if forwarded is not None:
+            first = forwarded.split(",", 1)[0].strip()
+            try:
+                return str(ipaddress.ip_address(first))
+            except ValueError:
+                pass  # malformed XFF from a trusted peer — fall back to the peer
+    return peer
+
+
+def _verified_request_scheme(scope: dict, trusted_proxy_networks=()) -> str:
+    """Return the verified request scheme ("http" or "https").
+
+    Direct ASGI HTTPS is authoritative. A forwarded HTTPS scheme is honoured
+    only from validated Portal metadata or a configured trusted proxy; an
+    untrusted plaintext peer's ``X-Forwarded-Proto`` never upgrades the
+    scheme, so HSTS and redirect decisions follow the actual connection.
+    """
+    if scope.get("scheme") == "https":
+        return "https"
+    if scope.get("_ga_transport_secret_validated"):
+        portal_scheme = _single_header_value(scope, _PORTAL_SCHEME_HEADER)
+        if portal_scheme is not None and portal_scheme.strip().lower() == "https":
+            return "https"
+    peer = _peer_address(scope)
+    if _is_trusted_peer(peer, trusted_proxy_networks):
+        forwarded = _single_header_value(scope, b"x-forwarded-proto")
+        if forwarded is not None:
+            first = forwarded.split(",", 1)[0].strip()
+            if first.lower() == "https":
+                return "https"
+    return "http"
+
+
+def _request_source(scope_or_request: Any, trusted_proxy_networks=None) -> str | None:
+    """Verified client source (IP) for auth attribution; None if unavailable.
+
+    Accepts either an ASGI scope dict or a Starlette Request object; both
+    callers resolve identically through ``_verified_client_source`` so the
+    bearer throttle, denial audits, and login activity logs attribute a
+    request the same way regardless of the caller's entry point.
     """
     # ASGI scope dict
     if isinstance(scope_or_request, dict):
-        for k, v in scope_or_request.get("headers", []):
-            if k == b"x-forwarded-for":
-                return v.decode("latin-1").split(",")[0].strip()
-        client = scope_or_request.get("client")
-        if client:
-            return client[0] if isinstance(client, (tuple, list)) else None
-        return None
-    # Starlette Request object
+        return _verified_client_source(scope_or_request, trusted_proxy_networks or ())
+    # Starlette Request object — resolve from its ASGI scope.
     try:
-        client = getattr(scope_or_request, "client", None)
-        if client is not None:
-            return (
-                getattr(client, "host", None)
-                or (client[0] if isinstance(client, (tuple, list)) else None)
-            )
+        scope = getattr(scope_or_request, "scope", None)
+        if isinstance(scope, dict):
+            return _verified_client_source(scope, trusted_proxy_networks or ())
     except Exception:
         pass
     return None
@@ -446,12 +546,17 @@ class BearerAuthMiddleware(AsyncMiddlewareBase):
         file_app=None,
         routes: "dict[tuple[str, str], Any] | None" = None,
         public_routes: "dict[tuple[str, str], Any] | None" = None,
+        trusted_proxy_networks: "list | None" = None,
     ) -> None:
         super().__init__(app)
         self._key = api_key
         self._file_app = file_app
         self._routes: dict[tuple[str, str], Any] = routes if routes is not None else {}
         self._public_routes: dict[tuple[str, str], Any] = public_routes if public_routes is not None else {}
+        # Parsed ip_network objects from GA_TRUSTED_PROXY_CIDR (H-2 / TRN-389).
+        # Used to verify XFF provenance for bearer lockout and denial audits;
+        # Portal-owned identity is verified separately via the transport secret.
+        self._trusted_proxy_networks: list = trusted_proxy_networks or []
         # Per-IP bearer failure throttle (H-5). Defaults: 10 failures per
         # 5-minute window, overridable via GA_BEARER_THROTTLE_MAX_FAILURES and
         # GA_BEARER_THROTTLE_WINDOW_SECS. Instance attribute (not a module-level
@@ -720,7 +825,10 @@ class BearerAuthMiddleware(AsyncMiddlewareBase):
         # source IP has exceeded the failure window. This is evaluated only when
         # auth is enabled (self._key is non-empty). Checking before HMAC avoids
         # a timing oracle — consistent with DashboardGate.handle_login_post.
-        source_ip = _request_source(scope) or "unknown"
+        # TRN-389: attribution uses the verified client source — Portal-owned
+        # identity after secret validation, a trusted-proxy XFF first hop, or
+        # the socket peer — never an unverified forwarded header.
+        source_ip = _request_source(scope, self._trusted_proxy_networks) or "unknown"
         if self._bearer_throttle.is_locked("bearer", source_ip):
             retry_after = str(int(self._bearer_throttle.window_secs)).encode("latin-1")
             await send({
@@ -819,21 +927,15 @@ class BearerAuthMiddleware(AsyncMiddlewareBase):
 
         await self.app(scope, receive, send)
 
-    @staticmethod
-    async def _reject(send, scope=None) -> None:
+    async def _reject(self, send, scope=None) -> None:
         # Audit the authorization denial. No token value is ever included —
-        # only outcome, source, and timestamp.
+        # only outcome, verified source, and timestamp. TRN-389: the audit
+        # source uses the same verified resolution as the bearer throttle, so
+        # an unverified forwarded header cannot shape the audit trail.
         try:
             source = None
             if scope is not None:
-                for k, v in scope.get("headers", []):
-                    if k == b"x-forwarded-for":
-                        source = v.decode("latin-1").split(",")[0].strip()
-                        break
-                if source is None:
-                    client = scope.get("client")
-                    if client:
-                        source = client[0]
+                source = _request_source(scope, self._trusted_proxy_networks)
             _security.audit_auth_event(
                 action="api_request", outcome="denied", account=None,
                 source=source, emit=logger.info,
@@ -867,8 +969,10 @@ class SecurityHeadersMiddleware:
       Content-Security-Policy) and, on HTTPS responses, an HSTS header with a
       non-zero max-age.
 
-    HTTPS is detected from the ASGI scheme or the ``x-forwarded-proto`` header,
-    since TLS is terminated at the edge and the app sees forwarded requests.
+    HTTPS is detected from the ASGI scheme or a verified forwarded scheme
+    (TRN-389): Portal-owned ``X-Ghostship-Scheme`` after transport-secret
+    validation, or ``X-Forwarded-Proto`` from a configured trusted proxy.
+    An untrusted peer's forwarded scheme never upgrades the connection.
     """
 
     def __init__(
@@ -878,20 +982,19 @@ class SecurityHeadersMiddleware:
         enable_headers: bool = True,
         enforce_redirect: bool = False,
         csp_enforce: bool = False,
+        trusted_proxy_networks: "list | None" = None,
     ) -> None:
         self.app = app
         self._enable_headers = enable_headers
         self._enforce_redirect = enforce_redirect
         self._csp_enforce = csp_enforce
+        # Parsed ip_network objects from GA_TRUSTED_PROXY_CIDR (H-2 / TRN-389).
+        self._trusted_proxy_networks: list = trusted_proxy_networks or []
 
-    @staticmethod
-    def _is_https(scope) -> bool:
-        if scope.get("scheme") == "https":
-            return True
-        for k, v in scope.get("headers", []):
-            if k == b"x-forwarded-proto" and v.split(b",")[0].strip().lower() == b"https":
-                return True
-        return False
+    def _is_https(self, scope) -> bool:
+        return (
+            _verified_request_scheme(scope, self._trusted_proxy_networks) == "https"
+        )
 
     @staticmethod
     def _host(scope) -> str:
@@ -912,15 +1015,9 @@ class SecurityHeadersMiddleware:
         # HTTPS redirect is disabled (Caddy owns redirects); log plaintext hits
         # for visibility.
         if not https and scope.get("path") != "/health":
-            source = None
-            for k, v in scope.get("headers", []):
-                if k == b"x-forwarded-for":
-                    source = v.decode("latin-1").split(",")[0].strip()
-                    break
-            if source is None:
-                client = scope.get("client")
-                if client:
-                    source = client[0]
+            # TRN-389: the plaintext-hit log attributes the verified source,
+            # not a client-supplied forwarding header.
+            source = _verified_client_source(scope, self._trusted_proxy_networks)
             logger.info(
                 "plaintext HTTP hit: method=%s path=%s source=%s",
                 scope.get("method", "?"),

@@ -184,8 +184,21 @@ class TestDashboardWebSocketIntegration(unittest.TestCase):
             portal.register_crew("alpha", 64058)
 
         config = put.call_args.kwargs["json"]
-        ws_proxy = config["routes"][0]["handle"][0]
-        http_handles = config["routes"][1]["handle"]
+        ws_route = next(
+            route for route in config["routes"]
+            if any("Connection" in matcher.get("header", {}) for matcher in route.get("match", []))
+        )
+        http_route = next(
+            route for route in config["routes"]
+            if not any("Connection" in matcher.get("header", {}) for matcher in route.get("match", []))
+            and any(
+                handler.get("handler") == "reverse_proxy"
+                and "/ui" in handler.get("rewrite", {}).get("uri", "")
+                for handler in route.get("handle", [])
+            )
+        )
+        ws_proxy = ws_route["handle"][0]
+        http_handles = http_route["handle"]
         self.assertIn("/dashboard/auth", http_handles[0]["rewrite"]["uri"])
         headers = ws_proxy["headers"]["request"]["set"]
         self.assertEqual(headers["X-Transport-Token"], ["{file./run/secrets/ga-transport-secret}"])

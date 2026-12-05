@@ -41,9 +41,9 @@ import time
 import httpx2 as httpx
 
 try:
-    from config import Config  # container: flat /app/
+    from config import Config, _parse_trusted_proxy_cidr  # container: flat /app/
 except ImportError:
-    from transport.config import Config  # local dev
+    from transport.config import Config, _parse_trusted_proxy_cidr  # local dev
 
 try:
     from registry import _registry_lock  # noqa: F401  (re-exported for callers)
@@ -54,6 +54,7 @@ except ModuleNotFoundError:
 logger = logging.getLogger("transport.server")
 
 _cfg = Config.from_env()
+_TRUSTED_PROXY_NETWORKS = _parse_trusted_proxy_cidr(_cfg.ga_trusted_proxy_cidr)
 
 # ── Runtime config (see module docstring) ─────────────────────────────────────
 # CaddyPortal (below) is the OOP owner of runtime config — server.py constructs
@@ -76,6 +77,60 @@ def _create_caddy_admin_client() -> httpx.Client:
 
 
 _caddy_admin_client = _create_caddy_admin_client()
+
+
+def _trusted_proxy_cidrs(networks: list) -> list[str]:
+    """Render parsed trusted proxy networks in Caddy's expected CIDR form."""
+    return [str(network) for network in networks]
+
+
+def _portal_metadata_routes(
+    networks: list, *, route_id_prefix: str = "ga-portal-metadata"
+) -> list[dict]:
+    """Set direct metadata first, then override scheme for trusted proxies."""
+    cidrs = _trusted_proxy_cidrs(networks)
+    routes = [
+        {
+            "@id": f"{route_id_prefix}-defaults",
+            "handle": [
+                {
+                    "handler": "vars",
+                    # `{client_ip}` is a Caddyfile shorthand; native JSON uses
+                    # the underlying request variable placeholder.
+                    "ga_portal_client_ip": "{http.vars.client_ip}",
+                    "ga_portal_scheme": "{http.request.scheme}",
+                }
+            ],
+            "terminal": False,
+        }
+    ]
+    if cidrs:
+        routes.append(
+            {
+                "@id": f"{route_id_prefix}-trusted-proxy",
+                "match": [{"remote_ip": {"ranges": cidrs}}],
+                "handle": [
+                    {
+                        "handler": "vars",
+                        "ga_portal_scheme": "{http.request.header.X-Forwarded-Proto}",
+                    }
+                ],
+                "terminal": False,
+            }
+        )
+    return routes
+
+
+def _trusted_proxy_server_config(networks: list) -> dict:
+    """Configure Caddy's client-IP parser for operator-trusted proxy peers."""
+    cidrs = _trusted_proxy_cidrs(networks)
+    if not cidrs:
+        return {}
+    return {
+        "trusted_proxies": {"source": "static", "ranges": cidrs},
+        "client_ip_headers": ["X-Forwarded-For"],
+        "trusted_proxies_strict": 1,
+    }
 
 
 # ── UI port pool ──────────────────────────────────────────────────────────────
@@ -110,11 +165,17 @@ class CaddyPortal:
         api_key: str,
         port_range_start: int,
         port_range_size: int,
+        trusted_proxy_networks: list | None = None,
     ) -> None:
         self._port = port
         self._api_key = api_key
         self._range_start = port_range_start
         self._range_size = port_range_size
+        self._trusted_proxy_networks = list(
+            _TRUSTED_PROXY_NETWORKS
+            if trusted_proxy_networks is None
+            else trusted_proxy_networks
+        )
 
     def allocate_port(self) -> int:
         """Scan the UI port range and allocate the first free port.
@@ -159,9 +220,14 @@ class CaddyPortal:
         }
         # These dedicated metadata headers are set by Caddy from the request it
         # received, replacing client-supplied values. The transport trusts them
-        # only on traffic that also carries the portal secret.
+        # only on traffic that also carries the portal secret. TRN-389 extends
+        # the overwrite to the observed client address and scheme so bearer
+        # lockout, denial audits, and HTTPS detection keep per-client
+        # attribution through the standard Portal without operator CIDRs.
         _dashboard_origin_headers = {
             "X-Portal-Dashboard-Host": ["{http.request.hostport}"],
+            "X-Ghostship-Client-IP": ["{http.vars.ga_portal_client_ip}"],
+            "X-Ghostship-Scheme": ["{http.vars.ga_portal_scheme}"],
         }
 
         crew_proxy_handler: dict = {
@@ -229,7 +295,12 @@ class CaddyPortal:
         server_obj = {
             "@id": f"crew-{crew_id}",
             "listen": [f":{port}"],
-            "routes": [ws_route, http_route],
+            "routes": _portal_metadata_routes(
+                self._trusted_proxy_networks,
+                route_id_prefix=f"crew-{crew_id}-metadata",
+            )
+            + [ws_route, http_route],
+            **_trusted_proxy_server_config(self._trusted_proxy_networks),
         }
 
         url = f"{_caddy_admin_url()}/config/apps/http/servers/crew-{crew_id}"
@@ -301,6 +372,7 @@ def _get_default_portal() -> "CaddyPortal":
         api_key=GA_API_KEY,
         port_range_start=GA_DASHBOARD_PORT_RANGE_START,
         port_range_size=GA_DASHBOARD_PORT_RANGE_SIZE,
+        trusted_proxy_networks=_TRUSTED_PROXY_NETWORKS,
     )
     return _default_portal
 

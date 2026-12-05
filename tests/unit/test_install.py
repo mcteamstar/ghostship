@@ -112,10 +112,11 @@ class TestBindDocumentation:
             if "`GA_TRUSTED_PROXY_CIDR`" in line
         )
         assert "trusted immediate proxy peers" in proxy_row
-        assert "ASGI peer address falls within one of these ranges" in proxy_row
-        assert "first address in the header is used" in proxy_row
+        assert "direct peer matches a range" in proxy_row
+        assert "parses the chain right-to-left" in proxy_row
+        assert "first address in `X-Forwarded-For`" in proxy_row
         assert "When unset or empty" in proxy_row
-        assert "stock installer passes" in proxy_row
+        assert "stock installer configures both Caddy Portal and Transport" in proxy_row
         assert "Not passed through the stock installer" not in proxy_row
         rate_limiting = docs.split("## Rate limiting", 1)[1]
         assert "Only for a trusted peer" in rate_limiting

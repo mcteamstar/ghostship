@@ -14,6 +14,7 @@ point (mirroring install.sh's resolved environment).
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import os
 import stat
@@ -21,7 +22,9 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# Portal-token header injected on every upstream request.
+# Portal-token header injected on upstream requests that do not target
+# ga-transport (the Radar upstream keeps the token only — its same-origin
+# check compares the browser's Host/Origin unchanged).
 # Caddy reads the secret from the mounted Podman secret file.
 _PORTAL_TOKEN_HEADER = {
     "headers": {
@@ -33,14 +36,17 @@ _PORTAL_TOKEN_HEADER = {
     }
 }
 
-# Dashboard-only client identity. Caddy's set operation replaces any value
-# supplied by the browser before the request reaches Transport.
-_DASHBOARD_PORTAL_HEADERS = {
+# Portal metadata injected on every upstream request to ga-transport. Caddy's
+# set operation replaces any browser-supplied values with the client identity
+# and scheme it observed (TRN-389). Transport consumes them only on traffic
+# that also carries the validated portal secret.
+_TRANSPORT_PORTAL_HEADERS = {
     "headers": {
         "request": {
             "set": {
                 "X-Transport-Token": ["{file./run/secrets/ga-transport-secret}"],
-                "X-Ghostship-Client-IP": ["{http.request.remote.host}"],
+                "X-Ghostship-Client-IP": ["{http.vars.ga_portal_client_ip}"],
+                "X-Ghostship-Scheme": ["{http.vars.ga_portal_scheme}"],
             }
         }
     }
@@ -64,6 +70,76 @@ class CaddyConfig:
     tls_mode: str = "off"        # off | internal | tailscale | acme
     acme_domain: str = ""        # required when tls_mode == "acme"
     ga_api_key: str = ""         # non-empty → gated routes + 401 handler
+    trusted_proxy_cidrs: list[str] = field(default_factory=list)
+
+
+def _validate_trusted_proxy_cidrs(entries: list[str]) -> list[str]:
+    """Validate and normalise configured upstream proxy CIDRs."""
+    cidrs = []
+    for entry in entries:
+        entry = entry.strip()
+        if not entry:
+            continue
+        try:
+            cidrs.append(str(ipaddress.ip_network(entry, strict=False)))
+        except ValueError:
+            raise ValueError(
+                f"GA_TRUSTED_PROXY_CIDR contains invalid CIDR {entry!r}"
+            ) from None
+    return cidrs
+
+
+def _normalise_trusted_proxy_cidrs(raw: str) -> list[str]:
+    """Parse the comma-separated installer setting into canonical CIDRs."""
+    if not raw or not raw.strip():
+        return []
+    return _validate_trusted_proxy_cidrs(raw.split(","))
+
+
+def _portal_metadata_routes(trusted_proxy_cidrs: list[str]) -> list[dict]:
+    """Set default request metadata, then accept forwarded scheme from trusted peers."""
+    routes = [
+        {
+            "@id": "ga-portal-metadata-defaults",
+            "handle": [
+                {
+                    "handler": "vars",
+                    # `{client_ip}` is a Caddyfile shorthand; native JSON uses
+                    # the underlying request variable placeholder.
+                    "ga_portal_client_ip": "{http.vars.client_ip}",
+                    "ga_portal_scheme": "{http.request.scheme}",
+                }
+            ],
+            "terminal": False,
+        }
+    ]
+    if trusted_proxy_cidrs:
+        routes.append(
+            {
+                "@id": "ga-portal-metadata-trusted-proxy",
+                "match": [{"remote_ip": {"ranges": trusted_proxy_cidrs}}],
+                "handle": [
+                    {
+                        "handler": "vars",
+                        "ga_portal_scheme": "{http.request.header.X-Forwarded-Proto}",
+                    }
+                ],
+                "terminal": False,
+            }
+        )
+    return routes
+
+
+def _trusted_proxy_server_config(trusted_proxy_cidrs: list[str]) -> dict:
+    """Caddy server settings needed to validate client IP forwarding headers."""
+    if not trusted_proxy_cidrs:
+        return {}
+    return {
+        "trusted_proxies": {"source": "static", "ranges": trusted_proxy_cidrs},
+        "client_ip_headers": ["X-Forwarded-For"],
+        # Proxies append hops on the right; ignore any client-forged left prefix.
+        "trusted_proxies_strict": 1,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -72,6 +148,10 @@ class CaddyConfig:
 
 def generate_caddy_config(config: CaddyConfig) -> dict:
     """Return the initial-config.json structure as a Python dict."""
+
+    trusted_proxy_cidrs = _validate_trusted_proxy_cidrs(
+        config.trusted_proxy_cidrs
+    )
 
     listen = f":{config.port}"
 
@@ -132,7 +212,7 @@ def generate_caddy_config(config: CaddyConfig) -> dict:
             {
                 "handler": "reverse_proxy",
                 "upstreams": [{"dial": "ga-transport:64057"}],
-                **_DASHBOARD_PORTAL_HEADERS,
+                **_TRANSPORT_PORTAL_HEADERS,
             }
         ],
     }
@@ -158,17 +238,21 @@ def generate_caddy_config(config: CaddyConfig) -> dict:
             {
                 "handler": "reverse_proxy",
                 "upstreams": [{"dial": "ga-transport:64057"}],
-                **_PORTAL_TOKEN_HEADER,
+                **_TRANSPORT_PORTAL_HEADERS,
             }
         ],
     }
 
-    routes = auth_routes + [radar_route, dashboard_route, misc_route]
+    routes = (
+        _portal_metadata_routes(trusted_proxy_cidrs)
+        + auth_routes + [radar_route, dashboard_route, misc_route]
+    )
 
     # --- Main server ---
     main_server: dict = {
         "listen": [listen],
         "routes": routes,
+        **_trusted_proxy_server_config(trusted_proxy_cidrs),
     }
     if auto_https is not None:
         main_server["automatic_https"] = auto_https
@@ -211,7 +295,7 @@ def _gated_auth_routes() -> list[dict]:
                 {
                     "handler": "reverse_proxy",
                     "upstreams": [{"dial": "ga-transport:64057"}],
-                    **_PORTAL_TOKEN_HEADER,
+                    **_TRANSPORT_PORTAL_HEADERS,
                 }
             ],
         },
@@ -227,7 +311,7 @@ def _gated_auth_routes() -> list[dict]:
                 {
                     "handler": "reverse_proxy",
                     "upstreams": [{"dial": "ga-transport:64057"}],
-                    **_PORTAL_TOKEN_HEADER,
+                    **_TRANSPORT_PORTAL_HEADERS,
                 }
             ],
         },
@@ -247,7 +331,7 @@ def _gated_auth_routes() -> list[dict]:
                 {
                     "handler": "reverse_proxy",
                     "upstreams": [{"dial": "ga-transport:64057"}],
-                    **_PORTAL_TOKEN_HEADER,
+                    **_TRANSPORT_PORTAL_HEADERS,
                 }
             ],
         },
@@ -271,7 +355,7 @@ def _gated_auth_routes() -> list[dict]:
                 {
                     "handler": "reverse_proxy",
                     "upstreams": [{"dial": "ga-transport:64057"}],
-                    **_PORTAL_TOKEN_HEADER,
+                    **_TRANSPORT_PORTAL_HEADERS,
                 }
             ],
         },
@@ -300,7 +384,7 @@ def _passthrough_auth_routes() -> list[dict]:
                 {
                     "handler": "reverse_proxy",
                     "upstreams": [{"dial": "ga-transport:64057"}],
-                    **_PORTAL_TOKEN_HEADER,
+                    **_TRANSPORT_PORTAL_HEADERS,
                 }
             ],
         },
@@ -311,7 +395,7 @@ def _passthrough_auth_routes() -> list[dict]:
                 {
                     "handler": "reverse_proxy",
                     "upstreams": [{"dial": "ga-transport:64057"}],
-                    **_PORTAL_TOKEN_HEADER,
+                    **_TRANSPORT_PORTAL_HEADERS,
                 }
             ],
         },
@@ -327,7 +411,7 @@ def _passthrough_auth_routes() -> list[dict]:
                 {
                     "handler": "reverse_proxy",
                     "upstreams": [{"dial": "ga-transport:64057"}],
-                    **_PORTAL_TOKEN_HEADER,
+                    **_TRANSPORT_PORTAL_HEADERS,
                 }
             ],
         },
@@ -446,6 +530,9 @@ def _config_from_env() -> CaddyConfig:
         tls_mode=env.get("GA_PORTAL_TLS_MODE", "off"),
         acme_domain=env.get("GA_PORTAL_DOMAIN", ""),
         ga_api_key=env.get("GA_API_KEY", ""),
+        trusted_proxy_cidrs=_normalise_trusted_proxy_cidrs(
+            env.get("GA_TRUSTED_PROXY_CIDR", "")
+        ),
     )
 
 

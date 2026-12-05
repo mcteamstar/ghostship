@@ -52,9 +52,11 @@ network:
     keyfile: ""
 
   # Comma-separated list of CIDR blocks for trusted immediate proxy peers.
-  # The installer passes this to Transport. It controls X-Forwarded-For source
-  # resolution for every request-volume limiter and dashboard failed-key throttle.
-  # Configure only proxies that sanitize or overwrite X-Forwarded-For. Example:
+  # The installer passes this to Caddy Portal and Transport. Caddy uses trusted
+  # X-Forwarded-For / X-Forwarded-Proto from these peers; Transport also uses
+  # X-Forwarded-For for rate-limit and dashboard failed-key attribution.
+  # Configure only proxies that sanitize/append X-Forwarded-For and set
+  # X-Forwarded-Proto. Example:
   #   trusted_proxy_cidr: "10.0.0.0/8,172.16.0.0/12"
   trusted_proxy_cidr: ""
 

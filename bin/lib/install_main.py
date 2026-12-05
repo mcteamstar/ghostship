@@ -56,7 +56,11 @@ from portal_host import (
     resolve_api_key as _resolve_api_key,
 )
 from compose import ComposeConfig, generate_compose
-from caddy_install import CaddyConfig, generate_caddy_config
+from caddy_install import (
+    CaddyConfig,
+    _normalise_trusted_proxy_cidrs,
+    generate_caddy_config,
+)
 import podman_setup as _podman_setup
 import wizard as _wizard
 
@@ -505,6 +509,9 @@ def main() -> None:
         tls_mode=ga_portal_tls_mode,
         acme_domain=_g("GA_PORTAL_DOMAIN"),
         ga_api_key=ga_api_key,
+        trusted_proxy_cidrs=_normalise_trusted_proxy_cidrs(
+            _g("GA_TRUSTED_PROXY_CIDR")
+        ),
     )
     caddy_dir = Path(data_dir) / "caddy"
     caddy_dir.mkdir(parents=True, exist_ok=True)

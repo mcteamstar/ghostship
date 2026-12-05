@@ -561,6 +561,7 @@ _caddy_portal = CaddyPortal(
     api_key=GA_API_KEY,
     port_range_start=GA_DASHBOARD_PORT_RANGE_START,
     port_range_size=GA_DASHBOARD_PORT_RANGE_SIZE,
+    trusted_proxy_networks=_parse_trusted_proxy_cidr(cfg.ga_trusted_proxy_cidr),
 )
 
 
@@ -975,6 +976,17 @@ _STRIPPED_CREW_PROXY_HEADERS: frozenset[str] = frozenset({
     "cookie",
     "authorization",
     "x-transport-token",
+    # TRN-389: Portal-owned forwarding metadata authenticates the browser to
+    # ga-transport, not the crew gateway. Forwarding it downstream would leak
+    # the portal's client-identity/scheme observations (and let a crew echo
+    # them back) — strip them alongside the transport proof.
+    "x-ghostship-client-ip",
+    "x-ghostship-scheme",
+    "x-portal-dashboard-host",
+    # The Portal also receives standard forwarding headers from its caller.
+    # They describe the browser-to-Portal hop, not the crew-facing request.
+    "x-forwarded-for",
+    "x-forwarded-proto",
     # Strip Accept-Encoding so the crew gateway never sends compressed responses.
     # The transport strips Content-Encoding from upstream responses (to prevent
     # the browser from double-decompressing) but does NOT decompress the body —
@@ -2141,9 +2153,14 @@ if __name__ == "__main__":
     )
     logger.info("OpenAPI schema generated (%d paths)", len(_openapi_schema.get("paths", {})))
 
+    # Parsed GA_TRUSTED_PROXY_CIDR networks (H-2 / TRN-272). Shared by the
+    # bearer throttle/audit attribution and the security-headers scheme
+    # verification (TRN-389); request-volume keys keep the same configuration.
+    _trusted_proxy_networks = _parse_trusted_proxy_cidr(cfg.ga_trusted_proxy_cidr)
     app = BearerAuthMiddleware(mcp_app,
         api_key=GA_API_KEY,
         file_app=_file_starlette,
+        trusted_proxy_networks=_trusted_proxy_networks,
         routes={
             ("GET",  "/login/kiro"): _handle_login_kiro_get,
             ("GET",  "/login/kiro/profiles"): _handle_login_kiro_profiles_get,
@@ -2203,7 +2220,6 @@ if __name__ == "__main__":
     # GA_RATE_LIMIT_ENABLED=false.
     _rate_limiters = _build_rate_limiters()
     if _rate_limiters is not None:
-        _trusted_proxy_networks = _parse_trusted_proxy_cidr(cfg.ga_trusted_proxy_cidr)
         app = RateLimitMiddleware(
             app,
             limiters=_rate_limiters,
@@ -2227,6 +2243,7 @@ if __name__ == "__main__":
         enable_headers=GA_ENABLE_SECURITY_HEADERS,
         enforce_redirect=False,
         csp_enforce=True,
+        trusted_proxy_networks=_trusted_proxy_networks,
     )
     # TransportSecretMiddleware is the absolute outermost gate — it rejects any
     # request not from ga-portal (missing or wrong X-Transport-Token) before any
