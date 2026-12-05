@@ -11,13 +11,14 @@ async function signIn(page: Page) {
   if (!apiKey) throw new Error("GHOSTSHIP_API_KEY is required for isolated Radar E2E");
 
   await page.goto("/");
-  await expect(page.getByLabel("API Key")).toBeVisible();
+  const apiKeyInput = page.getByRole("textbox", { name: "API Key" });
+  await expect(apiKeyInput).toBeVisible();
   await expect.poll(() => page.locator("#csrf_token").inputValue()).not.toBe("");
 
   const protectedResponse = page.waitForResponse(response =>
     response.url().endsWith("/api/crews") && response.request().method() === "GET",
   );
-  await page.getByLabel("API Key").fill(apiKey);
+  await apiKeyInput.fill(apiKey);
   await page.getByRole("button", { name: "Sign in" }).click();
   const response = await protectedResponse;
   expect(response.status()).toBe(200);
