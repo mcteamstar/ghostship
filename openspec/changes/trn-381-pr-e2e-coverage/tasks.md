@@ -19,4 +19,4 @@
 ## 4. Gate pull requests on the isolated E2E suite
 
 - [x] 4.1 Add a dedicated PR workflow job that prepares the isolated stack, runs the service and browser E2E flows, bounds startup waits, and publishes useful failure logs; verify a required-flow failure fails the job.
-- [ ] 4.2 Verify the complete E2E job succeeds from a clean runner and that existing unit, component, integration, Podman, install-smoke, and security-scan jobs remain intact.
+- [x] 4.2 Verify the complete E2E job succeeds from a clean runner and that existing unit, component, integration, Podman, install-smoke, and security-scan jobs remain intact.
