@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 from pathlib import Path
 from urllib.parse import urljoin
@@ -181,7 +182,7 @@ def _run() -> None:
         assert task.get("done") is True, task
         assert FIXTURE_REPLY in json.dumps(task), task
 
-    with subprocess.TemporaryDirectory(prefix="ghostship-e2e-files-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="ghostship-e2e-files-") as tmp:
         bundle = _fixture_repo(Path(tmp))
         supplied = _mcp_call("supply", crew_id=CREW_ID, path="repo", bundle=True)
         assert supplied.get("bundle") is True and supplied.get("delivery_url"), supplied
