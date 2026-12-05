@@ -7,6 +7,15 @@ import sys
 
 FIXTURE_REPLY = "ghostship isolated E2E fixture reply"
 _session_id = "ghostship-e2e-session"
+_mode_option = {
+    "id": "mode",
+    "name": "Approval Preset",
+    "description": "Choose an approval and sandboxing preset for the session",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "read-only",
+    "options": [{"value": "read-only", "name": "Read Only"}],
+}
 
 
 def _read_message():
@@ -46,6 +55,7 @@ def main() -> int:
                 "agentInfo": {"name": "ghostship-e2e-fixture", "version": "1"},
                 "agentCapabilities": {
                     "loadSession": False,
+                    "sessionCapabilities": {"options": {}},
                     "promptCapabilities": {
                         "image": False,
                         "audio": False,
@@ -56,7 +66,14 @@ def main() -> int:
             })
         elif method == "session/new":
             _session_id = "ghostship-e2e-session"
-            _response(message_id, {"sessionId": _session_id})
+            _response(message_id, {
+                "sessionId": _session_id,
+                "configOptions": [_mode_option],
+            })
+        elif method == "session/set_config_option":
+            if params.get("configId", params.get("id")) == "mode":
+                _mode_option["currentValue"] = params.get("value", "read-only")
+            _response(message_id, {"configOptions": [_mode_option]})
         elif method == "session/prompt":
             _session_id = str(params.get("sessionId") or _session_id)
             _write_message({
