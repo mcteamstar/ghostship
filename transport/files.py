@@ -141,23 +141,53 @@ def _load_or_create_file_secret() -> str:
 
     Persisted to DATA_DIR/ga-file-secret (0600) so supply/evac URLs survive
     transport restarts. GA_FILE_SECRET env var overrides (for testing).
+
+    The key is written complete to a private sibling temp file and published
+    atomically via os.link so the final path is never partially written.  If a
+    concurrent initializer publishes first (FileExistsError), their key is
+    reused.  On any persistence error the generated key is used as a
+    process-local fallback and the failure is logged without the key value.
     """
     if env_secret := os.environ.get("GA_FILE_SECRET", "").strip():
         return env_secret
     secret_path = DATA_DIR / "ga-file-secret"
     try:
-        if secret_path.is_file():
-            return secret_path.read_text().strip()
-    except Exception:
+        if existing := secret_path.read_text().strip():
+            return existing
+    except (OSError, UnicodeError):
         pass
     new_secret = secrets.token_hex(32)
+    tmp_path: Path | None = None
     try:
         DATA_DIR.mkdir(parents=True, exist_ok=True)
-        fd = os.open(str(secret_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        os.write(fd, new_secret.encode())
-        os.close(fd)
-    except Exception as e:
+        fd, tmp_name = tempfile.mkstemp(prefix=".ga-file-secret.", suffix=".tmp", dir=DATA_DIR)
+        tmp_path = Path(tmp_name)
+        try:
+            data = new_secret.encode()
+            if os.write(fd, data) != len(data):
+                raise OSError("Incomplete file signing secret write")
+        finally:
+            # Always close the descriptor; this runs even when os.write raises.
+            os.close(fd)
+        # Atomically publish: os.link fails if another initializer won the race.
+        try:
+            os.link(tmp_path, secret_path)
+        except FileExistsError:
+            if existing := secret_path.read_text().strip():
+                return existing
+            raise OSError("Existing file signing secret is empty") from None
+    except (OSError, UnicodeError) as e:
         logger.warning("Could not persist file secret to %s: %s", secret_path, e)
+    finally:
+        # Always remove the temp file; it has either been linked (and the hard
+        # link at secret_path remains) or is a leftover from a failed attempt.
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError:
+                pass
     return new_secret
 
 

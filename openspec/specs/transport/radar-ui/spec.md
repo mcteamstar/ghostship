@@ -153,7 +153,8 @@ Radar SHALL show a loading state for each of the agents and mailbox-subject sect
 - **THEN** the section shows its empty state, which differs from the unavailable state
 
 ### Requirement: Expired session is reported clearly
-Radar SHALL detect that a request was redirected to the login page or answered with an HTML page instead of data. If a saved API key exists for the current origin, Radar SHALL navigate to the same-origin login flow while preserving the current location so the key can restore the session. Without a saved key, Radar SHALL show a "Session expired, sign in again" state with a link to the login page. It SHALL NOT show a JSON parse error. A response that is empty or has another non-JSON, non-HTML body SHALL be an ordinary request failure, not a session expiry.
+
+Radar SHALL interpret a login redirect or an HTML response to a data request as session expiry. It SHALL restore the session through same-origin login when a saved key is available, or present an explicit sign-in state.
 
 #### Scenario: Poll after session expiry
 - **WHEN** a fleet poll is redirected to `/dashboard/login` and no saved key exists
@@ -178,6 +179,14 @@ Radar SHALL detect that a request was redirected to the login page or answered w
 #### Scenario: Empty 200 is not a session expiry
 - **WHEN** a request is answered with HTTP 200, no content type and an empty body
 - **THEN** Radar treats it as a failed request for that section and does not show "Session expired, sign in again"
+
+#### Scenario: Expiry error remains actionable
+- **WHEN** Radar detects a login redirect or HTML response
+- **THEN** it preserves the current location for saved-key sign-in or shows Session expired, sign in again with a login link, without a JSON parse error
+
+#### Scenario: Unexpected response is a request failure
+- **WHEN** a data response is empty or its body is neither JSON nor HTML
+- **THEN** Radar treats it as an ordinary request failure
 
 ### Requirement: Light and dark themes
 
@@ -277,7 +286,7 @@ Radar SHALL tell the operator whether a refresh did not complete because the ses
 
 ### Requirement: Fleet triage controls
 
-Radar SHALL expose search, All, Active, Asleep and Needs attention filters, and the same labeled sort menu in List and Cards at every supported width. Search and status filtering SHALL combine. Active SHALL match running crews and Asleep SHALL match confirmed stopped crews. Other statuses SHALL appear under Other when included in the results. Needs attention SHALL include a running crew with an unhealthy gateway or a crew with a stale enabled Captain using the existing staleness rule. A stopped state alone SHALL NOT count as attention.
+Radar SHALL provide search, All, Active, Asleep and Needs attention filters, and a consistent labeled sort menu across List and Cards at every supported width. Search and status filters SHALL combine.
 
 #### Scenario: Triage a mixed fleet on a phone
 - **WHEN** the operator selects Needs attention, enters a crew ID or comp search and selects a Last Task sort direction at 360 CSS pixels
@@ -292,8 +301,17 @@ Radar SHALL expose search, All, Active, Asleep and Needs attention filters, and 
 - **WHEN** the operator chooses creation order or a last-task direction and switches between List and Cards
 - **THEN** the sort menu shows the selected choice and both views apply it within each crew group
 
+#### Scenario: Status determines triage placement
+- **WHEN** the fleet includes running, confirmed stopped, and other crews
+- **THEN** Active matches running, Asleep matches confirmed stopped, and other included states appear under Other
+
+#### Scenario: Attention follows health and Captain state
+- **WHEN** a crew has an unhealthy running gateway or a stale enabled Captain under the existing rule
+- **THEN** the crew appears under Needs attention, while a stopped state alone does not qualify
+
 ### Requirement: Responsive crew inspector
-Radar SHALL expose one selected crew at a time in an inspector alongside the fleet on wide screens and in a full-width detail view with Back to fleet on narrower screens. The inspector SHALL preserve access to crew metadata, dashboard, copy ID, tasks, Captain, Mailbox history and Refresh auth. Existing dashboard and credential actions SHALL keep their API contracts. The inspector header SHALL show crew identity, status and available dashboard and copy actions. Messages and Overview SHALL be selectable views. Metadata, tasks, Captain and Refresh auth SHALL remain accessible in Overview.
+
+Radar SHALL expose a single selected crew alongside the fleet on wide screens and in a full-width inspector with Back to fleet on narrower screens. Existing dashboard and credential actions SHALL retain their API contracts.
 
 #### Scenario: Return from a crew on a narrow screen
 - **WHEN** an operator opens a crew from a filtered list and returns to the fleet
@@ -332,8 +350,17 @@ Radar SHALL expose one selected crew at a time in an inspector alongside the fle
 - **THEN** Back to fleet and any available previous and next crew controls stay reachable
 - **AND** the return-to-heading action moves both scroll and focus to the crew title
 
+#### Scenario: Inspector sections and actions remain accessible
+- **WHEN** the inspector is open at a supported width
+- **THEN** the header shows crew identity, status, and available dashboard and copy-ID actions, and Messages and Overview are selectable
+
+#### Scenario: Overview and Messages retain their content
+- **WHEN** an operator switches inspector sections
+- **THEN** Overview provides metadata, tasks, Captain and Refresh auth, and Messages provides mailbox history
+
 ### Requirement: Fleet presentation and header
-Radar SHALL use a full-width fleet header titled Ghostship Radar and display Ghost Academy fleet totals and freshness there. A phone inspector MAY condense that header while a crew is selected. Fleet connection errors SHALL remain visible. Radar SHALL omit the one-item Fleet sidebar. Gateway health SHALL remain a crew status. List and Cards SHALL share the fleet results and available crew actions. Fleet controls and the result count SHALL sit above the results. List SHALL use a shared set of columns across the Active, Asleep and Other groups when the pane has room for a table. Crew selection, gateway warnings, crew-sent mail totals, available last-task times and quick actions SHALL remain discoverable in the compact list. The Active and Asleep group headings SHALL convey crew state without repeating the same badge on every row. Crew health and Captain warnings SHALL remain visible. Other states SHALL retain their own labels.
+
+Radar SHALL show fleet totals, freshness, and connection errors in a full-width Ghostship Radar header. List and Cards SHALL share results and crew actions. Fleet controls and result count SHALL appear above the results without a one-item Fleet sidebar.
 
 #### Scenario: Switch presentation while inspecting a crew
 - **WHEN** an operator switches between List and Cards
@@ -344,6 +371,22 @@ Radar SHALL use a full-width fleet header titled Ghostship Radar and display Gho
 - **WHEN** an operator scrolls the fleet results in a desktop pane with room for independent scrolling
 - **THEN** fleet controls stay available and the visible table column headings stay aligned with both groups
 - **AND** using a dashboard or copy action does not change the selected crew
+
+#### Scenario: Header may condense on a phone
+- **WHEN** a phone inspector is open for a selected crew
+- **THEN** the header can condense while fleet connection errors remain visible
+
+#### Scenario: Fleet groups share columns where space permits
+- **WHEN** List has room for a table
+- **THEN** Active, Asleep, and Other use the same columns
+
+#### Scenario: Compact list retains actions and state
+- **WHEN** List uses the compact layout
+- **THEN** selection, quick actions, gateway health, Captain warnings, crew-sent mail totals and available last-task times remain discoverable
+
+#### Scenario: List communicates status by group
+- **WHEN** List shows Active and Asleep crews
+- **THEN** the headings indicate state without repeating badges on every row, and other statuses retain their own labels
 
 ### Requirement: Fleet shows internal mail activity
 Radar SHALL show each crew's retained unique crew-sent mail count with the concise label `Mail` in List and Cards. It SHALL NOT show a mail activity sparkline, one-hour count, or separate mail refresh status copy. The activity summary SHALL refresh independently of the five-second fleet poll.
@@ -362,7 +405,8 @@ Radar SHALL show each crew's retained unique crew-sent mail count with the conci
 - **THEN** it shows an unavailable state for that crew rather than presenting zero as a successful count
 
 ### Requirement: Crew mailbox history
-The crew inspector SHALL show message history in a dedicated Messages view, with crew identity, status and actions available in the shared header. When the desktop inspector has room for independent scrolling, the history controls SHALL remain above the scrolling results and the current group heading SHALL remain visible as its rows scroll. Time, From and To SHALL group deliveries by date, sender and receiving mailbox respectively. The refresh icon SHALL have an accessible name and a visible snapshot time when one is available. Message history SHALL default to a newest-first timeline and offer grouping by sender or receiving mailbox, with newest first within groups. Each delivery SHALL show its subject, time, sender and recipient when available. The history read SHALL be authenticated as applicable to the portal, scoped to the selected crew, read-only and bounded. It SHALL exclude message bodies and attachments.
+
+Radar SHALL show bounded, authenticated, read-only mailbox history for the selected crew in a dedicated Messages view. It SHALL include delivery subjects and metadata when available and SHALL exclude bodies and attachments.
 
 #### Scenario: Regroup history
 - **WHEN** the operator switches from Time to From or To
@@ -385,6 +429,22 @@ The crew inspector SHALL show message history in a dedicated Messages view, with
 - **WHEN** multiple nonempty groups match the active query and mailbox scope
 - **THEN** the operator can choose a date, sender or mailbox according to the current grouping and jump directly to its heading
 - **AND** focus moves to that heading in the current view without changing the query, scope or grouping
+
+#### Scenario: Messages retains crew context
+- **WHEN** an operator opens Messages
+- **THEN** the shared header keeps crew identity, status and actions accessible
+
+#### Scenario: History scrolls within the desktop inspector
+- **WHEN** the desktop inspector has room for independent scrolling
+- **THEN** history controls remain above the scrolling results and the current group heading stays visible as its rows scroll
+
+#### Scenario: History grouping and selection preserve delivery detail
+- **WHEN** an operator views or groups mailbox history
+- **THEN** the default is newest-first, Time, From and To group by date, sender and receiving mailbox respectively, and deliveries stay newest-first within groups with available subject, time, sender and recipient
+
+#### Scenario: Refresh communicates snapshot time
+- **WHEN** an operator views the refresh control
+- **THEN** its icon has an accessible name and shows the snapshot time when available
 
 ### Requirement: Mailbox history timeout covers the proxy request window
 Radar SHALL allow mailbox history requests to complete for at least the configured upstream proxy timeout plus response handling time. If the proxy times out, Radar SHALL show an unavailable or timeout state and SHALL NOT present the result as an empty mailbox.

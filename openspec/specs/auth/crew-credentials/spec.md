@@ -15,7 +15,8 @@ Logout SHALL NOT modify running crews or the credentials they received at launch
 - **THEN** no running crew is executed into, restarted or stopped, and each keeps the credential it launched with until it is relaunched
 
 ### Requirement: Credentials resolved at each crew launch
-The transport SHALL read a backend's active credential from the store when it launches a crew, not once at startup. A credential stored, replaced or cleared SHALL take effect for the next crew launch without restarting the transport. Running crews SHALL keep their launch-time credential unless a login-flow completion or an explicit operator refresh successfully injects the current flow credential for their recorded backend and profile. Static credentials SHALL remain fixed in the container environment; a changed or replaced static credential or method SHALL require workspace-preserving crew recreation.
+
+Transport SHALL resolve the backend's active credential at each crew launch. Credential changes SHALL take effect for the next launch without restarting Transport.
 
 #### Scenario: Rotation without restart
 - **WHEN** a new claude API key is stored while the transport is running and a claude crew is then launched
@@ -33,6 +34,14 @@ The transport SHALL read a backend's active credential from the store when it la
 #### Scenario: Changed static credential requires recreation
 - **WHEN** a stored static credential or its method changes after a crew container was created
 - **THEN** the existing container keeps its launch-time environment and the operator is told that the crew must be recreated with its workspace preserved
+
+#### Scenario: Running crew keeps its launch credential
+- **WHEN** a crew is already running and the stored credential changes
+- **THEN** the running crew keeps the launch-time credential unless login completion or explicit refresh successfully injects the current flow credential for its recorded backend and profile
+
+#### Scenario: Static credentials change through recreation
+- **WHEN** a running crew's static credential is replaced or its credential method changes
+- **THEN** the container environment remains fixed and applying the change requires workspace-preserving crew recreation
 
 ### Requirement: Credential delivered to crews according to its method
 At crew launch the transport SHALL deliver only the backend's active credential. `api-key` (kiro, claude, codex) SHALL be set as `KIRO_API_KEY`, `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` respectively. Claude `setup-token` SHALL be set as `CLAUDE_CODE_OAUTH_TOKEN`. Kiro device-flow, Claude authorisation-code and Codex `chatgpt` credentials SHALL be installed as the CLI's login state inside the crew (for codex, `~/.codex/auth.json`).

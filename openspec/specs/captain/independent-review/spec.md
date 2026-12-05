@@ -41,7 +41,7 @@ After receiving all seven task reports, Raven SHALL produce one consolidated fin
 
 ### Requirement: independent-review uses three fixed test-coverage shards
 
-The test-coverage track SHALL admit exactly three Banshee tasks, one for each stable shard A, B, and C. Before dispatch, Raven SHALL discover the target repository's test suites and test files from its contents and project metadata, then assign mutually exclusive scopes whose union covers all discovered test files. Raven SHALL prefer independent suites and SHALL split files deterministically when fewer than three independent suites exist. Shard scopes SHALL NOT assume directory names from another repository. If no tests are discoverable, the coverage reports SHALL state that instead of inventing paths or tests. Raven SHALL start the shard tasks sequentially, record each confirmed task ID before starting the next, and collect all three reports before consolidation.
+The test-coverage track SHALL admit exactly three Banshee tasks, one for each stable shard A, B, and C. Raven SHALL discover the repository's suites and files before dispatch and assign disjoint scopes covering every discovered test file.
 
 #### Scenario: Coverage shards start sequentially and run concurrently after admission
 - **WHEN** the `independent-review` template fires
@@ -64,6 +64,18 @@ The test-coverage track SHALL admit exactly three Banshee tasks, one for each st
 #### Scenario: Repository has no discoverable tests
 - **WHEN** Indy starts its test-coverage reviews and no test files or test-suite metadata can be found
 - **THEN** the coverage reports state that no tests were discovered and do not assume conventional paths
+
+#### Scenario: Discovery uses the target repository
+- **WHEN** Raven builds the shards
+- **THEN** it uses the target tree and project metadata, prefers independent suites, and splits files deterministically if there are fewer than three suites
+
+#### Scenario: No test suite is discoverable
+- **WHEN** discovery finds no tests
+- **THEN** the reports say so without assuming paths or inventing tests
+
+#### Scenario: Shard tasks are started and collected in order
+- **WHEN** Raven dispatches the three shards
+- **THEN** it starts them sequentially, records each confirmed task ID before the next start, and collects all three reports before consolidation
 
 ### Requirement: independent-review derives privacy scope from the target repository
 

@@ -434,14 +434,14 @@ class Config:
 
     # ── ACP backend selection ─────────────────────────────────────────────────
     # GA_CREW_AGENT: the ACP backend(s) to build and run. Comma-separated list;
-    # first entry is the runtime default. Values: "kiro" (default), "claude",
-    # "codex", "opencode". Kiro is always in the set (prepended if absent).
+    # first entry is the runtime default. Supported backends are "kiro" (default),
+    # "claude", and "codex". Kiro is always in the set (prepended if absent).
     # Deprecated aliases: GA_CREW_ACP_BACKEND → read with warning in from_env().
     # GA_AGENT_BACKENDS is install-time only (handled in install.sh).
     ga_crew_agent: str = "kiro"
 
     # ANTHROPIC_API_KEY: Anthropic API key injected into crew containers
-    # when GA_CREW_ACP_BACKEND=claude. Optional when using Claude OAuth login
+    # for Claude-backend crews. Optional when using Claude OAuth login
     # (ga-claude-auth). When set, takes precedence over OAuth credentials.
     # When neither API key nor OAuth credentials are present at launch time,
     # launch() returns not_authenticated with a login URL (TRN-170).
@@ -451,7 +451,7 @@ class Config:
     # injected as ANTHROPIC_BASE_URL into Claude-backend crew containers.
     # When set, allows operators to redirect crew traffic to a local LLM
     # proxy (litellm, OpenRouter, LM Studio, etc.) without image changes.
-    # Has no effect when GA_CREW_ACP_BACKEND != "claude". Default: unset.
+    # Has no effect for non-Claude backends. Default: unset.
     anthropic_base_url: str = ""
 
     # CLAUDE_CODE_OAUTH_TOKEN: long-lived token from `claude setup-token`,
@@ -462,7 +462,7 @@ class Config:
     claude_code_oauth_token: str = ""
 
     # OPENAI_API_KEY: OpenAI API key injected under the same name into crew
-    # containers when GA_CREW_ACP_BACKEND=codex. Optional when using Codex OAuth
+    # containers for Codex-backend crews. Optional when using Codex OAuth
     # login (ga-codex-auth). When set, takes precedence over OAuth credentials.
     # When neither API key nor OAuth credentials are present at launch time,
     # launch() returns not_authenticated with a login URL (TRN-172, mirrors
@@ -472,7 +472,7 @@ class Config:
     # OPENAI_BASE_URL: optional OpenAI-compatible endpoint URL injected
     # as OPENAI_BASE_URL into Codex-backend crew containers. When set, redirects
     # crew traffic to an OpenAI-compatible endpoint without image changes.
-    # Has no effect when GA_CREW_ACP_BACKEND != "codex". Default: unset.
+    # Has no effect for non-Codex backends. Default: unset.
     openai_base_url: str = ""
 
     # ── kiro-cli identity ────────────────────────────────────────────────────

@@ -56,7 +56,8 @@ Manages a Caddy reverse-proxy container as a mandatory transport layer: generate
   directly to `ga-transport:64057` without a `forward_auth` handler
 
 ### Requirement: MCP routes enforce Bearer auth and file routes enforce signed capabilities
-When `GA_API_KEY` is set, the main-server `/mcp*` routes SHALL require an `Authorization: Bearer <GA_API_KEY>` header. Caddy SHALL reject missing or incorrect bearer credentials with 401 and `WWW-Authenticate: Bearer` before the request reaches the transport. A valid presigned `/files/*` URL SHALL be authenticated by its HMAC signature and expiry and SHALL NOT require the API key; unsigned file requests SHALL use the bearer-protected route. The transport's bearer and HMAC checks SHALL remain active for defence in depth.
+
+With GA_API_KEY configured, Caddy SHALL enforce Bearer authentication for the main MCP route and for unsigned file requests. Valid signed file requests SHALL use their HMAC and expiry. Transport SHALL retain its bearer and HMAC checks.
 
 #### Scenario: MCP request with correct token is proxied
 - **WHEN** a request to `/mcp` carries `Authorization: Bearer <GA_API_KEY>` and Caddy is enabled
@@ -80,19 +81,22 @@ When `GA_API_KEY` is set, the main-server `/mcp*` routes SHALL require an `Autho
 - **THEN** the transport rejects the request with 403 even if the API key is unset
 
 ### Requirement: Per-crew dashboard server registration
-After a successful launch with `dashboard=True`, transport SHALL register a Caddy server on the allocated port, identified as `crew-{crew_id}`, with `forward_auth` and a proxy to `ga-transport:64057` rewriting to `/crews/{crew_id}/ui/{path}`. Dashboard registration is unconditional when the portal is healthy.
+
+After launch with dashboard enabled, Transport SHALL allocate a port and register the crew dashboard with a healthy Portal. The crew server SHALL use forward_auth when keyed and proxy to the configured `ga-transport:{PORT}` upstream, rewriting to `/crews/{crew_id}/ui/{path}`. The default Transport port is 64057.
 
 #### Scenario: Crew launch registers Caddy dashboard server
-- **WHEN** `launch(crew_id="alpha", dashboard=True)` completes successfully
-- **THEN** `GET /config/id/crew-alpha` on the Caddy admin API returns a server object listening on the allocated port
-- **THEN** the server's upstream is `ga-transport:8000` with a rewrite to `/crews/alpha/ui/{path}`
-- **THEN** no per-port uvicorn listener thread is started in the transport
+- **WHEN** crew alpha launches with dashboard enabled, the default Transport port, and a healthy Portal
+- **THEN** Caddy records the server as crew-alpha on the allocated port
+- **AND** the upstream is ga-transport:64057 and rewrites to /crews/alpha/ui/{path}
+- **AND** Transport returns the dashboard URL without starting a per-port listener
 
 #### Scenario: Dashboard launch always succeeds when portal is healthy
-- **WHEN** `launch(dashboard=True)` is called and `ga-portal` is running
-- **THEN** a port is allocated, `_caddy_register_crew` is called, and `dashboard_url` is returned
-- **WHEN** `ga-portal` is not running or Caddy registration fails
-- **THEN** `launch` logs a warning but still returns `dashboard_url` (registration failure is non-fatal)
+- **WHEN** launch requests a dashboard and Portal is healthy
+- **THEN** Transport allocates a port, registers the dashboard server and returns its URL
+
+#### Scenario: Dashboard registration fails
+- **WHEN** Portal is unavailable or dashboard registration fails during launch
+- **THEN** Transport logs a warning and still returns the allocated dashboard URL
 
 ### Requirement: Per-crew dashboard server deregistration
 When a crew is nuked, the transport SHALL call `DELETE /config/id/crew-{crew_id}` on the Caddy admin API to remove the corresponding server, and release the port back to the pool. Failure to contact the Caddy admin API SHALL be logged but SHALL NOT cause `nuke` to fail.

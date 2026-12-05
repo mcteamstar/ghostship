@@ -232,7 +232,7 @@ class FakePodmanClient:
         return ""
 
     def container_exec_stdin(
-        self, container: str, cmd: list[str], stdin_data: bytes
+        self, container: str, cmd: list[str], stdin_data: bytes, *, timeout: float | None = None
     ) -> str:
         self.calls.append(("container_exec_stdin", container, cmd, stdin_data))
         key = f"{container}:{':'.join(cmd)}"

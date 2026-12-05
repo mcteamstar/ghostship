@@ -159,7 +159,7 @@ class ContainerRuntime(ABC):
 
     @abstractmethod
     def container_exec_stdin(
-        self, container: str, cmd: list[str], stdin_data: bytes
+        self, container: str, cmd: list[str], stdin_data: bytes, *, timeout: float | None = None
     ) -> str:
         """Run a one-shot exec, write stdin_data to the process's stdin, wait for exit,
         and return stdout as a string."""
@@ -393,6 +393,10 @@ class PodmanClient(ContainerRuntime):
     # socket override this timeout for their own reads; the constant therefore
     # only guards the header-read phase inside this method.
     PTY_SOCKET_TIMEOUT_SECS = 120.0
+    # Monotonic deadline covering every blocking socket phase of a stdin exec:
+    # connect, upgrade, stdin write, and output read.  A socket.timeout in any
+    # phase closes the socket and reports an unknown command outcome.
+    STDIN_EXEC_TIMEOUT_SECS = 120.0
 
     def container_exec_pty_stdin(
         self, name: str, cmd: list[str]
@@ -552,16 +556,28 @@ class PodmanClient(ContainerRuntime):
         container: str,
         cmd: list[str],
         stdin_data: bytes,
+        *,
+        timeout: float | None = None,
     ) -> str:
         """Run a one-shot exec, write stdin_data to the process's stdin, wait for exit,
-        and return stdout as a string.  Raises RuntimeError if the process exits non-zero.
+        and return stdout as a string.  Raises RuntimeError if the process exits non-zero
+        or if any socket phase exceeds the operation deadline.
 
         Uses the Podman exec API with AttachStdin=True, then hijacks the connection
         via a raw Unix socket to write stdin_data before closing the write side.
         The response is demuxed using the existing _demux helper.  After the socket
         closes, the exec is inspected (GET /libpod/exec/{id}/json) to retrieve the
         exit code — identical to the pattern used by container_exec_checked.
+
+        A monotonic deadline (``timeout``, default ``STDIN_EXEC_TIMEOUT_SECS``) bounds
+        every blocking socket phase: connect, upgrade, stdin write, and output read.
+        Any socket.timeout closes the socket and raises a sanitized RuntimeError that
+        does not expose stdin_data content.  A timed-out command reports an unknown
+        outcome; callers must not replay it automatically.
         """
+        if timeout is None:
+            timeout = self.STDIN_EXEC_TIMEOUT_SECS
+
         spec: dict = {
             "AttachStdin": True,
             "AttachStdout": True,
@@ -572,12 +588,26 @@ class PodmanClient(ContainerRuntime):
         r = self._req("POST", f"/libpod/containers/{container}/exec", json=spec)
         exec_id = r["Id"]
 
-        # Open a raw Unix socket for hijacked stdin/stdout communication.
+        deadline = time.monotonic() + timeout
+        # One socket ownership scope: the single finally below closes the socket on
+        # every exit path — success, non-zero exit, or timeout.
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        success = False
         try:
-            sock.connect(self._sock_path)
+            # ── connect ───────────────────────────────────────────────────────
+            _left = deadline - time.monotonic()
+            if _left <= 0:
+                raise RuntimeError(
+                    "stdin exec deadline reached before connect: unknown outcome, do not retry"
+                )
+            sock.settimeout(_left)
+            try:
+                sock.connect(self._sock_path)
+            except socket.timeout:
+                raise RuntimeError(
+                    "stdin exec timed out in 'connect': unknown outcome, do not retry"
+                )
 
+            # ── send upgrade request ──────────────────────────────────────────
             body = json.dumps({"Detach": False}).encode()
             request_line = f"POST /v4.0.0/libpod/exec/{exec_id}/start HTTP/1.1\r\n"
             headers = (
@@ -588,33 +618,73 @@ class PodmanClient(ContainerRuntime):
                 "Upgrade: tcp\r\n"
                 "\r\n"
             )
-            sock.sendall((request_line + headers).encode() + body)
+            _left = deadline - time.monotonic()
+            if _left <= 0:
+                raise RuntimeError(
+                    "stdin exec deadline reached before upgrade: unknown outcome, do not retry"
+                )
+            sock.settimeout(_left)
+            try:
+                sock.sendall((request_line + headers).encode() + body)
+            except socket.timeout:
+                raise RuntimeError(
+                    "stdin exec timed out in 'upgrade': unknown outcome, do not retry"
+                )
 
-            # Read until end of HTTP response headers (the 101 Switching Protocols).
+            # ── read 101 upgrade headers ──────────────────────────────────────
             response_buf = bytearray()
             while b"\r\n\r\n" not in response_buf:
-                chunk = sock.recv(4096)
+                _left = deadline - time.monotonic()
+                if _left <= 0:
+                    raise RuntimeError(
+                        "stdin exec deadline reached during upgrade read: unknown outcome, do not retry"
+                    )
+                sock.settimeout(_left)
+                try:
+                    chunk = sock.recv(4096)
+                except socket.timeout:
+                    raise RuntimeError(
+                        "stdin exec timed out in 'upgrade read': unknown outcome, do not retry"
+                    )
                 if not chunk:
                     raise RuntimeError("Socket closed before exec upgrade completed")
                 response_buf.extend(chunk)
 
-            success = True
-        finally:
-            if not success:
-                sock.close()
+            # ── write stdin ───────────────────────────────────────────────────
+            # socket.timeout is a subclass of OSError; catching it explicitly
+            # here surfaces the timeout before the generic OSError handler below
+            # can swallow it.
+            _left = deadline - time.monotonic()
+            if _left <= 0:
+                raise RuntimeError(
+                    "stdin exec deadline reached before stdin write: unknown outcome, do not retry"
+                )
+            sock.settimeout(_left)
+            try:
+                sock.sendall(stdin_data)
+                sock.shutdown(socket.SHUT_WR)
+            except socket.timeout:
+                raise RuntimeError(
+                    "stdin exec timed out in 'stdin write': unknown outcome, do not retry"
+                ) from None
+            except OSError:
+                pass
 
-        # Write stdin_data then shut down the write side so the process sees EOF.
-        try:
-            sock.sendall(stdin_data)
-            sock.shutdown(socket.SHUT_WR)
-        except OSError:
-            pass
-
-        # Read all remaining output from the process.
-        output_buf = bytearray()
-        try:
+            # ── read output ───────────────────────────────────────────────────
+            output_buf = bytearray()
             while True:
-                chunk = sock.recv(65536)
+                _left = deadline - time.monotonic()
+                if _left <= 0:
+                    raise RuntimeError(
+                        "stdin exec deadline reached during output read: unknown outcome, do not retry"
+                    )
+                sock.settimeout(_left)
+                try:
+                    chunk = sock.recv(65536)
+                except socket.timeout:
+                    raise RuntimeError(
+                        "stdin exec timed out in 'output read': unknown outcome, do not retry"
+                    )
                 if not chunk:
                     break
                 output_buf.extend(chunk)

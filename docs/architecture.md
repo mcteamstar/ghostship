@@ -32,9 +32,9 @@ Six KiroCrew personas. The five workers split the [OpenSpec](https://github.com/
 
 | Agent | Role | Tool grants |
 |:------|:-----|:------------|
-| **Ghost** | General-purpose — executes one well-scoped task end to end; full OpenSpec lifecycle | `read grep glob write code shell web_search web_fetch` |
-| **Spectre** | Planning — investigates, scaffolds proposals, revises plans | same as Ghost |
-| **Banshee** | Review/fix — independent second pass; finds bugs, runs tests, fixes | same as Ghost |
+| **Ghost** | General-purpose — executes one well-scoped task end to end; full OpenSpec lifecycle | `read grep glob write code shell web_search web_fetch @playwright` |
+| **Spectre** | Planning — investigates, scaffolds proposals, revises plans | `read grep glob write code shell web_search web_fetch` |
+| **Banshee** | Review/fix — independent second pass; finds bugs, runs tests, fixes | `read grep glob write code shell web_search web_fetch` |
 | **Reaper** | Cleanup — syncs delta specs and archives completed changes | `read grep glob write shell web_search web_fetch` |
 | **Wraith** | Recon/docs — research and documentation; read-only over code | `read grep glob shell web_search web_fetch` |
 | **Raven** | Watcher/coordinator — checks task state, dispatches personas, drives the Captain loop | `read grep glob shell` |
@@ -110,9 +110,9 @@ Built-in templates:
 
 | Template | Alias | What Raven does |
 |:---------|:------|:----------------|
-| `spec-driven-development` | `sdd` | Full OpenSpec lifecycle: Spectre → Ghost → Banshee → Reaper. `change_name` accepts a comma-separated list; one step per change may be admitted in a check-in, with starts paced sequentially. |
+| `spec-driven-development` | `sdd, specky` | Full OpenSpec lifecycle: Spectre → Ghost → Banshee → Reaper. `change_name` accepts a comma-separated list; one step per change may be admitted in a check-in, with starts paced sequentially. |
 | `independent-review` | `indy` | Seven independent reviewers (Banshee × 6 for security/quality/test-coverage-a/b/c/privacy, Wraith for docs). Starts are paced; admitted reviewers may run concurrently. Memory pressure stops further starts for that check-in. Consolidated summary mailed to Admiral. Omit `change_name` for whole-codebase review. |
-| `free-will` | `willy` | Open-ended: Raven executes `message=` with full autonomy and starts one task per check-in by default. Multiple starts require explicitly named independent work items. Self-cancels on completion. |
+| `free-will` | `free, willy` | Open-ended: Raven executes `message=` with full autonomy and starts one task per check-in by default. Multiple starts require explicitly named independent work items. Self-cancels on completion. |
 | `repo-hygiene-sweep` | `sweepy` | Use for repository-maintenance passes; Indy remains the change-review workflow. Runs strict OpenSpec validation/lifecycle status, spec-content and contradiction review, spec/code and docs coherence, plus a repository-wide privacy/sensitive-data sweep. Its four reviews start sequentially and may run concurrently after admission. Pass the absolute repository path in `message`; optionally pass comma-separated change names in `change_name`. Self-cancels after reporting; no edits, sync, or archive. |
 
 `action="status"` reports job state and mailbox counts. `action="stop"` pauses without clearing history.
@@ -201,14 +201,15 @@ ghostship/
 │   ├── container_scripts/ # helper scripts baked into crew images
 │   └── requirements.txt
 ├── radar/                 # fleet dashboard SPA + portside proxy
-│   ├── server.py          # starlette app: serves static/, proxies /api/crews → transport
+│   ├── server.py          # starlette app: serves static/ (compiled SPA in image), proxies /api/crews → transport
 │   ├── Containerfile
 │   ├── requirements.txt
-│   └── static/            # HTML/CSS/JS baked into the image at build time
+│   └── web/               # React app source (TypeScript, Vite)
 ├── academy/               # Ghost Academy: shared agent pool
 │   ├── agents/            # KiroCrew agent definitions (ghost, spectre, ...)
 │   ├── skills/            # KiroCrew skills (openspec-*, ghostship-mail, ...)
 │   ├── steering/          # Crew-wide standing context
+│   ├── mcp/               # Academy MCP server definitions
 │   ├── orders/            # Built-in Captain templates (sdd, indy, free-will)
 │   └── policies/          # Governance policy templates
 ├── .claude-plugin/        # Agent Plugins + Claude Code plugin package
