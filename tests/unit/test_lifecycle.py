@@ -1537,11 +1537,11 @@ class TestPatchFollowsCrewBackend(unittest.TestCase):
         self.assertEqual(agent["acp_backend"], "claude")
         self.assertEqual(agent["model"], "claude-default")
 
-    def test_codex_requires_sandbox_credential_mask(self):
+    def test_codex_uses_container_boundary_without_nested_sandbox(self):
         agent = self._agent_overrides("codex")
         self.assertEqual(agent["acp_backend"], "codex")
-        self.assertEqual(agent["sandbox"], "auto")
-        self.assertFalse(agent["sandbox_allow_unsandboxed_exec"])
+        self.assertEqual(agent["sandbox"], "off")
+        self.assertTrue(agent["sandbox_allow_unsandboxed_exec"])
 
     def test_kiro_preserves_legacy_sandbox_settings(self):
         agent = self._agent_overrides("kiro")

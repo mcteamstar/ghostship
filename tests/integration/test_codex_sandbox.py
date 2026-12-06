@@ -1,5 +1,10 @@
 """Run inside a disposable spec-ops container with dummy key and scratch data.
 
+TRN-396: the unpatched KiroCrew 0.14.2 pathname-based scratch seal fails with
+EACCES under rootless Podman and SELinux enforcing. This checks the retained
+descriptor-based override, its writable window, sibling hiding, and fail-closed
+behavior when either sealing syscall fails.
+
 Example: podman --connection ghost-academy run --rm -i --security-opt
 no-new-privileges --cap-drop SYS_ADMIN --cap-drop NET_RAW -v /home/kirocrew --entrypoint python3
 localhost/spec-ops:latest - < tests/integration/test_codex_sandbox.py
@@ -59,10 +64,30 @@ def main():
         assert key.read_text() == 'dummy-test-key', 'Original signing key changed'
         assert (sibling / 'dummy').read_text() == 'dummy-sibling-data'
         assert (private / 'result').read_text() == 'private write succeeded'
+        codex = shutil.which('codex')
+        if codex:
+            codex_argv, codex_cleanup = wrap_argv(
+                [codex, '--version'],
+                mode='auto',
+                extra_hidden_dirs=(str(scratch),),
+                extra_private_dirs=(str(private),),
+            )
+            try:
+                codex_result = subprocess.run(
+                    codex_argv, capture_output=True, text=True, timeout=20
+                )
+                assert codex_result.returncode == 0, codex_result.stderr
+                assert 'codex-cli' in codex_result.stdout, codex_result.stdout
+            finally:
+                if codex_cleanup:
+                    Path(codex_cleanup).unlink(missing_ok=True)
         # A missing/denied sealing syscall must refuse to launch the child.
         assert cleanup, 'Expected namespace launcher file'
         launcher = Path(cleanup)
         source = launcher.read_text()
+        assert 'O_PATH | os.O_NOFOLLOW | os.O_DIRECTORY' in source
+        assert '_dir_stat.st_dev, _dir_stat.st_ino' in source
+        assert '_verify_masked_name(launch, name, _mask_id, _name)' in source
         for descriptor, error_message in (
             ('_seal_fd', 'sealing unreadable mask'),
             ('_dir_seal_fd', 'sealing masked directory'),

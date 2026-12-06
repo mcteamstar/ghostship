@@ -40,20 +40,25 @@
 #           amd64: sha256:a6b29dacc90f862c7f81cf1065d36f413f586609f479a1f42fad278de5754861.
 #           arm64: sha256:2a6477e5acbbf1d411a2128264bbb9d47f9811c6d66840195a187fa954fb7d3d.
 #           Verified: 2026-11-22; 11 migrations (0-10), schema matches seed on both architectures.
-# TRN-384: pin KiroCrew v0.14.1 stable (2026-12-03), revision 1a3278d.
+# TRN-396: pin KiroCrew v0.14.2 stable (2026-12-06), revision 1fc2f30.
 #           Kiro CLI 2.37.1; 11 migrations (0-10), eight tables and two indexes
-#           match the seed on amd64 and arm64.
-#           Index: sha256:2136b0a36b101d1d2b679234167a93e0a5f2801ee6cd252c0f263681673f1817.
-#           amd64: sha256:4636b94f9ad3d4ed4c9b87440a0d2b8e6764607a2d3d409747ea00c5448765ce.
-#           arm64: sha256:3a57ff242af93a2527bdd119cf458b14b467464047d7810994be08e05dc70d29.
+#           match the seed on amd64 and arm64. Rootless SELinux test confirms
+#           upstream path-based scratch sealing still fails; keep descriptor patch.
+#           Index: sha256:7ba965385c0d7b060b3d9342ca3265911a9f9f9a24d5e71361122bfeb7ccdc6a.
+#           amd64: sha256:a43d6002d820e5386ed8362bdd0887033d227f8d4eacfeb57503df4591ce3de8.
+#           arm64: sha256:8a188cdfdef8e490257cb371456e345cf92af82fa4008810a9fd93d35c94a78f.
 # ⚠️  The graduation-layer DB seed (crews/_base/graduation/seed_kiro_db.py) MUST
 #     be re-verified against this exact base image before release. Follow the
 #     active upgrade change's image and seed checks; skipping them risks a silent
 #     auth-injection regression.
-ARG KC_BASE_IMAGE=ghcr.io/kirodotdev/kirocrew@sha256:2136b0a36b101d1d2b679234167a93e0a5f2801ee6cd252c0f263681673f1817
+ARG KC_BASE_IMAGE=ghcr.io/kirodotdev/kirocrew@sha256:7ba965385c0d7b060b3d9342ca3265911a9f9f9a24d5e71361122bfeb7ccdc6a
 FROM ${KC_BASE_IMAGE}
 
 USER root
+
+# Let Codex use the rootless Podman crew as its execution boundary (TRN-396).
+COPY patch_codex_container_boundary.py /tmp/patch_codex_container_boundary.py
+RUN python3 /tmp/patch_codex_container_boundary.py && rm /tmp/patch_codex_container_boundary.py
 
 # ghostship-mail: proper local mail delivery via mailutils + msmtp-mta
 # Replaces hand-rolled mbox file-append. Local delivery only — no external SMTP.

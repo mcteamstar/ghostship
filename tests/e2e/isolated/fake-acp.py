@@ -23,7 +23,10 @@ _mode_option = {
     "category": "mode",
     "type": "select",
     "currentValue": "read-only",
-    "options": [{"value": "read-only", "name": "Read Only"}],
+    "options": [
+        {"value": "read-only", "name": "Read Only"},
+        {"value": "agent-full-access", "name": "Full Access"},
+    ],
 }
 
 

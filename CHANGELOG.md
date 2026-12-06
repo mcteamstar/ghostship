@@ -2,7 +2,7 @@
 
 ## v0.14.0
 
-- Upgrade new crews to stable KiroCrew 0.14.1 at multi-arch index digest
+- The 0.14.0 release upgraded new crews to stable KiroCrew 0.14.1 at multi-arch index digest
   `sha256:2136b0a36b101d1d2b679234167a93e0a5f2801ee6cd252c0f263681673f1817`
   (Kiro CLI 2.37.1). Both architecture databases match the existing seed:
   migrations 0–10, eight tables, and two indexes. Ghostship explicitly disables
@@ -15,6 +15,26 @@
   authentication, dispatch/pickup, stop/wake/resume, persistent data, per-crew
   isolation, direct Playwright, and rollback compatibility with a disposable
   home. Carrier was not changed.
+- Advance the new-crew base image to KiroCrew 0.14.2, revision `1fc2f30`, at
+  multi-arch index digest
+  `sha256:7ba965385c0d7b060b3d9342ca3265911a9f9f9a24d5e71361122bfeb7ccdc6a`
+  (amd64 `sha256:a43d6002d820e5386ed8362bdd0887033d227f8d4eacfeb57503df4591ce3de8`,
+  arm64 `sha256:8a188cdfdef8e490257cb371456e345cf92af82fa4008810a9fd93d35c94a78f`).
+  Both images label Kiro CLI 2.37.1 and initialize a database matching the
+  existing seed: migrations 0–10, eight tables, and two indexes. The release
+  includes MCP/ACP configuration reload and retry fixes, gateway restart and
+  shared-crew task-limit fixes, and a DOMPurify security update. Its upstream
+  scratch-root seal is unchanged from 0.14.1 and still fails with `EACCES` under
+  rootless Podman with SELinux enforcing; retain Ghostship's descriptor-based
+  scratch and signing-key seals. The candidate sandbox integration passed, and
+  a disposable candidate home database was readable by the 0.14.1 CLI. Codex
+  ACP starts in `agent-full-access` mode and KiroCrew's Codex mode is pinned to
+  full access with its process sandbox disabled, so rootless Podman is the
+  execution boundary. The narrow TRN-396 patch bypasses KiroCrew's Codex
+  startup floor in this explicit mode; per-command policy gates do not
+  constrain Codex, and credentials in the crew home are accessible. Corsair's
+  stored Codex credential is expired, so fresh shell and workspace-write smoke
+  checks remain open pending reauthentication.
 - Treat a KiroCrew prerequisite probe blocked by an unavailable sandbox as
   inconclusive rather than signed out. Recheck after the final auth-injection
   gateway restart and replace stale negative probe state so it does not block

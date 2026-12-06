@@ -57,7 +57,7 @@ These variables are written into the transport container's environment by `insta
 | `GA_DASHBOARD_PORT_RANGE_START` | `64058` | First host port in the dashboard proxy port range. Config-file-only. |
 | `GA_DASHBOARD_PORT_RANGE_SIZE` | `64` | Number of host ports in the dashboard proxy port range. Config-file-only. |
 | `GA_PICKUP_MAX_POLL_SECS` | `30` | Cap, in seconds, on one polling round of `pickup(..., timeout_secs=N)`. A capped round returns `"reason": "timeout"`; call again to keep waiting. |
-| `KC_BASE_IMAGE` | _(Containerfile default, currently `ghcr.io/kirodotdev/kirocrew@sha256:2136b0a36b101d1d2b679234167a93e0a5f2801ee6cd252c0f263681673f1817` — the pinned KiroCrew v0.14.1 multi-arch index digest; bundled Kiro CLI 2.37.1)_ | KiroCrew base image for the crew build. `install.sh` passes it as a build arg only when set; otherwise the admission Containerfile's `ARG` default applies. |
+| `KC_BASE_IMAGE` | _(Containerfile default, currently `ghcr.io/kirodotdev/kirocrew@sha256:7ba965385c0d7b060b3d9342ca3265911a9f9f9a24d5e71361122bfeb7ccdc6a` — the pinned KiroCrew v0.14.2 multi-arch index digest; bundled Kiro CLI 2.37.1)_ | KiroCrew base image for the crew build. `install.sh` passes it as a build arg only when set; otherwise the admission Containerfile's `ARG` default applies. |
 | `GA_DASHBOARD_DEFAULT` | `false` | When `true`, every `launch()` call allocates a dashboard by default. Equivalent to always passing `dashboard=True`. Explicit `dashboard=False` on a `launch()` call overrides this. |
 | `GA_ORDERS_DIR` | _(unset)_ | Path on the **host** to an operator-managed directory of additional standing-order template `.md` files. Must be an absolute path (error otherwise). When set and the path exists, it is bind-mounted read-only at `/mnt/orders` inside the container; the container receives `GA_ORDERS_DIR=/mnt/orders`. A warning is logged if the path is set but missing. Config-file-only. |
 | `GA_PORTAL_TLS_MODE` | `off` | TLS mode for Caddy-owned listeners. See [portal.md](portal.md) for mode descriptions. Unrecognised values fall back to `off` with a WARNING. |
@@ -72,12 +72,26 @@ Archive parsing also limits extended metadata to 64 KiB per parser read, 4 MiB t
 
 **Git identity and Claude attribution are separate.** `GA_GIT_AUTHOR_NAME` and `GA_GIT_AUTHOR_EMAIL` (or `crew.git.author.name` and `crew.git.author.email` in `config/ghostship.yaml`) set the author and committer identity of crew commits. They do not control attribution text. Claude crews add no `Co-Authored-By` trailer to commits and no "Generated with Claude Code" text to PR descriptions. The claude toolchain bakes that setting into the crew image as a Claude Code managed setting, so no config is needed. Existing claude crews keep the image they launched with, so relaunch them after `ghostship upgrade`.
 
-KiroCrew 0.14.1's MCP backend sharing is explicitly disabled in each crew's
+KiroCrew 0.14.2's MCP backend sharing is explicitly disabled in each crew's
 generated configuration. Playwright is also kept direct in the native harness
 configuration, outside the gateway's separately sandboxed backend path. This
 avoids nested sandbox remount failures under rootless Podman; the crew container
 remains the isolation boundary. Academy still selects the MCP servers declared
 for each agent.
+
+Codex crews use `INITIAL_AGENT_MODE=agent-full-access` to stop Codex CLI from
+creating a nested bubblewrap sandbox inside rootless Podman. They set
+KiroCrew's `agent.sandbox=off` and
+`sandbox_allow_unsandboxed_exec=true`, so the crew's rootless Podman container
+is the OS execution boundary. The TRN-396 compatibility patch sets Codex's
+KiroCrew ACP `mode` to `agent-full-access` and bypasses the sandbox-floor
+refusal only for Codex with this explicit `off` setting; other harnesses and
+sandbox modes retain KiroCrew's guard. This also means a Codex agent can read
+credentials and other files present in its crew home. Podman's rootless
+identity, mounts, seccomp policy and capabilities remain in force.
+KiroCrew's per-command approval and policy route does not constrain Codex in
+this mode, so governance templates do not restrict its actions inside the
+container.
 
 ## Advanced / expert-only configuration
 

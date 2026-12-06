@@ -1053,6 +1053,13 @@ def launch(
                     container_env["CLAUDE_CODE_OAUTH_TOKEN"] = _cred["payload"].decode("utf-8") if isinstance(_cred["payload"], bytes) else _cred["payload"]
                 # oauth method: ~/.claude/ is injected in _finish_crew_setup via _inject_claude_auth
         elif backend == "codex":
+            # Codex CLI otherwise launches its own bubblewrap sandbox for
+            # every command. That nested mount namespace is unavailable inside
+            # rootless Podman (bwrap fails before running the command). Select
+            # full-access mode: KiroCrew's sandbox, credential mask, and
+            # per-command policy gate do not constrain Codex. The rootless
+            # Podman container is the boundary; crew-home credentials are readable.
+            container_env["INITIAL_AGENT_MODE"] = "agent-full-access"
             if _cred and _cred["method"] == "api-key":
                 container_env["OPENAI_API_KEY"] = _cred["payload"].decode("utf-8") if isinstance(_cred["payload"], bytes) else _cred["payload"]
             # chatgpt method: ~/.codex/ is injected in _finish_crew_setup via _inject_codex_auth

@@ -12,7 +12,7 @@ For keyed installs, Transport also validates the original `gs_session` before it
 
 **Crew containers** — on-demand KiroCrew instances (`localhost/spec-ops:latest`), named `gs-<id>`. Each has a workspace volume (`gs-vol-<id>`) and a home volume (`gs-home-<id>`). Created by `launch`, torn down by `nuke`. All join `ga-starboard` so the transport can reach them by name (`http://gs-<id>:5476`).
 
-**Crew image** (`crews/spec-ops/Containerfile`) — extends the KiroCrew v0.14.1 base image pinned to multi-arch index digest `sha256:2136b0a36b101d1d2b679234167a93e0a5f2801ee6cd252c0f263681673f1817` (bundled Kiro CLI 2.37.1). Built locally at install time as `localhost/spec-ops:latest` in three stages:
+**Crew image** (`crews/spec-ops/Containerfile`) — extends the KiroCrew v0.14.2 base image pinned to multi-arch index digest `sha256:7ba965385c0d7b060b3d9342ca3265911a9f9f9a24d5e71361122bfeb7ccdc6a` (bundled Kiro CLI 2.37.1). Built locally at install time as `localhost/spec-ops:latest` in three stages. Both architecture schemas match the existing seed; upstream scratch sealing still fails with `EACCES` under rootless Podman with SELinux enforcing, so Ghostship retains its descriptor-based scratch override:
 
 1. **`base-admission`** — mail stack and auth layer: installs `mailutils`, `msmtp-mta`, provisions Maildir structure, adds `maildeliver` and `verify-admiral-sig`.
 2. **`spec-ops` comp** — adds Node.js 24 LTS and the `openspec` CLI. Optional backend toolchains (`claude`, `codex`) are layered here when enabled.
@@ -166,7 +166,18 @@ Transport writes HMAC-signed governance policy files into `~/.kiro/crew/` inside
 
 Policy templates live in `academy/policies/`. The default (`default.json`) covers platform integrity: blocks `git push`, `gh`, pipe-to-shell, and messaging integrations. Custom templates are supported; see [configuration.md](configuration.md).
 
-Claude and codex backend governance follows the same HMAC-signed policy model. Claude crews run under KiroCrew's hook gate (`default` mode). Codex crews use KiroCrew's `read-only` session mode as the mechanism — no approval-suppression flag is injected.
+Codex crews use ACP `agent-full-access` with KiroCrew's sandbox disabled.
+KiroCrew's per-command approval and policy route is not an enforcement boundary
+for Codex in this mode. Do not rely on governance templates to restrict Codex
+inside its container; the rootless Podman container is the boundary.
+
+Claude crews run under KiroCrew's hook gate (`default` mode). Codex crews use
+`INITIAL_AGENT_MODE=agent-full-access` and KiroCrew `agent.sandbox=off` to
+avoid nested sandbox setup inside rootless Podman. A narrowly scoped TRN-396
+patch bypasses KiroCrew 0.14.2's Codex startup floor for this explicit mode;
+Codex can read credentials in its crew home, and the rootless Podman container
+is the OS execution boundary. Podman's mounts, rootless identity, seccomp
+policy and capabilities remain in force.
 
 External network requirements: Claude crews need outbound access to `api.anthropic.com:443`; Codex crews need `api.openai.com:443` (or `OPENAI_BASE_URL`). The transport logs a warning at launch when these backends are used.
 

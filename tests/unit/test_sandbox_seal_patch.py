@@ -28,3 +28,11 @@ def test_replaces_both_seals():
     assert patch_module['patch'](source) == (
         patch_module['REPLACEMENT'] + '\n' + patch_module['REPLACEMENT_DIRECTORY']
     )
+
+
+def test_retained_scratch_override_seals_and_rechecks_the_verified_descriptor():
+    replacement = patch_module['REPLACEMENT_DIRECTORY']
+    assert 'os.O_PATH | os.O_NOFOLLOW | os.O_DIRECTORY' in replacement
+    assert '_dir_stat.st_dev, _dir_stat.st_ino' in replacement
+    assert '_verify_masked_name(launch, name, _mask_id, _name)' in replacement
+    assert 'mount_setattr failed' in replacement

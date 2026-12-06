@@ -1,10 +1,12 @@
 """Seal KiroCrew's signing-key and scratch masks on rootless Linux.
 
 The legacy remount by path can fail with EACCES on the signing-key stand-in
-(TRN-312) and on the scratch mask under SELinux. mount_setattr through O_PATH
-sets only read-only, retaining every other mount restriction. The build checks
-both upstream blocks exactly so a base-image update cannot skip either seal.
-Remove once the base image carries equivalent fixes.
+(TRN-312) and on the scratch mask under rootless Podman with SELinux enforcing.
+KiroCrew 0.14.2's scratch seal is unchanged from 0.14.1 and still hits this
+failure (TRN-396). mount_setattr through O_PATH sets only read-only, retaining
+every other mount restriction. The build checks both upstream blocks exactly
+so a base-image update cannot skip either seal. Remove each override only when
+the base image carries an equivalent fix that passes Ghostship's policy test.
 """
 from importlib.util import find_spec
 from pathlib import Path

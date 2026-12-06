@@ -19,10 +19,10 @@ FROM ${MID_IMAGE}
 # This schema and migration count (11 rows, versions 0–10) were extracted from
 # KiroCrew v0.12.2 and verified unchanged in the stable v0.13.0 arm64 image on
 # 2026-11-20, then checked against KiroCrew v0.14.1 / Kiro CLI 2.37.1 on amd64
-# and arm64 on 2026-12-03 (see seed_kiro_db.py). The active kiro-cli-chat runtime
-# includes migrations through 010_pinned_bin_versions, including a BLOB state
-# value and conversation tables. Re-verify both CLI and chat migrations when the
-# base image changes.
+# and arm64 on 2026-12-06 against KiroCrew v0.14.2 (see seed_kiro_db.py). The
+# active kiro-cli-chat runtime includes migrations through
+# 010_pinned_bin_versions, including a BLOB state value and conversation tables.
+# Re-verify both CLI and chat migrations when the base image changes.
 #
 # When updating the FROM image pin:
 #   1. Start a disposable crew and run the normal CLI and chat task paths
