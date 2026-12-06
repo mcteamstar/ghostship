@@ -12,9 +12,14 @@
 
 - [x] 3.1 Cover IPv4-only, IPv6-only, invalid addresses, failed mint and publish, concurrent refresh, and retained helper upgrades. Reproduce the Carrier IPv6-cookie/IPv4-request 403, then verify task listing and reviewer dispatch succeed with one literal address.
 - [x] 3.2 Document loopback selection and diagnostics.
-- [ ] 3.3 With deployment approval, verify the in-crew task list and an Indy reviewer dispatch on Carrier and Corsair.
+- [x] 3.3 With deployment approval, verify the in-crew task list and an Indy reviewer dispatch on Carrier and Corsair.
 
 Corsair validation: 2,241 unit tests passed with four skips. A fresh Kiro
 crew used version 1 session state on `127.0.0.1` with file mode `0600`.
 The in-crew spawn list succeeded and Indy dispatched Wraith and confirmed
-the task in the list. Carrier verification is pending.
+the task in the list.
+
+Carrier validation: deployed Ghostship `e4e3dd4a` through Adjutant.
+The retained Kiro Indy crew received versioned session state and its
+previously failing spawn list succeeded. Captain continued its existing
+check-in and dispatched Wraith (`a7c6a0a26de51846`).
