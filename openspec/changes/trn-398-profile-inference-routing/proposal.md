@@ -17,6 +17,7 @@ A backend-wide endpoint forces all Claude or Codex profiles on a transport to sh
 ### Modified Capabilities
 
 - `auth/launch-profile-selection`: Bind endpoint and model routing to the resolved profile.
+- `crew-lifecycle/backend`: Describe the resulting Claude and Codex outbound endpoints.
 
 ## Impact
 

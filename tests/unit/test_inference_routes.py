@@ -46,7 +46,7 @@ def test_route_drift_requires_recreation(monkeypatch, backend):
     assert check_route(Config.from_env(), None, crew, "api-key") == original
 
     monkeypatch.setenv(env_key, '{"local":{"base_url":"http://second.example"}}')
-    with pytest.raises(ValueError, match="Recreate"):
+    with pytest.raises(ValueError, match=r"Restore the launch-time route.*workspace with evac.*recreate the crew"):
         check_route(Config.from_env(), None, crew, "api-key")
 
 
@@ -59,7 +59,7 @@ def test_legacy_container_uses_actual_endpoint_for_comparison():
     podman.container_inspect.return_value = {
         "Config": {"Env": ["OPENAI_BASE_URL=http://legacy.example"]}
     }
-    with pytest.raises(ValueError, match="Recreate"):
+    with pytest.raises(ValueError, match=r"Restore the launch-time route.*workspace with evac.*recreate the crew"):
         check_route(config, podman, crew, "chatgpt")
 
 

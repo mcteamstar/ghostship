@@ -45,5 +45,10 @@ def check_route(config, podman, crew: dict, method: str | None) -> InferenceRout
         current_url = next((item.partition("=")[2] for item in env if item.startswith(key + "=")), "")
         recorded = InferenceRoute(current_url, None).record()
     if recorded is not None and recorded != route.record():
-        raise ValueError("Crew inference route changed. Recreate the crew to apply it.")
+        raise ValueError(
+            "Crew inference route changed. Restore the launch-time route and apply "
+            "the configuration so you can save the workspace with evac. Then apply "
+            "the new route, recreate the crew, and supply the saved workspace. "
+            "See docs/configuration.md."
+        )
     return route

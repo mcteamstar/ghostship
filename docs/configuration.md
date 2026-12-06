@@ -721,4 +721,6 @@ The profile model is a fallback, ahead of the backend and transport model
 defaults. Persona model pins, an explicit dispatch model, and backend model
 overrides keep their existing precedence. A changed profile route requires
 crew recreation because the endpoint and static credentials are injected at
-creation. Preserve needed workspace files before recreating a crew.
+creation. If route drift prevents access, restore the launch-time route and
+apply the configuration so you can evacuate the workspace. Then apply the new
+route, recreate the crew, and supply the saved workspace.
