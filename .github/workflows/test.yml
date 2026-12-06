@@ -203,6 +203,67 @@ jobs:
         timeout-minutes: 15
         run: bash tests/integration/test_install_smoke.sh
 
+  isolated-e2e:
+    name: isolated-e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install test dependencies and Podman
+        run: |
+          python3 -m pip install -r transport/requirements.txt
+          python3 -m pip install podman-compose==1.6.0
+          sudo apt-get update
+          sudo apt-get install -y podman curl slirp4netns dbus-user-session
+
+      - name: Start the runner user bus for rootless networking
+        run: |
+          sudo loginctl enable-linger "$(id -un)"
+          runner_uid="$(id -u)"
+          sudo systemctl start "user@${runner_uid}.service"
+          bus="/run/user/$runner_uid/bus"
+          for attempt in {1..30}; do
+            if [[ -S "$bus" ]] && DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" systemctl --user show-environment >/dev/null; then
+              echo "DBUS_SESSION_BUS_ADDRESS=unix:path=$bus" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Runner systemd user bus did not become ready" >&2
+          exit 1
+
+      - name: Set up Node for pinned Radar browser tests
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: radar/web/.nvmrc
+          cache: npm
+          cache-dependency-path: radar/web/package-lock.json
+
+      - name: Install pinned Playwright browser
+        working-directory: radar/web
+        run: |
+          npm ci
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/ms-playwright" >> "$GITHUB_ENV"
+          echo "PLAYWRIGHT_OUTPUT_DIR=$RUNNER_TEMP/ghostship-e2e-artifacts/playwright" >> "$GITHUB_ENV"
+          echo "GHOSTSHIP_E2E_ARTIFACTS=$RUNNER_TEMP/ghostship-e2e-artifacts" >> "$GITHUB_ENV"
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/ms-playwright" npx playwright install --with-deps chromium
+
+      - name: Run isolated service and Radar E2E flows
+        run: bash tests/e2e/isolated/run.sh
+
+      - name: Upload isolated E2E failure logs and browser traces
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: isolated-e2e-failures
+          path: ${{ runner.temp }}/ghostship-e2e-artifacts/
+          if-no-files-found: warn
+
   security-scan:
     name: security-scan
     runs-on: ubuntu-latest

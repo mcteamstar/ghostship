@@ -25,9 +25,10 @@ def test_raven_waits_for_dispatched_tasks_in_the_foreground():
     assert "Never start a background poll or monitor" in prompt
 
 
-def test_raven_is_never_told_to_avoid_its_own_task_list_helper():
+def test_raven_uses_the_fixed_helper_for_task_listing():
     prompt = _raven_prompt()
-    for sentence in prompt.split(". "):
-        if "Do not use" in sentence:
-            assert _HELPER not in sentence, sentence
-    assert "Do not use `kirocrew spawn list`" in prompt
+    assert _HELPER in prompt
+    assert (
+        "For task listing, use this helper instead of `kirocrew spawn list`, "
+        "`kirocrew cron list` or `kirocrew doctor`"
+    ) in prompt

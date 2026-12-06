@@ -15,10 +15,14 @@ from __future__ import annotations
 import hashlib
 import hmac
 import io
+import logging
 import os
+import tempfile
 import time
 import threading
 import unittest
+import unittest.mock
+from pathlib import Path
 
 # Fix GA_FILE_SECRET before any files.py import so _load_or_create_file_secret
 # returns the test value rather than reading /data/ or generating a random one.
@@ -701,6 +705,265 @@ class TestFilePutHandler(unittest.TestCase):
              ):
             resp = self._put("test-crew", "workspace/file.txt", params)
         self.assertEqual(resp.status_code, 413)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# T5 — TestFileSecretAtomicPersistence  (TRN-390 tasks 2.1 / 2.2)
+# ─────────────────────────────────────────────────────────────────────────────
+
+class TestFileSecretAtomicPersistence(unittest.TestCase):
+    """_load_or_create_file_secret: atomic write, failure cleanup, key reuse.
+
+    GA_FILE_SECRET is unset within each test via patch.dict so the persistence
+    path is exercised regardless of the module-level env setup.
+    """
+
+    def _call_without_env(self, data_dir):
+        """Call _load_or_create_file_secret with GA_FILE_SECRET unset and
+        DATA_DIR pointing at a temporary directory."""
+        with unittest.mock.patch.dict(os.environ, {}, clear=False):
+            # Remove the env var that the module-level setup injected.
+            env_copy = dict(os.environ)
+            env_copy.pop("GA_FILE_SECRET", None)
+            with unittest.mock.patch.dict(os.environ, env_copy, clear=True), \
+                 unittest.mock.patch.object(_files, "DATA_DIR", data_dir):
+                return _files._load_or_create_file_secret()
+
+    # ── 2.1: atomic write writes complete key ────────────────────────────────
+
+    def test_new_secret_written_atomically_to_final_path(self):
+        """A newly generated secret is available at the persistent path after the call."""
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmpdir:
+            data_dir = Path(tmpdir)
+            secret = self._call_without_env(data_dir)
+            secret_path = data_dir / "ga-file-secret"
+            self.assertTrue(secret_path.is_file(), "secret_path should exist after call")
+            self.assertEqual(secret_path.read_text().strip(), secret)
+
+    def test_new_secret_file_has_private_permissions(self):
+        """A newly persisted key has mode 0o600 (owner read/write only)."""
+        import stat
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmpdir:
+            data_dir = Path(tmpdir)
+            self._call_without_env(data_dir)
+            secret_path = data_dir / "ga-file-secret"
+            mode = stat.S_IMODE(secret_path.stat().st_mode)
+            self.assertEqual(mode, 0o600, f"expected mode 0o600, got 0o{mode:03o}")
+
+    def test_short_write_does_not_publish_a_partial_secret(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            data_dir = Path(tmpdir)
+            write = os.write
+
+            def write_prefix(fd, data):
+                return write(fd, data[:8])
+
+            with unittest.mock.patch.object(os, "write", side_effect=write_prefix):
+                with self.assertLogs(_files.logger, level="WARNING") as logs:
+                    result = self._call_without_env(data_dir)
+
+            self.assertEqual(len(result), 64)
+            self.assertEqual(list(data_dir.iterdir()), [])
+            self.assertIn("Incomplete file signing secret write", logs.output[0])
+            self.assertNotIn(result, logs.output[0])
+
+    def test_publication_failure_logs_fallback_and_removes_temporary_file(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            data_dir = Path(tmpdir)
+            with unittest.mock.patch.object(os, "link", side_effect=PermissionError("denied")):
+                with self.assertLogs(_files.logger, level="WARNING") as logs:
+                    result = self._call_without_env(data_dir)
+
+            self.assertEqual(len(result), 64)
+            self.assertEqual(list(data_dir.iterdir()), [])
+            self.assertIn("Could not persist file secret", logs.output[0])
+            self.assertNotIn(result, logs.output[0])
+
+    # ── 2.1: write failure closes fd and cleans up temp ──────────────────────
+
+    def test_write_failure_closes_fd_and_removes_temp(self):
+        """A failure during os.write closes the fd and leaves no temp file behind."""
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmpdir:
+            data_dir = Path(tmpdir)
+            opened_fds = []
+            closed_fds = []
+            real_os_open = os.open
+            real_os_close = os.close
+
+            def fake_os_open(path, flags, mode=0o666):
+                fd = real_os_open(path, flags, mode)
+                opened_fds.append(fd)
+                return fd
+
+            def fake_os_write(fd, data):
+                raise OSError("simulated write failure")
+
+            def fake_os_close(fd):
+                closed_fds.append(fd)
+                real_os_close(fd)
+
+            with unittest.mock.patch.dict(os.environ, {}, clear=False):
+                env_copy = dict(os.environ)
+                env_copy.pop("GA_FILE_SECRET", None)
+                with unittest.mock.patch.dict(os.environ, env_copy, clear=True), \
+                     unittest.mock.patch.object(_files, "DATA_DIR", data_dir), \
+                     unittest.mock.patch("os.open", side_effect=fake_os_open), \
+                     unittest.mock.patch("os.write", side_effect=fake_os_write), \
+                     unittest.mock.patch("os.close", side_effect=fake_os_close):
+                    result = _files._load_or_create_file_secret()
+
+            # Function still returns a process-local fallback.
+            self.assertIsInstance(result, str)
+            self.assertTrue(result)
+            # The fd that was opened must have been closed.
+            self.assertEqual(opened_fds, closed_fds, "opened fd was not closed after write failure")
+            # No temp files left behind.
+            tmp_files = [
+                p for p in data_dir.iterdir() if p.name.endswith(".tmp")
+            ]
+            self.assertEqual(tmp_files, [], f"temp files left behind: {tmp_files}")
+            # The final secret_path must not exist (write failed before publish).
+            self.assertFalse((data_dir / "ga-file-secret").exists())
+
+    # ── 2.1: existing key kept intact on failure ──────────────────────────────
+
+    def test_existing_key_not_overwritten_when_persistence_fails(self):
+        """If os.write fails, any existing valid key at the persistent path is untouched."""
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmpdir:
+            data_dir = Path(tmpdir)
+            # Pre-write a valid key.
+            existing_key = "pre-existing-secret-hex-value-abc"
+            secret_path = data_dir / "ga-file-secret"
+            fd = os.open(str(secret_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            os.write(fd, existing_key.encode())
+            os.close(fd)
+
+            # Even with a write failure the existing key is what gets returned
+            # (the is_file() check at the top loads it before any generation attempt).
+            with unittest.mock.patch.dict(os.environ, {}, clear=False):
+                env_copy = dict(os.environ)
+                env_copy.pop("GA_FILE_SECRET", None)
+                with unittest.mock.patch.dict(os.environ, env_copy, clear=True), \
+                     unittest.mock.patch.object(_files, "DATA_DIR", data_dir):
+                    result = _files._load_or_create_file_secret()
+
+            self.assertEqual(result, existing_key)
+            self.assertEqual(secret_path.read_text().strip(), existing_key)
+
+    # ── 2.1: concurrent initializer wins the race ────────────────────────────
+
+    def test_race_winner_key_reused_when_link_fails(self):
+        """When os.link raises FileExistsError the winner's key is returned and
+        no temp file is left behind."""
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmpdir:
+            data_dir = Path(tmpdir)
+            winner_key = "winner-secret-written-by-another-initializer"
+            secret_path = data_dir / "ga-file-secret"
+
+            real_os_link = os.link
+            link_calls = [0]
+
+            def fake_os_link(src, dst):
+                link_calls[0] += 1
+                # Simulate the race: another process creates the final file first.
+                fd = os.open(str(secret_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                os.write(fd, winner_key.encode())
+                os.close(fd)
+                raise FileExistsError(17, "File exists", dst)
+
+            with unittest.mock.patch.dict(os.environ, {}, clear=False):
+                env_copy = dict(os.environ)
+                env_copy.pop("GA_FILE_SECRET", None)
+                with unittest.mock.patch.dict(os.environ, env_copy, clear=True), \
+                     unittest.mock.patch.object(_files, "DATA_DIR", data_dir), \
+                     unittest.mock.patch("os.link", side_effect=fake_os_link):
+                    result = _files._load_or_create_file_secret()
+
+            self.assertEqual(result, winner_key)
+            # Temp file must have been cleaned up.
+            tmp_files = [p for p in data_dir.iterdir() if p.name.endswith(".tmp")]
+            self.assertEqual(tmp_files, [], f"temp files left behind: {tmp_files}")
+
+    # ── 2.2: key reuse across restarts ───────────────────────────────────────
+
+    def test_key_reused_on_subsequent_call(self):
+        """A second call with the same data directory returns the persisted key."""
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmpdir:
+            data_dir = Path(tmpdir)
+            first = self._call_without_env(data_dir)
+            second = self._call_without_env(data_dir)
+            self.assertEqual(first, second)
+
+    # ── 2.2: environment override ─────────────────────────────────────────────
+
+    def test_env_override_bypasses_persistence(self):
+        """GA_FILE_SECRET takes priority over all persistence logic."""
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmpdir:
+            data_dir = Path(tmpdir)
+            override = "env-override-secret-value-xyz"
+            with unittest.mock.patch.dict(os.environ, {"GA_FILE_SECRET": override}), \
+                 unittest.mock.patch.object(_files, "DATA_DIR", data_dir):
+                result = _files._load_or_create_file_secret()
+            self.assertEqual(result, override)
+            # No file should have been created.
+            self.assertFalse((data_dir / "ga-file-secret").exists())
+
+    # ── 2.2: process-local fallback when persistence fails ───────────────────
+
+    def test_process_local_fallback_returned_when_mkdir_fails(self):
+        """When DATA_DIR cannot be created the function returns a valid key
+        without raising, and logs the failure without the key value."""
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmpdir:
+            data_dir = Path(tmpdir) / "unwritable-dir"
+            logged_messages = []
+
+            class CapturingHandler(logging.Handler):
+                def emit(self, record):
+                    logged_messages.append(self.format(record))
+
+            handler = CapturingHandler()
+            files_logger = logging.getLogger(_files.__name__)
+            files_logger.addHandler(handler)
+            try:
+                with unittest.mock.patch.dict(os.environ, {}, clear=False):
+                    env_copy = dict(os.environ)
+                    env_copy.pop("GA_FILE_SECRET", None)
+                    with unittest.mock.patch.dict(os.environ, env_copy, clear=True), \
+                         unittest.mock.patch.object(_files, "DATA_DIR", data_dir), \
+                         unittest.mock.patch(
+                             "pathlib.Path.mkdir", side_effect=PermissionError("denied")
+                         ):
+                        result = _files._load_or_create_file_secret()
+            finally:
+                files_logger.removeHandler(handler)
+
+            # Must return a non-empty process-local key.
+            self.assertIsInstance(result, str)
+            self.assertTrue(result)
+            # Must have logged a warning.
+            self.assertTrue(
+                any("Could not persist" in m for m in logged_messages),
+                f"expected persistence warning, got: {logged_messages}",
+            )
+            # The log message must NOT contain the key value.
+            for msg in logged_messages:
+                self.assertNotIn(result, msg, "key value appeared in log message")
 
 
 if __name__ == "__main__":

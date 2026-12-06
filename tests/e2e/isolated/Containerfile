@@ -1,0 +1,8 @@
+FROM localhost/spec-ops:latest
+
+USER root
+COPY fake-acp.py /opt/ghostship-e2e/codex-acp
+RUN chmod 0755 /opt/ghostship-e2e/codex-acp \
+    && ln -sfn /opt/ghostship-e2e/codex-acp /usr/local/bin/codex-acp
+
+USER kirocrew

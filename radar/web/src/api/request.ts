@@ -4,6 +4,8 @@
 // network failed before any response arrived. A request that never finishes is
 // timed out, so a crew section cannot wait forever.
 
+import { signalSessionExpired } from "../auth/rememberedKey";
+
 export type RequestErrorKind =
   | "session-expired"
   | "transport-unreachable"
@@ -25,8 +27,14 @@ export class RequestError extends Error {
 /** ga-radar answers 502, 503 or 504 when it cannot get a result from the transport. */
 const TRANSPORT_UNREACHABLE_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
 
-/** ga-radar's own proxy timeout is 10 s; the browser gives up at the same point. */
+/** Default browser timeout for ordinary Radar API requests. */
 export const REQUEST_TIMEOUT_MS = 10_000;
+
+/** Mail-history proxy calls may take 15 s upstream; keep browser requests alive longer. */
+export const MAIL_HISTORY_TIMEOUT_MS = 20_000;
+
+/** Fleet mail activity reads every retained crew mailbox through Podman archives. */
+export const MAIL_ACTIVITY_TIMEOUT_MS = 35_000;
 
 /**
  * Owns the signal of one request: the caller's cancel, plus the timeout. Call
@@ -85,6 +93,7 @@ export class RequestGuard {
  */
 export async function readJsonResponse<T>(response: Response, guard?: RequestGuard): Promise<T> {
   if (response.type === "opaqueredirect" || response.redirected) {
+    signalSessionExpired();
     throw new RequestError("session-expired", "Session expired", null);
   }
   if (TRANSPORT_UNREACHABLE_STATUSES.has(response.status)) {
@@ -95,6 +104,7 @@ export async function readJsonResponse<T>(response: Response, guard?: RequestGua
   }
   const contentType = response.headers.get("content-type") ?? "";
   if (contentType.includes("text/html")) {
+    signalSessionExpired();
     throw new RequestError("session-expired", "Session expired", response.status);
   }
   if (!contentType.includes("application/json")) {

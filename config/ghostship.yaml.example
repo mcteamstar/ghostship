@@ -51,9 +51,12 @@ network:
     certfile: ""
     keyfile: ""
 
-  # Comma-separated list of CIDR blocks whose connections are trusted to supply
-  # an accurate X-Forwarded-For header for rate-limit key derivation. Leave
-  # empty (default) when the transport is not behind a proxy. Example:
+  # Comma-separated list of CIDR blocks for trusted immediate proxy peers.
+  # The installer passes this to Caddy Portal and Transport. Caddy uses trusted
+  # X-Forwarded-For / X-Forwarded-Proto from these peers; Transport also uses
+  # X-Forwarded-For for rate-limit and dashboard failed-key attribution.
+  # Configure only proxies that sanitize/append X-Forwarded-For and set
+  # X-Forwarded-Proto. Example:
   #   trusted_proxy_cidr: "10.0.0.0/8,172.16.0.0/12"
   trusted_proxy_cidr: ""
 

@@ -24,6 +24,7 @@ Dual-path import pattern (container flat layout vs. local dev package):
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import logging
 import re
 import secrets
@@ -38,11 +39,6 @@ try:
     import security as _security          # container: flat in /app
 except ModuleNotFoundError:
     from transport import security as _security  # local dev
-
-try:
-    from auth import _request_source      # container: flat in /app
-except ModuleNotFoundError:
-    from transport.auth import _request_source  # local dev
 
 
 # Keep the original logger name — operators grep "transport.server" and tests
@@ -182,6 +178,7 @@ class DashboardGate:
         port_range_size: int = 64,
         portal_domain: str = "",
         portal_tls_mode: str = "off",
+        trusted_proxy_networks: list | None = None,
     ) -> None:
         # Dashboard login is guarded by security.Throttle (brute-force
         # protection) and gs_session cookies are backed by
@@ -192,6 +189,7 @@ class DashboardGate:
         self._throttle = _security.Throttle(max_failures=5, window_secs=900)
         self._sessions = _security.SessionStore(lifetime_secs=session_ttl_secs)
         self._api_key = api_key
+        self._trusted_proxy_networks = tuple(trusted_proxy_networks or ())
         self._allowed_dashboard_hosts: set[str] = set()
         for candidate in (external_url, portal_domain):
             if not candidate:
@@ -232,6 +230,42 @@ class DashboardGate:
         # Guards all read-modify-write access to _port_crew, a mix of asyncio
         # and startup contexts.
         self._port_crew_lock = threading.Lock()
+
+    def _login_throttle_source(self, request: Request) -> str | None:
+        """Resolve the validated client identity for failed-key throttling."""
+        scope = request.scope
+        client = getattr(request, "client", None)
+        peer = getattr(client, "host", None) if client is not None else None
+        if peer is None:
+            scope_client = scope.get("client")
+            peer = scope_client[0] if isinstance(scope_client, (tuple, list)) and scope_client else None
+
+        portal_values = _scope_header_values(scope, "x-ghostship-client-ip")
+        if scope.get("_ga_transport_secret_validated") and portal_values:
+            if len(portal_values) != 1:
+                return peer
+            try:
+                return str(ipaddress.ip_address(portal_values[0].strip()))
+            except ValueError:
+                return peer
+
+        if peer is None:
+            return None
+        try:
+            peer_address = ipaddress.ip_address(peer)
+        except ValueError:
+            return peer
+        if not any(peer_address in network for network in self._trusted_proxy_networks):
+            return peer
+
+        forwarded_values = _scope_header_values(scope, "x-forwarded-for")
+        if len(forwarded_values) != 1:
+            return peer
+        forwarded = forwarded_values[0].split(",", 1)[0].strip()
+        try:
+            return str(ipaddress.ip_address(forwarded))
+        except ValueError:
+            return peer
 
     # ── Port registry ─────────────────────────────────────────────────────────
 
@@ -329,13 +363,10 @@ class DashboardGate:
             # No API key configured — dashboard login is only meaningful with one.
             return Response(status_code=401)
 
-        source = _request_source(request)
-        # The login throttle key must come from the actual ASGI connection IP
-        # (request.client.host), NOT X-Forwarded-For, which a client can spoof
-        # to evade or poison the brute-force lock (design D3).
-        # _request_source() prefers XFF and is retained only for audit context.
-        client = getattr(request, "client", None)
-        throttle_source = getattr(client, "host", None) if client is not None else None
+        # Portal identity is trusted only after the outer transport-secret gate
+        # validates its token. Other trusted proxies may provide a validated XFF
+        # client address; every other request falls back to its socket peer.
+        throttle_source = self._login_throttle_source(request)
         # Throttle brute-force attempts before touching the credential (avoids a
         # timing oracle on the reject path — see design D3).
         if self._throttle.is_locked(account="dashboard", source=throttle_source):
@@ -549,6 +580,10 @@ class DashboardGate:
   .err {{ color: #e07070; font-size: 0.85rem; margin-top: 0.8rem; display: none; }}
   .err.show {{ display: block; }}
   .err.shake {{ animation: shake 0.4s ease-in-out; }}
+  .retry {{ margin-top: 0.6rem; width: 100%; padding: 0.65rem;
+           background: #333; border: 1px solid #555; border-radius: 4px;
+           color: #e8e8e8; font-size: 0.95rem; cursor: pointer; }}
+  .status {{ color: #aaa; font-size: 0.85rem; text-align: center; }}
   @keyframes float {{
     0%   {{ transform: translateY(-6px); }}
     50%  {{ transform: translateY(6px); }}
@@ -587,13 +622,42 @@ class DashboardGate:
     <button type="submit">Sign in</button>
     <p class="err" id="err" role="alert">Invalid API key.</p>
   </form>
+  <p class="status" id="status" role="status" aria-live="polite"></p>
+  <button type="button" class="retry" id="retry" hidden>Retry sign in</button>
 </div>
 <script{nonce_attr}>
+  const STORAGE_KEY = 'gs_api_key';
   const f = document.getElementById('f');
   const err = document.getElementById('err');
   const key = document.getElementById('k');
   const toggle = document.getElementById('toggle');
   const csrfField = document.getElementById('csrf_token');
+  const status = document.getElementById('status');
+  const retry = document.getElementById('retry');
+  const submit = f.querySelector('button[type="submit"]');
+  let savedKey = null;
+  let busy = false;
+
+  function readSavedKey() {{
+    try {{ return localStorage.getItem(STORAGE_KEY); }} catch (_e) {{ return null; }}
+  }}
+
+  function saveKey(value) {{
+    try {{ localStorage.setItem(STORAGE_KEY, value); return true; }} catch (_e) {{ return false; }}
+  }}
+
+  function clearSavedKey() {{
+    try {{ localStorage.removeItem(STORAGE_KEY); }} catch (_e) {{}}
+  }}
+
+  function showFailure(message, retryable) {{
+    status.textContent = '';
+    err.textContent = message;
+    err.classList.add('show');
+    err.classList.add('shake');
+    f.hidden = false;
+    retry.hidden = !(retryable && !!savedKey);
+  }}
 
   // Cookie-echo CSRF (H-1 / TRN-272): read the gs_csrf cookie set by the
   // server on this GET and echo it in the hidden form field before submit.
@@ -615,26 +679,88 @@ class DashboardGate:
   // animation ends so adding it again restarts it.
   err.addEventListener('animationend', () => {{ err.classList.remove('shake'); }});
 
-  f.addEventListener('submit', async e => {{
-    e.preventDefault();
+  async function submitKey(apiKey, automatic) {{
+    if (busy) return;
+    busy = true;
+    submit.disabled = true;
+    retry.disabled = true;
+    err.classList.remove('show');
+    status.textContent = automatic ? 'Restoring your session…' : '';
+
     // Refresh the CSRF echo immediately before submit in case the cookie was
     // updated (e.g. page loaded, then navigated away and back without reload).
     const match = document.cookie.match(/(?:^|;\\s*)gs_csrf=([^;]+)/);
     if (match) {{ csrfField.value = decodeURIComponent(match[1]); }}
+    key.value = apiKey;
     const fd = new FormData(f);
-    const r = await fetch('/dashboard/login', {{method:'POST', body: fd}});
+    let r;
+    try {{
+      r = await fetch('/dashboard/login', {{method:'POST', body: fd}});
+    }} catch (_e) {{
+      busy = false;
+      submit.disabled = false;
+      retry.disabled = false;
+      showFailure(automatic
+        ? 'Sign-in could not reach the server. Your saved key was kept. Check your connection and retry.'
+        : 'Sign-in could not reach the server. Check your connection and retry.', automatic);
+      return;
+    }}
+
     if (r.ok) {{
+      // Persist only after a manual sign-in has been accepted. If browser storage
+      // is blocked, continue with the session without claiming it was remembered.
+      if (!automatic) {{
+        if (saveKey(apiKey)) savedKey = apiKey;
+      }}
       // Redirect to the server-sanitised next URL from the JSON response body,
       // not the raw submitted FormData field, so the open-redirect guard in
       // _validate_next_url() is always authoritative.
       let dest = '/';
       try {{ const data = await r.json(); dest = data.next || '/'; }} catch (_e) {{}}
       window.location.href = dest;
-    }} else {{
-      err.classList.add('show');
-      err.classList.add('shake');
+      return;
     }}
+
+    busy = false;
+    submit.disabled = false;
+    retry.disabled = false;
+    if (r.status === 401) {{
+      // A saved key is stale only when the site explicitly rejects that key.
+      if (automatic || (savedKey && apiKey === savedKey)) {{
+        clearSavedKey();
+        savedKey = null;
+      }}
+      if (automatic) key.value = '';
+      showFailure(automatic ? 'The saved API key was rejected. Sign in again.' : 'Invalid API key.', false);
+    }} else if (r.status === 429) {{
+      showFailure(automatic
+        ? 'Sign-in is rate limited. Your saved key was kept. Retry in a moment or enter a key manually.'
+        : 'Sign-in is rate limited. Please retry in a moment.', automatic);
+    }} else {{
+      showFailure(automatic
+        ? 'Sign-in could not be completed. Your saved key was kept. Please retry or enter a key manually.'
+        : 'Sign-in could not be completed. Please retry.', automatic);
+    }}
+  }}
+
+  f.addEventListener('submit', e => {{
+    e.preventDefault();
+    void submitKey(key.value, false);
   }});
+
+  retry.addEventListener('click', () => {{
+    if (!savedKey) return;
+    f.hidden = true;
+    err.classList.remove('show');
+    void submitKey(savedKey, true);
+  }});
+
+  savedKey = readSavedKey();
+  if (savedKey) {{
+    key.value = savedKey;
+    f.hidden = true;
+    void submitKey(savedKey, true);
+  }}
 </script>
 </body>
 </html>"""

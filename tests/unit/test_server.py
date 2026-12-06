@@ -751,6 +751,37 @@ class TestCrewUiProxyStripsAcceptEncoding(unittest.TestCase):
         self.assertIn("accept", forward_headers)
         self.assertIn("user-agent", forward_headers)
 
+    def test_portal_metadata_and_proof_stay_out_of_crew_requests(self):
+        """TRN-389: portal-owned metadata and the transport proof are stripped
+        before a request is forwarded to a crew gateway (HTTP and WS proxies)."""
+        _s = self._server()
+        incoming = {
+            "x-transport-token": "portal-secret",
+            "x-ghostship-client-ip": "198.51.100.23",
+            "x-ghostship-scheme": "https",
+            "x-portal-dashboard-host": "dashboard.example:64058",
+            "x-forwarded-for": "198.51.100.23, 10.0.0.2",
+            "x-forwarded-proto": "https",
+            "authorization": "Bearer operator-key",
+            "accept": "application/javascript",
+        }
+        forward_headers = {
+            k: v
+            for k, v in incoming.items()
+            if k.lower() not in _s._STRIPPED_CREW_PROXY_HEADERS
+        }
+        for stripped in (
+            "x-transport-token",
+            "x-ghostship-client-ip",
+            "x-ghostship-scheme",
+            "x-portal-dashboard-host",
+            "x-forwarded-for",
+            "x-forwarded-proto",
+            "authorization",
+        ):
+            self.assertNotIn(stripped, forward_headers)
+        self.assertIn("accept", forward_headers)
+
 
 class TestCrewApiProxyUnknownCrew(unittest.TestCase):
     """_handle_crew_api_proxy returns 404 when the crew_id is unknown.

@@ -113,7 +113,7 @@ in JavaScript.
 
 ### Requirement: Per-crew detail fetched from Radar's per-crew endpoints
 
-The SPA SHALL show a running crew's active tasks from its live agents request, `GET /api/crews/{crew_id}/agents`, and a stopped crew's active tasks from the crew's fleet-payload `agents` array, with no live request for a stopped crew. It SHALL render captain state from the `captain` field in the fleet payload. It SHALL NOT request scheduled jobs for any crew, and SHALL NOT request `/crews/{crew_id}/api/crons`. For stopped crews, it SHALL show registry task and captain state and explain that live schedule data is unavailable. Per-crew detail requests SHALL use Radar's same-origin `/api/crews/{crew_id}/` endpoints, which the portal routes to Radar.
+Radar SHALL use its same-origin per-crew endpoints through Portal. The inspector SHALL read Captain state from the fleet payload and SHALL NOT request scheduled jobs or the crew crons endpoint.
 
 #### Scenario: Expanding a crew row shows agent and captain state
 - **WHEN** the operator expands a crew row in the Radar UI
@@ -125,6 +125,14 @@ The SPA SHALL show a running crew's active tasks from its live agents request, `
 - **WHEN** the operator expands a stopped crew row
 - **THEN** task and captain state from the registry are shown (no gateway probe)
 - **THEN** a message indicates live schedule data is unavailable
+
+#### Scenario: Running detail uses live agents
+- **WHEN** the inspector opens for a running crew
+- **THEN** its active tasks come from GET /api/crews/{crew_id}/agents
+
+#### Scenario: Stopped detail uses registry data
+- **WHEN** the inspector opens for a stopped crew
+- **THEN** it shows task and Captain state from the fleet payload, explains that live schedule data is unavailable, and makes no live crew request
 
 ### Requirement: Link to per-crew KC dashboard
 
@@ -207,11 +215,11 @@ tasks, purple for captain/Raven, green glow for running status).
 - **THEN** the page has a deep space dark background with subtle nebula glow
 - **THEN** the header shows the 👻 ghost emoji with a pulsing purple/teal glow
 
-### Requirement: Radar is read-only in this change
+### Requirement: Radar limits fleet controls
 
-The Radar SPA SHALL NOT expose controls for launching, nuking, dispatching, or
-steering crews in this version. All interactions are GET requests only.
+Radar SHALL omit controls for launching, nuking, dispatching, and steering crews. Credential refresh SHALL follow the Radar UI spec.
 
 #### Scenario: No write actions available
-- **WHEN** the Radar page is loaded
-- **THEN** no form submission, dispatch button, or destructive action control is present
+- **WHEN** an operator opens Radar and selects a crew
+- **THEN** the UI offers no controls for launch, nuke, dispatch, or steer
+- **AND** an eligible crew can still offer Refresh auth through the documented same-origin POST

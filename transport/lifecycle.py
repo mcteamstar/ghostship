@@ -1405,13 +1405,15 @@ def _patch_crew_config(
     # kiro-cli runtime.
     if backend == "claude":
         agent_overrides["acp_backend"] = "claude"
-    # Codex's enforced permission route relies on KiroCrew's OS credential
-    # mask. It cannot run with the legacy unsandboxed defaults above.
-    # Require a working backend and refuse an unsandboxed fallback.
+    # Codex ACP's own bubblewrap sandbox cannot create a nested mount namespace
+    # inside rootless Podman. Use Codex's documented full-access mode and make
+    # the crew container the execution boundary. The spec-ops image applies the
+    # TRN-396 KiroCrew compatibility patch that permits Codex with sandbox=off;
+    # credentials in the crew home are therefore readable to that crew.
     elif backend == "codex":
         agent_overrides["acp_backend"] = "codex"
-        agent_overrides["sandbox"] = "auto"
-        agent_overrides["sandbox_allow_unsandboxed_exec"] = False
+        agent_overrides["sandbox"] = "off"
+        agent_overrides["sandbox_allow_unsandboxed_exec"] = True
     # KiroCrew consumes agent.model as its global fallback, below persona pins.
     # Always write auto when unset so reapplying config clears an earlier pin.
     agent_overrides["model"] = _resolve_backend_default_model(backend) or "auto"
@@ -1439,6 +1441,15 @@ def _patch_crew_config(
 
     full_overrides: dict[str, Any] = {
         "agent": agent_overrides,
+        # KiroCrew 0.14.0 changed MCP backend sharing from opt-in to on by
+        # default. Keep sharing off: crew sessions do not need one shared MCP
+        # process, and KiroCrew's separate sandbox for gateway backends cannot
+        # seal masked paths under rootless Podman. Leave Playwright direct too,
+        # so it runs inside the crew container without that gateway sandbox.
+        "mcp_gateway": {
+            "enabled": False,
+            "stub_overrides": {"playwright": False},
+        },
         "stt": {"enabled": False},
         "session": {
             "eager_spawn": False,

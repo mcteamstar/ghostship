@@ -6,7 +6,7 @@ bin/install.sh. All terminal I/O is dependency-injected so tests can
 supply canned answers without patching builtins.
 
 Functions:
-    interactive_setup(env, input_fn, print_fn) -> dict
+    interactive_setup(env, input_fn, print_fn, secret_fn, prompt_api_key) -> dict
     post_install_auth(env, ghostship_bin, input_fn, print_fn)
 
 CLI usage:
@@ -36,12 +36,15 @@ def interactive_setup(
     *,
     input_fn: Callable[[str], str] = input,
     print_fn: Callable[..., None] = print,
+    secret_fn: Callable[[str], str] | None = None,
+    prompt_api_key: bool = False,
 ) -> dict:
-    """Walk the operator through backend selection and non-secret config.
+    """Walk the operator through backend selection, optional hidden API-key
+    entry, and non-secret config.
 
     Returns a dict with the resolved values:
         ga_crew_agent, kiro_identity_provider, kiro_region,
-        openai_base_url, wrote_config (bool).
+        openai_base_url, api_key (str), wrote_config (bool).
     """
     print_fn("=== Ghostship Interactive Setup ===")
 
@@ -107,7 +110,7 @@ def interactive_setup(
         )
         print_fn("  Codex: you'll be offered a login after the transport starts.")
 
-    # 4. Write config/ghostship.yaml.
+    # 4. Write config/ghostship.yaml (non-secret; the API key is never written).
     wrote_config = _write_config(
         ghostship_dir=ghostship_dir,
         ga_crew_agent=ga_crew_agent,
@@ -118,11 +121,31 @@ def interactive_setup(
         print_fn=print_fn,
     )
 
+    # Optional hidden API-key entry (non-echoing; blank keeps existing key).
+    api_key = ""
+    if prompt_api_key:
+        import getpass
+
+        fn = secret_fn or _hidden_secret
+        print_fn("")
+        print_fn("MCP API key (optional, hidden entry):")
+        print_fn("  Blank = skip — the key can later come from the config file or --api-key-stdin.")
+        try:
+            api_key = (fn("API key (hidden): ") or "").strip()
+        except getpass.GetPassWarning:
+            print_fn(
+                "  This terminal cannot hide typed input; key skipped. "
+                "Pipe it with --api-key-stdin instead."
+            )
+        if api_key:
+            print_fn("  ✓ API key received (not echoed — kept out of the process list).")
+
     return {
         "ga_crew_agent": ga_crew_agent,
         "kiro_identity_provider": kiro_identity_provider,
         "kiro_region": kiro_region,
         "openai_base_url": openai_base_url,
+        "api_key": api_key,
         "wrote_config": wrote_config,
     }
 
@@ -262,6 +285,23 @@ def post_install_auth(
 # Helpers
 # ---------------------------------------------------------------------------
 
+def _hidden_secret(prompt: str) -> str:
+    """Read a secret without echoing (tty via getpass). Blank on EOF/failure."""
+    import getpass
+    import warnings
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            return getpass.getpass(prompt).strip()
+    except getpass.GetPassWarning:
+        raise
+    except (EOFError, KeyboardInterrupt):
+        return ""
+    except Exception:
+        return ""
+
+
 def _prompt(
     prompt: str,
     default: str,
@@ -301,11 +341,15 @@ def main() -> None:
     env = {**os.environ, "GHOSTSHIP_DIR": args.ghostship_dir}
 
     if args.mode == "setup":
-        result = interactive_setup(env)
-        # Emit resolved values as shell-safe KEY=value for eval in install.sh
+        # This legacy helper emits shell assignments, so it cannot safely
+        # hand an API key to a caller. The installer prompts in-process.
+        result = interactive_setup(env, prompt_api_key=False)
+        # Emit resolved values as shell-safe KEY=value for eval in install.sh.
+        # api_key is deliberately excluded — it is a secret.
         for key, val in result.items():
-            if key != "wrote_config":
-                print(f"{key.upper()}={val}")
+            if key in ("wrote_config", "api_key"):
+                continue
+            print(f"{key.upper()}={val}")
 
     elif args.mode == "post-auth":
         ghostship_bin = str(Path(args.ghostship_dir) / "ghostship")

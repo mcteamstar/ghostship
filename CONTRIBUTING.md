@@ -1,6 +1,6 @@
 # Contributing to Ghostship
 
-Before contributing, read [CONTRIBUTING.md](CONTRIBUTING.md) — it explains how
+Before contributing, read [README.md](README.md) — it explains how
 ghostship is meant to be consumed and when a fork is the right answer rather
 than a PR upstream. Most customisation work belongs in your own fork, not here.
 
@@ -46,10 +46,10 @@ To run the integration checks with the same Python dependencies used by CI:
     scripts/run.sh --integration
 
 The integration category runs the six shell install checks, then
-test_profile_launch_flow.py and test_on_demand_recovery.py with pytest. Those
-Python suites use fake Podman clients, so this category does not require a
-running Podman service. The runner reports either Python suite as a failure and
-continues to run the other suite.
+test_profile_launch_flow.py, test_on_demand_recovery.py, and
+test_crew_gateway_client.py with pytest. The Python suites use test doubles and
+local fixtures, so this category does not require a running Podman service.
+The runner reports failures and continues through the remaining suites.
 
 The crew-image checks and the fresh install/start smoke test require Podman.
 They are part of the release verification workflow described in RELEASING.md.

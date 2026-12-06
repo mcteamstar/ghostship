@@ -585,6 +585,8 @@ class TestHandler(unittest.TestCase):
 class TestInternalRouteAuth(unittest.TestCase):
     """The internal path dispatches on the transport secret, with no bearer key."""
 
+    endpoint = "mail-subjects"
+
     def _app(self):
         from transport.auth import BearerAuthMiddleware, TransportSecretMiddleware
         from starlette.responses import JSONResponse
@@ -598,7 +600,7 @@ class TestInternalRouteAuth(unittest.TestCase):
         bearer = BearerAuthMiddleware(
             _inner,
             api_key="operator-key",
-            public_routes={("GET", "/internal/crews/*/mail-subjects"): _handler},
+            public_routes={("GET", f"/internal/crews/*/{self.endpoint}"): _handler},
         )
         return TransportSecretMiddleware(bearer, transport_secret="portal-secret")
 
@@ -606,7 +608,7 @@ class TestInternalRouteAuth(unittest.TestCase):
         scope = {
             "type": "http",
             "method": "GET",
-            "path": "/internal/crews/alpha/mail-subjects",
+            "path": f"/internal/crews/alpha/{self.endpoint}",
             "query_string": b"",
             "headers": headers,
         }
@@ -643,5 +645,191 @@ class TestInternalRouteAuth(unittest.TestCase):
         self.assertEqual(json.loads(body), {"mailboxes": {}})
 
 
+class TestInternalHistoryRouteAuth(TestInternalRouteAuth):
+    endpoint = "mail-history"
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_history_caps_retained_deliveries_and_exposes_only_metadata():
+    header = (
+        b"From: Raven <raven@localhost>\n"
+        b"To: forged@localhost\n"
+        b"Date: Sat, 28 Nov 2026 03:00:00 +0000\n"
+        b"Subject: Review ready\n\nprivate body"
+    )
+    podman = _Podman(archives={"/var/mail/ghost": _maildir_tar("ghost", {
+        f"new/{1700000000 + index}.1.delivery.host": header for index in range(51)
+    })})
+
+    history = ms.read_crew_mail_history(podman, "crew-alpha")
+    assert history["capped"] is True
+    assert history["mailboxes"]["ghost"] == [{
+        "subject": "Review ready",
+        "sender": "raven@localhost",
+        "timestamp": "2026-11-28T03:00:00+00:00",
+    }] * 50
+    assert history["mailboxes"]["captain"] == []
+    assert all(call[0] != "container_exec_checked" for call in podman.calls)
+
+
+def test_history_keeps_delivery_with_missing_or_malformed_headers():
+    podman = _Podman(archives={"/var/mail/ghost": _maildir_tar("ghost", {
+        "cur/1700000000.1.delivery.host": b"Date: invalid\nFrom: <>\n\nbody"
+    })})
+    history = ms.read_crew_mail_history(podman, "crew-alpha")
+    assert history["mailboxes"]["ghost"] == [{
+        "subject": None, "sender": None, "timestamp": None,
+    }]
+    assert history["capped"] is False
+
+
+# ── bounded archive reader (TRN-378) ────────────────────────────────────────
+
+class _CountingArchive:
+    """Records how many chunks were consumed; can fail partway through the stream."""
+
+    def __init__(self, data: bytes, chunk_size: int = 16, fail_after: int | None = None) -> None:
+        self._data = data
+        self._chunk_size = chunk_size
+        self._fail_after = fail_after
+        self.chunks_consumed = 0
+        self.closed = False
+
+    def iter_bytes(self, chunk_size: int = 65536):
+        offset = 0
+        while offset < len(self._data):
+            if self._fail_after is not None and self.chunks_consumed >= self._fail_after:
+                raise RuntimeError("stream blew up")
+            offset += self._chunk_size
+            self.chunks_consumed += 1
+            yield self._data[offset - self._chunk_size:offset]
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _CountingPodman:
+    """Minimal podman surface whose archive responses are _CountingArchive."""
+
+    def __init__(self, archives: dict, errors=None):
+        self.archives = archives
+        self.errors = errors or {}
+
+    def container_archive_get(self, name, path):
+        if path in self.errors:
+            raise self.errors[path]
+        if path in self.archives:
+            return self.archives[path]
+        raise ArchivePathNotFound(f"Podman archive GET failed with HTTP 404: {path}")
+
+
+class TestBoundedArchiveReader(unittest.TestCase):
+    def test_limit_is_sixty_four_mib(self):
+        self.assertEqual(ms._ARCHIVE_READ_LIMIT, 64 * 1024 * 1024)
+        self.assertEqual(ms._ARCHIVE_SPOOL_THRESHOLD, 8 * 1024 * 1024)
+
+    def test_reads_archive_within_limit_and_closes_response(self):
+        data = b"x" * 100
+        archive = _CountingArchive(data, chunk_size=16)
+        podman = _CountingPodman({"/var/mail/ghost": archive})
+        spool = ms._bounded_archive_read(podman, "crew", "/var/mail/ghost")
+        try:
+            self.assertEqual(spool.read(), data)
+            self.assertTrue(archive.closed)
+        finally:
+            spool.close()
+
+    def test_accepts_archive_at_exact_limit(self):
+        limit = 64
+        data = b"y" * limit
+        archive = _CountingArchive(data, chunk_size=16)
+        podman = _CountingPodman({"/var/mail/ghost": archive})
+        with patch.object(ms, "_ARCHIVE_READ_LIMIT", limit):
+            spool = ms._bounded_archive_read(podman, "crew", "/var/mail/ghost")
+            try:
+                self.assertEqual(spool.read(), data)
+                self.assertTrue(archive.closed)
+            finally:
+                spool.close()
+
+    def test_overflow_stops_reading_closes_response_and_raises(self):
+        limit = 64
+        data = b"z" * (limit * 2)
+        archive = _CountingArchive(data, chunk_size=16)
+        podman = _CountingPodman({"/var/mail/ghost": archive})
+        with patch.object(ms, "_ARCHIVE_READ_LIMIT", limit):
+            with self.assertRaises(ms.MailboxArchiveUnavailable) as ctx:
+                ms._bounded_archive_read(podman, "crew", "/var/mail/ghost")
+            self.assertIn("limit", str(ctx.exception))
+            self.assertTrue(archive.closed)
+            # 4 chunks of 16 bytes exactly fill the limit; the 5th trips it.
+            self.assertEqual(archive.chunks_consumed, 5)
+
+    def test_stream_error_is_unavailable_and_closes_response(self):
+        data = b"w" * 100
+        archive = _CountingArchive(data, chunk_size=16, fail_after=3)
+        podman = _CountingPodman({"/var/mail/ghost": archive})
+        with self.assertRaises(ms.MailSubjectsUnavailable) as ctx:
+            ms._bounded_archive_read(podman, "crew", "/var/mail/ghost")
+        self.assertIn("/var/mail/ghost", str(ctx.exception))
+        self.assertTrue(archive.closed)
+
+    def test_spool_and_response_are_closed_on_parse_error(self):
+        # A corrupt tar must release the spool and close the response.
+        data = b"not a tar at all"
+        archive = _CountingArchive(data, chunk_size=4)
+        podman = _CountingPodman({"/var/mail/ghost": archive})
+        seen = {}
+        original = ms.subjects_from_archive
+
+        def spy(fileobj):
+            seen["spool"] = fileobj
+            return original(fileobj)
+
+        with patch.object(ms, "subjects_from_archive", spy):
+            with self.assertRaises(ms.MailSubjectsUnavailable):
+                ms._read_archive_mailbox(podman, "crew", "ghost")
+        self.assertTrue(archive.closed)
+        self.assertTrue(seen["spool"].closed)
+
+    def test_spool_and_response_are_closed_on_stream_error(self):
+        data = b"w" * 100
+        archive = _CountingArchive(data, chunk_size=16, fail_after=3)
+        podman = _CountingPodman({"/var/mail/ghost": archive})
+        with self.assertRaises(ms.MailSubjectsUnavailable):
+            ms._read_archive_mailbox(podman, "crew", "ghost")
+        self.assertTrue(archive.closed)
+
+
+class TestBoundedReadersCallers(unittest.TestCase):
+    def test_subjects_read_succeeds_at_exact_limit(self):
+        tar = _maildir_tar("ghost", {"new/1.1.a.host": _msg("within limit")})
+        limit = 10 * 1024 * 1024  # far above a small tar but exercises the bound path
+        with patch.object(ms, "_ARCHIVE_READ_LIMIT", limit):
+            podman = _Podman(archives={"/var/mail/ghost": tar})
+            result = ms._read_archive_mailbox(podman, "crew", "ghost")
+        self.assertEqual(result, ["within limit"])
+
+    def test_subjects_read_over_limit_is_unavailable(self):
+        tar = _maildir_tar("ghost", {"new/1.1.a.host": _msg("over limit")})
+        with patch.object(ms, "_ARCHIVE_READ_LIMIT", 1):
+            podman = _Podman(archives={"/var/mail/ghost": tar})
+            with self.assertRaises(ms.MailboxArchiveUnavailable):
+                ms._read_archive_mailbox(podman, "crew", "ghost")
+
+    def test_history_read_over_limit_is_unavailable(self):
+        tar = _maildir_tar("ghost", {"new/1.1.a.host": _msg("over limit")})
+        with patch.object(ms, "_ARCHIVE_READ_LIMIT", 1):
+            podman = _Podman(archives={"/var/mail/ghost": tar})
+            with self.assertRaises(ms.MailboxArchiveUnavailable):
+                ms._history_archive(podman, "crew", "ghost")
+
+    def test_read_stopped_crew_fails_whole_request_on_oversize(self):
+        tar = _maildir_tar("ghost", {"new/1.1.a.host": _msg("over limit")})
+        with patch.object(ms, "_ARCHIVE_READ_LIMIT", 1):
+            podman = _Podman(archives={"/var/mail/ghost": tar})
+            with self.assertRaises(ms.MailSubjectsUnavailable):
+                ms.read_crew_mail_subjects(podman, "gs-alpha", running=False)

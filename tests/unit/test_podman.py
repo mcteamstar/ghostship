@@ -148,6 +148,11 @@ class TestContainerExecStdin(unittest.TestCase):
                 stdin_data=b"data",
             )
         self.assertIn("hello", result)
+        # 1.2: stdin delivery — sendall must have been called with the stdin bytes.
+        sendall_args = [c[0][0] for c in fake_sock.sendall.call_args_list]
+        self.assertIn(b"data", sendall_args, "stdin_data was not delivered via sendall")
+        # 1.2: cleanup — socket must be closed on successful completion.
+        fake_sock.close.assert_called()
 
     def test_exec_stdin_nonzero_exit_raises(self):
         """exec_stdin: non-zero exit code raises RuntimeError."""
@@ -183,6 +188,226 @@ class TestContainerExecStdin(unittest.TestCase):
                     stdin_data=b"",
                 )
         self.assertIn("1", str(ctx.exception))
+        # 1.2: cleanup — socket must be closed even after a non-zero exit.
+        fake_sock.close.assert_called()
+
+
+# ── TestExecStdinDeadline ─────────────────────────────────────────────────────
+
+class TestExecStdinDeadline(unittest.TestCase):
+    """container_exec_stdin: bounded deadline, cleanup, and sanitized error messages.
+
+    Covers TRN-390 task 1.1: stalls during connect, upgrade read, stdin write,
+    and output read must close the socket and report a sanitized timeout without
+    exposing stdin_data content.  A write timeout must surface before the
+    existing generic OSError handler can swallow it.
+    """
+
+    def _make_client(self):
+        try:
+            from podman import PodmanClient
+        except ModuleNotFoundError:
+            from transport.podman import PodmanClient
+        pc = PodmanClient.__new__(PodmanClient)
+        pc._sock_path = "/fake.sock"
+        pc._c = MagicMock()
+        return pc
+
+    def _header_sock(self):
+        """Return a fake socket that delivers a complete 101 header on the first recv,
+        then raises socket.timeout on the first output read (simulates output stall)."""
+        import socket as _socket
+        header = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: tcp\r\n\r\n"
+        recv_calls = [0]
+
+        def fake_recv(size):
+            recv_calls[0] += 1
+            if recv_calls[0] == 1:
+                return header
+            raise _socket.timeout("timed out")
+
+        fake_sock = MagicMock()
+        fake_sock.recv = MagicMock(side_effect=fake_recv)
+        fake_sock.sendall = MagicMock()
+        fake_sock.connect = MagicMock()
+        fake_sock.settimeout = MagicMock()
+        fake_sock.shutdown = MagicMock()
+        fake_sock.close = MagicMock()
+        return fake_sock
+
+    # ── connect stall ─────────────────────────────────────────────────────────
+
+    def test_connect_stall_reports_timeout_and_closes_socket(self):
+        """A socket.timeout during connect raises a sanitized RuntimeError and closes the socket."""
+        import socket as _socket
+        pc = self._make_client()
+        pc._req = MagicMock(return_value={"Id": "exec-stall-connect"})
+
+        fake_sock = MagicMock()
+        fake_sock.connect = MagicMock(side_effect=_socket.timeout("timed out on connect"))
+        fake_sock.settimeout = MagicMock()
+        fake_sock.close = MagicMock()
+
+        with patch("socket.socket", return_value=fake_sock):
+            with self.assertRaises(RuntimeError) as ctx:
+                pc.container_exec_stdin(
+                    container="gs-test",
+                    cmd=["cat"],
+                    stdin_data=b"secret data must not appear",
+                )
+        self.assertIn("timed out", str(ctx.exception).lower())
+        # Sanitized: stdin content must not appear in the error message.
+        self.assertNotIn("secret data must not appear", str(ctx.exception))
+        # Socket must be closed even when connect itself fails.
+        fake_sock.close.assert_called()
+
+    # ── upgrade read stall ────────────────────────────────────────────────────
+
+    def test_upgrade_read_stall_reports_timeout_and_closes_socket(self):
+        """A stall during upgrade header read raises a timeout error and closes the socket."""
+        import socket as _socket
+        pc = self._make_client()
+        pc._req = MagicMock(return_value={"Id": "exec-stall-upgrade"})
+
+        header_partial = b"HTTP/1.1 101 Switching"  # no \r\n\r\n yet
+        recv_calls = [0]
+
+        def fake_recv(size):
+            recv_calls[0] += 1
+            if recv_calls[0] == 1:
+                return header_partial
+            raise _socket.timeout("timed out")
+
+        fake_sock = MagicMock()
+        fake_sock.recv = MagicMock(side_effect=fake_recv)
+        fake_sock.sendall = MagicMock()
+        fake_sock.connect = MagicMock()
+        fake_sock.settimeout = MagicMock()
+        fake_sock.shutdown = MagicMock()
+        fake_sock.close = MagicMock()
+
+        with patch("socket.socket", return_value=fake_sock):
+            with self.assertRaises(RuntimeError) as ctx:
+                pc.container_exec_stdin(
+                    container="gs-test",
+                    cmd=["cat"],
+                    stdin_data=b"secret input that must not appear",
+                )
+        # Must mention timeout in the error.
+        self.assertIn("timed out", str(ctx.exception).lower())
+        # Must NOT contain stdin data in the error message.
+        self.assertNotIn("secret input that must not appear", str(ctx.exception))
+        # Socket must be closed.
+        fake_sock.close.assert_called()
+
+    # ── stdin write timeout surfaces before OSError handler ───────────────────
+
+    def test_stdin_write_timeout_bypasses_generic_oserror_handler(self):
+        """A socket.timeout during stdin write raises RuntimeError (not silently swallowed).
+
+        socket.timeout is a subclass of OSError; a plain 'except OSError: pass'
+        would swallow it.  The new code catches socket.timeout before the generic
+        handler so the caller always sees the timeout.
+        """
+        import socket as _socket
+        pc = self._make_client()
+        pc._req = MagicMock(return_value={"Id": "exec-stall-write"})
+
+        header = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: tcp\r\n\r\n"
+        recv_calls = [0]
+
+        def fake_recv(size):
+            recv_calls[0] += 1
+            if recv_calls[0] == 1:
+                return header
+            return b""
+
+        # sendall: first call sends the upgrade request (ok), second sends stdin (timeout).
+        sendall_calls = [0]
+
+        def fake_sendall(data):
+            sendall_calls[0] += 1
+            if sendall_calls[0] == 2:
+                raise _socket.timeout("timed out on stdin write")
+
+        fake_sock = MagicMock()
+        fake_sock.recv = MagicMock(side_effect=fake_recv)
+        fake_sock.sendall = MagicMock(side_effect=fake_sendall)
+        fake_sock.connect = MagicMock()
+        fake_sock.settimeout = MagicMock()
+        fake_sock.shutdown = MagicMock()
+        fake_sock.close = MagicMock()
+
+        with patch("socket.socket", return_value=fake_sock):
+            with self.assertRaises(RuntimeError) as ctx:
+                pc.container_exec_stdin(
+                    container="gs-test",
+                    cmd=["cat"],
+                    stdin_data=b"classified stdin",
+                )
+        self.assertIn("timed out", str(ctx.exception).lower())
+        # Sanitized: stdin content must not appear in the error message.
+        self.assertNotIn("classified stdin", str(ctx.exception))
+        fake_sock.close.assert_called()
+
+    # ── output read stall ─────────────────────────────────────────────────────
+
+    def test_output_read_stall_reports_timeout_and_closes_socket(self):
+        """A stall during output read raises a timeout error and closes the socket."""
+        import socket as _socket
+        pc = self._make_client()
+        pc._req = MagicMock(return_value={"Id": "exec-stall-out"})
+
+        fake_sock = self._header_sock()  # times out on second recv (first output read)
+
+        with patch("socket.socket", return_value=fake_sock):
+            with self.assertRaises(RuntimeError) as ctx:
+                pc.container_exec_stdin(
+                    container="gs-test",
+                    cmd=["cat"],
+                    stdin_data=b"",
+                )
+        self.assertIn("timed out", str(ctx.exception).lower())
+        fake_sock.close.assert_called()
+
+    # ── settimeout called before every blocking phase ─────────────────────────
+
+    def test_settimeout_called_before_each_phase(self):
+        """settimeout is invoked at least once per blocking phase: connect, upgrade
+        send, header recv loop, stdin write, and output recv loop."""
+        import struct
+        pc = self._make_client()
+        pc._req = MagicMock(return_value={"Id": "exec-timeout-phases"})
+
+        header = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: tcp\r\n\r\n"
+        frame = b"\x01\x00\x00\x00" + struct.pack(">I", 5) + b"hello"
+        recv_calls = [0]
+
+        def fake_recv(size):
+            recv_calls[0] += 1
+            if recv_calls[0] == 1:
+                return header
+            elif recv_calls[0] == 2:
+                return frame
+            return b""
+
+        fake_sock = MagicMock()
+        fake_sock.recv = MagicMock(side_effect=fake_recv)
+        fake_sock.settimeout = MagicMock()
+
+        inspect_resp = _response(200, b'{"ExitCode": 0}', {"ExitCode": 0})
+        pc._c.get.return_value = inspect_resp
+
+        with patch("socket.socket", return_value=fake_sock):
+            pc.container_exec_stdin(container="gs-test", cmd=["cat"], stdin_data=b"x")
+
+        # Expect at least 5 settimeout calls: connect, upgrade send, header
+        # recv loop (≥1), stdin write, output recv loop (≥1).
+        self.assertGreaterEqual(fake_sock.settimeout.call_count, 5)
+        # Every timeout value passed must be positive (deadline has not expired).
+        for call_args in fake_sock.settimeout.call_args_list:
+            timeout_val = call_args[0][0]
+            self.assertGreater(timeout_val, 0, "settimeout called with non-positive value")
 
 
 # ── TestContainerArchive ──────────────────────────────────────────────────────

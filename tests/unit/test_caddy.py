@@ -18,6 +18,7 @@ tearDown for every test class that mutates it to prevent cross-test leakage.
 from __future__ import annotations
 
 import unittest
+import ipaddress
 from unittest.mock import MagicMock, call, patch
 
 import transport.caddy
@@ -134,8 +135,25 @@ class TestCaddyPortalRegisterCrew(unittest.TestCase):
         return mock_put.call_args[1]["json"]
 
     def _get_http_catch_all_route(self, body):
-        """Return routes[1] — the HTTP catch-all route."""
-        return body["routes"][1]
+        """Return the HTTP catch-all route."""
+        for route in body["routes"]:
+            is_websocket = any(
+                "Connection" in matcher.get("header", {})
+                for matcher in route.get("match", [])
+            )
+            if is_websocket:
+                continue
+            for handler in route.get("handle", []):
+                if handler.get("handler") == "reverse_proxy" and "rewrite" in handler:
+                    if "/ui" in handler["rewrite"].get("uri", ""):
+                        return route
+        raise AssertionError("HTTP catch-all route not found")
+
+    def _get_ws_route(self, body):
+        for route in body["routes"]:
+            if any("Connection" in matcher.get("header", {}) for matcher in route.get("match", [])):
+                return route
+        raise AssertionError("WebSocket route not found")
 
     def _get_crew_proxy_handler(self, body):
         """Return the reverse proxy handler from routes[1]."""
@@ -203,7 +221,7 @@ class TestCaddyPortalRegisterCrew(unittest.TestCase):
         portal = self._make_portal(api_key="secret")
         mock_put = self._call_register(portal, crew_id="abc", port=8765)
         body = self._get_put_body(mock_put)
-        websocket_proxy = body["routes"][0]["handle"][0]
+        websocket_proxy = self._get_ws_route(body)["handle"][0]
         token_header = websocket_proxy["headers"]["request"]["set"]["X-Transport-Token"]
         self.assertEqual(token_header, ["{file./run/secrets/ga-transport-secret}"])
 
@@ -211,9 +229,32 @@ class TestCaddyPortalRegisterCrew(unittest.TestCase):
         portal = self._make_portal(api_key="secret")
         mock_put = self._call_register(portal, crew_id="abc", port=8765)
         body = self._get_put_body(mock_put)
-        headers = body["routes"][0]["handle"][0]["headers"]["request"]["set"]
+        headers = self._get_ws_route(body)["handle"][0]["headers"]["request"]["set"]
         self.assertEqual(headers["X-Portal-Dashboard-Host"], ["{http.request.hostport}"])
         self.assertNotIn("X-Portal-Dashboard-Proto", headers)
+
+    def test_crew_proxy_overwrites_client_identity_and_scheme(self):
+        """TRN-389: the runtime dashboard route overwrites the observed client
+        address and scheme alongside the portal proof, on both the HTTP and
+        WebSocket handlers."""
+        portal = self._make_portal(api_key="secret")
+        mock_put = self._call_register(portal, crew_id="abc", port=8765)
+        body = self._get_put_body(mock_put)
+        handlers = (
+            self._get_crew_proxy_handler(body),
+            self._get_ws_route(body)["handle"][0],
+        )
+        for handler in handlers:
+            headers = handler["headers"]["request"]["set"]
+            self.assertEqual(
+                headers["X-Transport-Token"], ["{file./run/secrets/ga-transport-secret}"]
+            )
+            self.assertEqual(
+                headers["X-Ghostship-Client-IP"], ["{http.vars.ga_portal_client_ip}"]
+            )
+            self.assertEqual(
+                headers["X-Ghostship-Scheme"], ["{http.vars.ga_portal_scheme}"]
+            )
 
     # 4.9
     def test_ws_route_before_http_route(self):
@@ -221,17 +262,38 @@ class TestCaddyPortalRegisterCrew(unittest.TestCase):
         mock_put = self._call_register(portal, crew_id="abc", port=8765)
         body = self._get_put_body(mock_put)
         routes = body["routes"]
-        # routes[0] must match on Connection: Upgrade (WebSocket route)
-        ws_route = routes[0]
+        # The WebSocket route must match on Connection: Upgrade and precede
+        # the HTTP catch-all; nonterminal metadata routes run before both.
+        ws_route = self._get_ws_route(body)
+        http_route = self._get_http_catch_all_route(body)
         match_headers = [m.get("header", {}) for m in ws_route.get("match", [])]
         connection_upgrade = any("Connection" in h for h in match_headers)
-        self.assertTrue(connection_upgrade, "routes[0] should match on Connection: Upgrade")
-        # routes[1] must NOT have such a match
-        http_route = routes[1]
-        if "match" in http_route:
-            http_match_headers = [m.get("header", {}) for m in http_route.get("match", [])]
-            has_upgrade = any("Connection" in h for h in http_match_headers)
-            self.assertFalse(has_upgrade, "routes[1] should not match on Connection: Upgrade")
+        self.assertTrue(connection_upgrade, "WebSocket route should match on Connection: Upgrade")
+        self.assertLess(routes.index(ws_route), routes.index(http_route))
+        http_match_headers = [m.get("header", {}) for m in http_route.get("match", [])]
+        self.assertFalse(any("Connection" in h for h in http_match_headers))
+
+    def test_trusted_proxy_settings_cover_dynamic_dashboard_server(self):
+        networks = [ipaddress.ip_network("192.0.2.0/24")]
+        portal = CaddyPortal(
+            port=5476,
+            api_key="",
+            port_range_start=9000,
+            port_range_size=10,
+            trusted_proxy_networks=networks,
+        )
+        body = self._get_put_body(self._call_register(portal))
+        self.assertEqual(
+            body["trusted_proxies"],
+            {"source": "static", "ranges": ["192.0.2.0/24"]},
+        )
+        self.assertEqual(body["client_ip_headers"], ["X-Forwarded-For"])
+        self.assertEqual(body["trusted_proxies_strict"], 1)
+        self.assertEqual(
+            body["routes"][1]["match"],
+            [{"remote_ip": {"ranges": ["192.0.2.0/24"]}}],
+        )
+        self.assertEqual(body["routes"][1]["@id"], "crew-abc-metadata-trusted-proxy")
 
     # 4.10
     def test_forward_auth_present_when_api_key_set(self):

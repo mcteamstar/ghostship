@@ -12,50 +12,51 @@ components:
       - {kind: manual, path: bin/lib/install_main.py, term: KC_BASE_IMAGE}
     source: {type: github_release, repository: kirodotdev/KiroCrew}
     version_policy: Immutable GHCR digest pin. GitHub release tags are candidates only; correlate each release with the published image digest before an upgrade.
-    compatibility: {status: supported, evidence: TRN-363}
-    review: {owner: Ghostship maintainers, last_reviewed: 2026-11-22, outcome: image-schema-and-runtime-verified-with-limits, next_review: 2026-12-22, evidence: TRN-363}
-    notes: Stable KiroCrew v0.13.1 pinned to index sha256:080c81417fd67d03ca28fdd983cb309efbcea8ee618adaeeb75a2ed96bcf58d1 (amd64 sha256:a6b29dacc90f862c7f81cf1065d36f413f586609f479a1f42fad278de5754861; arm64 sha256:2a6477e5acbbf1d411a2128264bbb9d47f9811c6d66840195a187fa954fb7d3d). Revision e9178c0; bundled Kiro CLI 2.27.1. Both architecture DBs have migrations 0-10, eight tables and two indexes matching the seed; admission builds were inspected for both architectures. Live E2E passed 35 tests with 4 expected skips; a fresh-crew Codex dispatch, stop/wake, and follow-up task also passed. The interactive Kiro device-auth cycle was not run. Ghostship provisions no KiroCrew apps; operators who install apps must trust their local owner-token capability.
+    compatibility: {status: unknown, evidence: TRN-396}
+    review: {owner: Ghostship maintainers, last_reviewed: 2026-12-06, outcome: v0-14-2-image-schema-and-patched-codex-corsair-smoke-verified, next_review: 2027-01-05, evidence: TRN-396}
+    notes: >-
+      Stable KiroCrew v0.14.2 pinned to index sha256:7ba965385c0d7b060b3d9342ca3265911a9f9f9a24d5e71361122bfeb7ccdc6a (amd64 sha256:a43d6002d820e5386ed8362bdd0887033d227f8d4eacfeb57503df4591ce3de8; arm64 sha256:8a188cdfdef8e490257cb371456e345cf92af82fa4008810a9fd93d35c94a78f). Revision 1fc2f30; bundled Kiro CLI 2.37.1. Both architecture databases initialize with migrations 0-10, eight tables, and two indexes matching the seed. Relevant 0.14.2 fixes include reloading ACP MCP configuration when prompts are sent, retrying failed MCP server starts, gateway restart/session continuity, shared-crew task limits, and a DOMPurify security update. The upstream scratch-root path seal is byte-for-byte unchanged from 0.14.1 and fails with EACCES under rootless Podman with SELinux enforcing; retain Ghostship's descriptor-based scratch and signing-key seals. The candidate image and patched sandbox integration pass; the disposable candidate home database is readable by the 0.14.1 CLI. Corsair transport health and a fresh authenticated Codex shell/write smoke passed on 2026-12-06. Carrier was not deployed; broader fleet compatibility remains unverified. Ghostship explicitly disables MCP backend sharing and keeps Playwright direct; Academy agent MCP declarations remain selected per persona. Ghostship provisions no KiroCrew apps; operators who install apps must trust their local owner-token capability.
   - id: kiro-cli
     name: Kiro CLI bundled in KiroCrew
     category: derived component
     declarations: [{kind: derived, path: crews/_base/admission/Containerfile, parents: [kirocrew-image]}]
     source: {type: derived, parent: kirocrew-image}
     version_policy: Inherited from the pinned KiroCrew image; verify the installed label and migration schema at each image upgrade.
-    compatibility: {status: supported, evidence: TRN-363}
-    review: {owner: Ghostship maintainers, last_reviewed: 2026-11-22, outcome: image-schema-and-runtime-verified-with-limits, next_review: 2026-12-22, evidence: TRN-363}
-    notes: The 0.13.1 image label, version marker and both admission builds report Kiro CLI 2.27.1. The initialized amd64 and arm64 chat databases match the existing seed. Live E2E passed 35 tests with 4 expected skips; the interactive Kiro device-auth cycle was not run.
+    compatibility: {status: unknown, evidence: TRN-396}
+    review: {owner: Ghostship maintainers, last_reviewed: 2026-12-06, outcome: v0-14-2-cli-schema-and-auth-injection-verified-corsair-runtime-pending, next_review: 2027-01-05, evidence: TRN-396}
+    notes: KiroCrew v0.14.2 image labels on amd64 and arm64 report Kiro CLI 2.37.1. Both initialized databases match the existing seed (migrations 0-10, eight tables, two indexes). Auth-injection unit checks pass; fresh authenticated crew dispatch remains pending.
   - id: codex-acp
     name: Codex ACP adapter
     category: agent adapter
     declarations: [{kind: npm, path: crews/spec-ops/toolchains/codex.sh, package: '@agentclientprotocol/codex-acp'}]
     source: {type: npm, package: '@agentclientprotocol/codex-acp'}
     version_policy: Exact npm pin; upgrade with its bundled Codex CLI.
-    compatibility: {status: unknown, evidence: null}
-    review: {owner: Ghostship maintainers, last_reviewed: 2026-11-08, outcome: candidate-observed, next_review: 2026-12-08, evidence: https://github.com/mcteamstar/ghostship/blob/e98c54ebb43d41b63513536c4bada038a39cbbc3/docs/dependency-review-2026-11-08.md}
+    compatibility: {status: unknown, evidence: 'Codex ACP 2.13.0 passed an authenticated Corsair task with five tool calls. Full model catalogue coverage remains unverified.'}
+    review: {owner: Ghostship maintainers, last_reviewed: 2026-12-04, outcome: 2.13.0-corsair-smoke-passed, next_review: 2027-01-03, evidence: openspec/changes/archive/2026-12-04-trn-388-codex-scratch-sandbox/design.md}
   - id: codex-cli
     name: Codex CLI supplied by Codex ACP
     category: derived component
     declarations: [{kind: derived, path: crews/spec-ops/toolchains/codex.sh, parents: [codex-acp]}]
     source: {type: derived, parent: codex-acp}
     version_policy: Adapter-supplied; installed resolution unknown. Do not install a separate CLI version.
-    compatibility: {status: unsupported, evidence: 'Known initial finding: adapter model catalogue does not cover the model set advertised by KiroCrew. Verify model support, discovery and an actual-model fresh-crew turn before release.'}
-    review: {owner: Ghostship maintainers, last_reviewed: 2026-11-08, outcome: compatibility-unsupported, next_review: 2026-12-08, evidence: https://github.com/mcteamstar/ghostship/blob/e98c54ebb43d41b63513536c4bada038a39cbbc3/docs/dependency-review-2026-11-08.md}
+    compatibility: {status: unknown, evidence: 'Bundled Codex CLI 0.172.0 passed the Corsair fresh-crew turn. Model discovery and full catalogue coverage still need verification.'}
+    review: {owner: Ghostship maintainers, last_reviewed: 2026-12-04, outcome: fresh-crew-turn-passed-model-discovery-pending, next_review: 2027-01-03, evidence: openspec/changes/archive/2026-12-04-trn-388-codex-scratch-sandbox/design.md}
   - id: claude-agent-acp
     name: Claude ACP adapter
     category: agent adapter
     declarations: [{kind: npm, path: crews/spec-ops/toolchains/claude.sh, package: '@agentclientprotocol/claude-agent-acp'}]
     source: {type: npm, package: '@agentclientprotocol/claude-agent-acp'}
     version_policy: Exact npm pin; review with Claude Code.
-    compatibility: {status: unknown, evidence: null}
-    review: {owner: Ghostship maintainers, last_reviewed: 2026-11-08, outcome: candidate-observed, next_review: 2026-12-08, evidence: https://github.com/mcteamstar/ghostship/blob/e98c54ebb43d41b63513536c4bada038a39cbbc3/docs/dependency-review-2026-11-08.md}
+    compatibility: {status: unknown, evidence: 'https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp'}
+    review: {owner: Ghostship maintainers, last_reviewed: 2026-12-04, outcome: 0.114.0-pinned-runtime-validation-pending, next_review: 2027-01-03, evidence: 'https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp'}
   - id: claude-code
     name: Claude Code CLI
     category: agent CLI
     declarations: [{kind: npm, path: crews/spec-ops/toolchains/claude.sh, package: '@anthropic-ai/claude-code'}]
     source: {type: npm, package: '@anthropic-ai/claude-code'}
-    version_policy: Exact npm pin; coupled to Claude ACP.
-    compatibility: {status: unknown, evidence: null}
-    review: {owner: Ghostship maintainers, last_reviewed: 2026-11-08, outcome: candidate-observed, next_review: 2026-12-08, evidence: https://github.com/mcteamstar/ghostship/blob/e98c54ebb43d41b63513536c4bada038a39cbbc3/docs/dependency-review-2026-11-08.md}
+    version_policy: Exact npm pin; coupled to Claude ACP and must be >=2.1.328 when ACP 0.114.0 supplies MCP servers.
+    compatibility: {status: unknown, evidence: 'https://www.npmjs.com/package/@anthropic-ai/claude-code'}
+    review: {owner: Ghostship maintainers, last_reviewed: 2026-12-04, outcome: 2.1.332-pinned-runtime-validation-pending, next_review: 2027-01-03, evidence: 'https://www.npmjs.com/package/@anthropic-ai/claude-code'}
   - id: openspec-cli
     name: OpenSpec CLI
     category: development CLI
@@ -357,9 +358,18 @@ components:
       - {kind: manual, path: radar/web/package.json, term: '"react": "19.3.1"'}
       - {kind: manual, path: radar/web/package.json, term: '"react-dom": "19.3.1"'}
     source: {type: npm, package: react}
-    version_policy: Exact pins in radar/web/package.json, recorded in package-lock.json; the only runtime code in the bundle besides the Radar source.
+    version_policy: Exact pins in radar/web/package.json, recorded in package-lock.json.
     compatibility: {status: unknown, evidence: null}
     review: {owner: Ghostship maintainers, last_reviewed: 2026-11-26, outcome: pinned-lockfile-built-and-tested-on-host-node-24, next_review: 2026-12-26, evidence: openspec/changes/trn-371-migrate-radar-to-react/design.md}
+  - id: radar-web-icons
+    name: Lucide React (Radar UI)
+    category: frontend runtime dependency
+    declarations:
+      - {kind: manual, path: radar/web/package.json, term: '"lucide-react": "1.82.0"'}
+    source: {type: npm, package: lucide-react}
+    version_policy: Exact pin with named icon imports.
+    compatibility: {status: unknown, evidence: null}
+    review: {owner: Ghostship maintainers, last_reviewed: 2026-11-28, outcome: pinned-lockfile, next_review: 2026-12-28, evidence: radar/web/package-lock.json}
   - id: radar-web-build
     name: Vite, Vite React plugin and TypeScript (Radar UI build)
     category: frontend build dependency

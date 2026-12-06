@@ -5,7 +5,7 @@ Supports: kiro-cli, Claude Code, opencode.
 Idempotent: safe to re-run.
 
 Usage:
-    ghostship setup [--agent kiro|claude|opencode|all] [--url <url>] [--api-key <key>]
+    ghostship setup [--agent kiro|claude|opencode|all] [--url <url>] [--api-key <key> | --api-key-stdin]
     ./bin/setup.py [same flags]
 """
 
@@ -26,6 +26,23 @@ import tempfile
 def _ghostship_dir() -> pathlib.Path:
     """Repo root — one level up from this script (scripts/)."""
     return pathlib.Path(__file__).resolve().parent.parent
+
+
+def _read_api_key_stdin() -> str:
+    """Read the API key from stdin (piped) or a hidden prompt (tty)."""
+    import getpass
+    import warnings
+
+    if sys.stdin.isatty():
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", getpass.GetPassWarning)
+                return getpass.getpass("API key: ").strip()
+        except getpass.GetPassWarning as exc:
+            raise RuntimeError(
+                "terminal cannot hide API-key input; pipe the key to --api-key-stdin instead"
+            ) from exc
+    return sys.stdin.read().strip()
 
 
 _DEFAULT_URL = "http://localhost:64057/mcp"
@@ -204,6 +221,8 @@ def main(argv: list[str] | None = None) -> int:
     agent = None
     url = _DEFAULT_URL
     api_key = ""
+    api_key_from_inline = False
+    api_key_from_stdin = False
 
     i = 0
     while i < len(args):
@@ -211,12 +230,16 @@ def main(argv: list[str] | None = None) -> int:
         if a in ("--help", "-h"):
             print(
                 "Usage: ghostship setup [--agent kiro|claude|opencode|all] "
-                "[--url <url>] [--api-key <key>]\n"
+                "[--url <url>] [--api-key <key> | --api-key-stdin]\n"
                 "\n"
                 "  --agent   Target agent: kiro, claude, opencode, or all.\n"
                 "            Default: auto-detect installed agents.\n"
                 "  --url     MCP server URL (default: http://localhost:64057/mcp)\n"
-                "  --api-key Bearer token for the MCP endpoint (optional)\n"
+                "  --api-key Bearer token for the MCP endpoint (optional; visible\n"
+                "            in the process list — prefer --api-key-stdin)\n"
+                "  --api-key-stdin\n"
+                "            Read the API key from stdin (not visible in the\n"
+                "            process list).\n"
             )
             return 0
         elif a == "--agent":
@@ -241,9 +264,25 @@ def main(argv: list[str] | None = None) -> int:
                 print("error: --api-key requires a value", file=sys.stderr)
                 return 1
             api_key = args[i + 1]
+            api_key_from_inline = True
             i += 2
+        elif a == "--api-key-stdin":
+            api_key_from_stdin = True
+            i += 1
         else:
             print(f"error: unknown flag '{a}'", file=sys.stderr)
+            return 1
+
+    if api_key_from_stdin and api_key_from_inline:
+        print("error: --api-key and --api-key-stdin are mutually exclusive; use one or the other",
+              file=sys.stderr)
+        return 1
+
+    if api_key_from_stdin:
+        try:
+            api_key = _read_api_key_stdin()
+        except RuntimeError as exc:
+            print(f"error: {exc}", file=sys.stderr)
             return 1
 
     print(f"ghostship setup — url: {url}")

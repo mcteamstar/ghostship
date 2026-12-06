@@ -282,6 +282,161 @@ class TestSecretRedactionFilter(unittest.TestCase):
         self.assertTrue(result)
 
 
+# ── TRN-391 1.3: secret resolution, redaction installation, audit events ─────
+
+
+import io
+import os
+import tempfile
+
+
+class TestGetSecret(unittest.TestCase):
+    """get_secret resolution order: managed file → environment → default."""
+
+    def _cleanup(self, *values):
+        self.addCleanup(lambda: [
+            _security.deregister_secret(value) for value in values if value
+        ])
+
+    def test_managed_file_takes_precedence_over_env(self):
+        file_value = "trn391-file-managed-value"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "secret")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(file_value + "\n")
+            env = {"TRN391_TEST_SECRET": "trn391-env-value"}
+            with patch.dict(os.environ, env, clear=True):
+                with self.assertNoLogs("transport.security", level="WARNING"):
+                    value = _security.get_secret(
+                        "trn391-test", secret_file=path, env_var="TRN391_TEST_SECRET"
+                    )
+        self._cleanup(file_value, env["TRN391_TEST_SECRET"])
+        self.assertEqual(value, file_value)
+
+    def test_missing_file_falls_back_to_env_with_deprecation_warning(self):
+        env_value = "trn391-env-fallback-value"
+        env = {"TRN391_TEST_SECRET": env_value}
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = os.path.join(tmp, "does-not-exist")
+            with patch.dict(os.environ, env, clear=True):
+                with self.assertLogs("transport.security", level="WARNING") as captured:
+                    value = _security.get_secret(
+                        "trn391-test", secret_file=missing, env_var="TRN391_TEST_SECRET"
+                    )
+        self._cleanup(env_value)
+        self.assertEqual(value, env_value)
+        self.assertIn("DEPRECATED", captured.output[0])
+
+    def test_unreadable_secret_file_falls_back_to_env(self):
+        """A read error on an existing secret file follows the same documented
+        fallback as a missing file. The OSError is raised at read time on a
+        regular file so the code actually reaches Path.read_text."""
+        env_value = "trn391-env-after-read-error"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "secret")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("trn391-unreadable-value\n")
+            with patch.dict(os.environ, {"TRN391_TEST_SECRET": env_value}, clear=True):
+                with patch("pathlib.Path.read_text", side_effect=OSError("permission denied")):
+                    value = _security.get_secret(
+                        "trn391-test", secret_file=path, env_var="TRN391_TEST_SECRET"
+                    )
+        self._cleanup(env_value)
+        self.assertEqual(value, env_value)
+
+    def test_empty_secret_file_falls_through_to_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "secret")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("   \n")
+            with patch.dict(os.environ, {}, clear=True):
+                value = _security.get_secret(
+                    "trn391-test", secret_file=path, default="trn391-default"
+                )
+        self.assertEqual(value, "trn391-default")
+
+    def test_default_when_nothing_configured(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = os.path.join(tmp, "nope")
+            with patch.dict(os.environ, {}, clear=True):
+                value = _security.get_secret(
+                    "trn391-test", secret_file=missing, default=""
+                )
+        self.assertEqual(value, "")
+
+
+class TestInstallRedactionFilter(unittest.TestCase):
+    """install_redaction_filter attaches to the logger and its current
+    handlers so subsequently emitted records are redacted."""
+
+    def test_installed_filter_redacts_emitted_records(self):
+        secret = "trn391-installed-redaction-secret"
+        logger = logging.getLogger("trn391.install-redaction")
+        stream = io.StringIO()
+        handler = logging.StreamHandler(stream)
+        logger.addHandler(handler)
+        logger.setLevel(logging.INFO)
+        _security.register_secret(secret)
+        try:
+            _security.install_redaction_filter(logger)
+            logger.info("leaking %s through the record", secret)
+            output = stream.getvalue()
+        finally:
+            _security.deregister_secret(secret)
+            logger.removeHandler(handler)
+        self.assertIn(_security.REDACTION_MARKER, output)
+        self.assertNotIn(secret, output)
+
+    def test_filter_attached_to_current_handlers(self):
+        logger = logging.getLogger("trn391.handler-attachment")
+        handler = logging.StreamHandler(io.StringIO())
+        logger.addHandler(handler)
+        try:
+            _security.install_redaction_filter(logger)
+            self.assertIsInstance(handler.filters[0] if handler.filters else None,
+                                  _security.SecretRedactionFilter)
+        finally:
+            logger.removeHandler(handler)
+
+
+class TestAuditAuthEvent(unittest.TestCase):
+    """audit_auth_event emits outcome/source/timestamp fields and never
+    writes credential material into the audit line."""
+
+    def test_event_fields_without_credentials(self):
+        emitted = []
+        event = _security.audit_auth_event(
+            action="api_request", outcome="denied", account=None,
+            source="198.51.100.23", emit=emitted.append,
+        )
+        self.assertEqual(event["kind"], "auth_audit")
+        self.assertEqual(event["action"], "api_request")
+        self.assertEqual(event["outcome"], "denied")
+        self.assertEqual(event["source"], "198.51.100.23")
+        self.assertRegex(event["ts"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        self.assertEqual(len(emitted), 1)
+        line = emitted[0]
+        for field in ("action=api_request", "outcome=denied", "source=198.51.100.23", "ts="):
+            self.assertIn(field, line)
+
+    def test_registered_secret_in_account_is_redacted_from_the_line(self):
+        secret = "trn391-audit-redaction-secret"
+        emitted = []
+        _security.register_secret(secret)
+        try:
+            event = _security.audit_auth_event(
+                action="login", outcome="failed", account=secret,
+                source="198.51.100.24", emit=emitted.append,
+            )
+        finally:
+            _security.deregister_secret(secret)
+        self.assertEqual(len(emitted), 1)
+        self.assertNotIn(secret, emitted[0])
+        self.assertIn(_security.REDACTION_MARKER, emitted[0])
+        self.assertEqual(event["account"], _security.REDACTION_MARKER)
+        self.assertNotIn(secret, repr(event))
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # T4 — TestCspNonce, TestNeedsRehash, TestOutputEncoding  (TRN-292)
 # ─────────────────────────────────────────────────────────────────────────────

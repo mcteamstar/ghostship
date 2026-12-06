@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  MAIL_HISTORY_TIMEOUT_MS,
   REQUEST_TIMEOUT_MS,
   RequestError,
   getJson,
@@ -146,6 +147,28 @@ describe("getJson: classification of a response", () => {
     const error = await failureOf(getJson("/api/crews"));
     expect(error.kind).toBe("network");
     expect(error.message).toBe("Failed to fetch");
+  });
+
+  it("keeps the general timeout at 10 seconds and supports the 20-second history budget", async () => {
+    vi.useFakeTimers();
+    try {
+      const aborted: string[] = [];
+      fetchMock.mockImplementation((url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => init.signal?.addEventListener("abort", () => {
+          aborted.push(url);
+          reject(new DOMException("aborted", "AbortError"));
+        })));
+      const history = failureOf(getJson("/api/mail-history", { timeoutMs: MAIL_HISTORY_TIMEOUT_MS }));
+      const ordinary = failureOf(getJson("/api/crews"));
+      await vi.advanceTimersByTimeAsync(REQUEST_TIMEOUT_MS + 1);
+      expect(aborted).toEqual(["/api/crews"]);
+      await expect(ordinary).resolves.toMatchObject({ kind: "network", message: "Request timed out" });
+      await vi.advanceTimersByTimeAsync(MAIL_HISTORY_TIMEOUT_MS - REQUEST_TIMEOUT_MS);
+      expect(aborted).toEqual(["/api/crews", "/api/mail-history"]);
+      await expect(history).resolves.toMatchObject({ kind: "network", message: "Request timed out" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("times out a request that never answers", async () => {

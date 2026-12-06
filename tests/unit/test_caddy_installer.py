@@ -19,7 +19,11 @@ from pathlib import Path
 
 import pytest
 
-from bin.lib.caddy_install import CaddyConfig, generate_caddy_config
+from bin.lib.caddy_install import (
+    CaddyConfig,
+    _normalise_trusted_proxy_cidrs,
+    generate_caddy_config,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -242,13 +246,22 @@ class TestMiscRoute:
         doc = _doc()
         assert "ga-transport-misc" in _route_ids(doc)
 
-    def test_misc_route_matches_health_and_dashboard(self) -> None:
+    def test_misc_route_matches_health_but_not_dashboard(self) -> None:
         doc = _doc()
         route = _find_route(doc, "ga-transport-misc")
         assert route is not None
         paths = route["match"][0]["path"]
         assert "/health" in paths
-        assert "/dashboard/*" in paths
+        assert "/dashboard/*" not in paths
+
+    def test_dashboard_route_replaces_portal_client_identity(self) -> None:
+        route = _find_route(_doc(), "ga-transport-dashboard")
+        assert route is not None
+        assert route["match"] == [{"path": ["/dashboard/*"]}]
+        headers = route["handle"][0]["headers"]["request"]["set"]
+        assert headers["X-Transport-Token"] == ["{file./run/secrets/ga-transport-secret}"]
+        assert headers["X-Ghostship-Client-IP"] == ["{http.vars.ga_portal_client_ip}"]
+        assert headers["X-Ghostship-Scheme"] == ["{http.vars.ga_portal_scheme}"]
 
     def test_misc_route_is_last(self) -> None:
         doc = _doc()
@@ -272,6 +285,94 @@ class TestPortalTokenHeader:
 
 
 # ---------------------------------------------------------------------------
+# Verified Portal metadata on every ga-transport route (TRN-389)
+# ---------------------------------------------------------------------------
+
+_TRANSPORT_ROUTE_IDS = (
+    "ga-transport-mcp",
+    "ga-transport-files",
+    "ga-transport-crew-dashboard",
+    "ga-transport-dashboard",
+    "ga-transport-misc",
+)
+
+
+class TestTransportPortalMetadata:
+    """Every installer-generated route targeting ga-transport overwrites the
+    portal proof and the observed client identity/scheme (Caddy "set" replaces
+    any browser-supplied value), while Radar keeps the token only."""
+
+    @pytest.mark.parametrize("ga_api_key", ["secret", ""])
+    @pytest.mark.parametrize("route_id", _TRANSPORT_ROUTE_IDS)
+    def test_transport_route_overwrites_metadata(self, ga_api_key, route_id) -> None:
+        doc = _doc(ga_api_key=ga_api_key)
+        route = _find_route(doc, route_id)
+        assert route is not None
+        handler = route["handle"][0]
+        assert handler["upstreams"] == [{"dial": "ga-transport:64057"}]
+        headers = handler["headers"]["request"]["set"]
+        assert headers["X-Transport-Token"] == ["{file./run/secrets/ga-transport-secret}"]
+        assert headers["X-Ghostship-Client-IP"] == ["{http.vars.ga_portal_client_ip}"]
+        assert headers["X-Ghostship-Scheme"] == ["{http.vars.ga_portal_scheme}"]
+
+    def test_gated_files_presigned_route_overwrites_metadata(self) -> None:
+        doc = _doc(ga_api_key="secret")
+        route = _find_route(doc, "ga-transport-files-presigned")
+        assert route is not None
+        headers = route["handle"][0]["headers"]["request"]["set"]
+        assert headers["X-Ghostship-Client-IP"] == ["{http.vars.ga_portal_client_ip}"]
+        assert headers["X-Ghostship-Scheme"] == ["{http.vars.ga_portal_scheme}"]
+
+    def test_trusted_proxy_metadata_is_scoped_to_configured_peers(self) -> None:
+        doc = _doc(trusted_proxy_cidrs=["192.0.2.0/24", "2001:db8::/32"])
+        server = doc["apps"]["http"]["servers"]["ga-main"]
+        assert server["trusted_proxies"] == {
+            "source": "static",
+            "ranges": ["192.0.2.0/24", "2001:db8::/32"],
+        }
+        assert server["client_ip_headers"] == ["X-Forwarded-For"]
+        assert server["trusted_proxies_strict"] == 1
+
+        routes = _routes(doc)
+        defaults = next(
+            route for route in routes
+            if route.get("@id") == "ga-portal-metadata-defaults"
+        )
+        assert defaults["terminal"] is False
+        assert defaults["handle"][0] == {
+            "handler": "vars",
+            "ga_portal_client_ip": "{http.vars.client_ip}",
+            "ga_portal_scheme": "{http.request.scheme}",
+        }
+        trusted = next(
+            route for route in routes
+            if route.get("@id") == "ga-portal-metadata-trusted-proxy"
+        )
+        assert trusted["match"] == [
+            {"remote_ip": {"ranges": ["192.0.2.0/24", "2001:db8::/32"]}}
+        ]
+        assert trusted["terminal"] is False
+        assert trusted["handle"][0]["ga_portal_scheme"] == (
+            "{http.request.header.X-Forwarded-Proto}"
+        )
+
+    @pytest.mark.parametrize("ga_api_key", ["secret", ""])
+    def test_radar_upstream_keeps_token_only(self, ga_api_key) -> None:
+        doc = _doc(ga_api_key=ga_api_key)
+        route = _find_route(doc, "ga-radar")
+        assert route is not None
+        # The Radar upstream is the last handler; it must NOT receive the
+        # client-identity or scheme metadata (its same-origin check compares
+        # the browser's Host/Origin unchanged).
+        handler = route["handle"][-1]
+        assert handler["upstreams"] == [{"dial": "ga-radar:8080"}]
+        headers = handler["headers"]["request"]["set"]
+        assert "X-Transport-Token" in headers
+        assert "X-Ghostship-Client-IP" not in headers
+        assert "X-Ghostship-Scheme" not in headers
+
+
+# ---------------------------------------------------------------------------
 # JSON serialisability
 # ---------------------------------------------------------------------------
 
@@ -280,6 +381,17 @@ class TestJSONSerialisation:
         doc = _doc(tls_mode="acme", acme_domain="example.com", ga_api_key="key")
         # Must not raise
         json.dumps(doc, indent=2)
+
+    def test_trusted_proxy_cidrs_are_validated_and_normalised(self) -> None:
+        assert _normalise_trusted_proxy_cidrs("192.0.2.7/24, 2001:db8::/32") == [
+            "192.0.2.0/24",
+            "2001:db8::/32",
+        ]
+        with pytest.raises(ValueError, match="GA_TRUSTED_PROXY_CIDR"):
+            _normalise_trusted_proxy_cidrs("not-a-cidr")
+
+        with pytest.raises(ValueError, match="GA_TRUSTED_PROXY_CIDR"):
+            _doc(trusted_proxy_cidrs=["not-a-cidr"])
 
 
 # ---------------------------------------------------------------------------
@@ -320,6 +432,34 @@ class TestRadarMailSubjectsRoute:
 
 
 # ---------------------------------------------------------------------------
+# Radar fleet mail-activity route (TRN-385)
+# ---------------------------------------------------------------------------
+
+class TestRadarMailActivityRoute:
+    """GET /api/crews/mail-activity stays behind Portal forward-auth."""
+
+    MAIL_PATH = "/api/crews/mail-activity"
+
+    def test_gated_route_matches_mail_activity_path(self) -> None:
+        import fnmatch
+        doc = _doc(ga_api_key="secret")
+        route = _find_route(doc, "ga-radar")
+        assert route is not None
+        patterns = route["match"][0]["path"]
+        assert any(fnmatch.fnmatchcase(self.MAIL_PATH, pattern) for pattern in patterns)
+        assert route["handle"][0]["rewrite"]["uri"] == "/dashboard/auth"
+        assert route["handle"][1]["upstreams"] == [{"dial": "ga-radar:8080"}]
+
+    def test_open_access_route_also_matches_mail_activity_path(self) -> None:
+        import fnmatch
+        doc = _doc(ga_api_key="")
+        route = _find_route(doc, "ga-radar")
+        assert route is not None
+        patterns = route["match"][0]["path"]
+        assert any(fnmatch.fnmatchcase(self.MAIL_PATH, pattern) for pattern in patterns)
+
+
+# ---------------------------------------------------------------------------
 # Radar auth-refresh route (TRN-367): the POST stays behind the session gate
 # ---------------------------------------------------------------------------
 
@@ -336,6 +476,11 @@ def _route_matches(route: dict, method: str, path: str, headers: dict, query: di
     the named field at all (callers here send none).
     """
     import fnmatch
+
+    if not route.get("terminal", True):
+        # Nonterminal metadata routes set request vars, then continue to the
+        # following application route.
+        return False
 
     for matcher in route.get("match", [{}]):
         if "path" in matcher and not any(fnmatch.fnmatchcase(path, p) for p in matcher["path"]):
@@ -363,6 +508,8 @@ def _serve(doc: dict, method: str, path: str, *, auth_status: int, uri: str | No
     """
     uri = uri or path
     for route in _routes(doc):
+        if not route.get("terminal", True):
+            continue
         if not _route_matches(route, method, path, {}, {}):
             continue
         reached: list[str] = []
@@ -407,6 +554,8 @@ class TestRadarAuthRefreshGate:
             for route in _routes(doc):
                 if route["@id"] == "ga-radar":
                     break
+                if not route.get("terminal", True):
+                    continue
                 assert not _route_matches(route, method, REFRESH_PATH, {}, {}), (method, route["@id"])
 
     def test_radar_matcher_is_not_limited_to_get(self) -> None:

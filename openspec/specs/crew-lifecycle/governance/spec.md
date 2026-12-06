@@ -41,6 +41,7 @@ The resolved `comp` SHALL select the policy, falling back to `default`; the lega
 #### Scenario: Conflicting comp and composition select policy by comp
 - **WHEN** `launch(crew_id, comp="kirocrew", composition="spec-ops")` is called
 - **THEN** the `kirocrew` policy template is selected and a warning naming both values is logged
+
 ### Requirement: Security policy is signed by the Admiral using the 0.3.x governance API
 
 The transport SHALL place the HMAC-SHA256 signature in `security_policy.json` as `identity.signature` with issuer `ghostship`; `admission_policy.json` SHALL require signatures and trust `policy_signing_key`. That key SHALL be distinct from `admiral_secret`, and the old flat trust-key list SHALL NOT be used.
@@ -82,6 +83,7 @@ The transport SHALL place the HMAC-SHA256 signature in `security_policy.json` as
   inside the container
 - **THEN** the failure is logged as a warning, `launch()` continues without `policy_version`
   in the response, and the crew boots ungoverned rather than failing to launch
+
 ### Requirement: Default policy blocks platform escape paths
 
 The default policy SHALL deny control-plane escape and code-injection commands and SHALL deny external messaging integrations.
@@ -111,6 +113,7 @@ The default policy SHALL NOT restrict filesystem writes, sandbox level, or netwo
   `strict.json` policy template exists in `academy/policies/`
 - **THEN** the strict policy (with sandbox floor, filesystem bounds, etc) is
   injected instead of the default
+
 ### Requirement: Comp-specific policy variants
 
 The comp registry MAY declare a `security_policy` key naming a policy
@@ -156,6 +159,7 @@ A value of `0` for `spawn_min_memory_gb` SHALL remain a valid disable sentinel.
 - **WHEN** `GA_SPAWN_MIN_MEMORY_GB` is set to `0` and the gateway enforces bounds
 - **THEN** the gateway accepts `spawn_min_memory_gb: 0` as a valid disable
   sentinel and does not return a 4xx
+
 ### Requirement: Config fields with unexpanded shell variable references are rejected
 
 KiroCrew 0.4.0 rejects any config field value that contains a literal `$`
@@ -311,13 +315,6 @@ The spec and `docs/architecture.md` SHALL state that the command-deny policy sti
 #### Scenario: Governance gap documented in architecture docs
 - **WHEN** an operator reads `docs/architecture.md`
 - **THEN** they find a note explaining that Claude Code crews bypass KiroCrew's per-call tool approval gate but remain subject to the signed security policy ceiling
-### Requirement: Codex sessions require verified read-only ACP mode
-
-The ACP gate SHALL verify `mode=read-only` at `session/new` and apply it before the first prompt; otherwise it SHALL refuse the session.
-
-#### Scenario: Codex session refused when not read-only
-- **WHEN** a Codex-backend crew's `session/new` does not advertise `mode=read-only`
-- **THEN** the ACP tool gate refuses the session before the first prompt rather than proceeding with an unverified mode
 
 ### Requirement: Codex crews retain the signed governance ceiling
 
@@ -335,13 +332,41 @@ The adapter's credential home (`~/.codex/auth.json`) and equivalent env-override
 - **WHEN** a Codex-backend crew session runs
 - **THEN** the adapter's child process cannot read `~/.codex/auth.json` (its own token store) nor the standard-tier credential homes; those directories are masked at the OS boundary
 
+### Requirement: Codex scratch access is confined to assigned directories
+
+The inner sandbox SHALL mask the underlying KiroCrew scratch tree and expose only scratch directories assigned to the session. The masked root SHALL be read-only and the assigned directories SHALL remain writable. Writes elsewhere in the masked scratch tree SHALL fail instead of landing in disposable storage.
+
+#### Scenario: A Codex session receives a private scratch directory
+- **WHEN** a Codex session runs with an assigned scratch directory and a sibling scratch directory exists on disk
+- **THEN** the session can write to its assigned directory and the written file survives the sandbox process exit
+- **AND** the session cannot see the sibling directory through the masked scratch tree
+- **AND** a write directly to the scratch root fails with a read-only filesystem error
+
+### Requirement: The gateway signing key stays sealed from Codex
+
+The inner sandbox SHALL hide KiroCrew's gateway signing key behind an unreadable and read-only mask. The agent SHALL be unable to read or write the key or change the mask's permissions to reveal data.
+
+#### Scenario: A Codex session accesses the masked signing key
+- **WHEN** the gateway signing key exists and a Codex session starts
+- **THEN** attempts by the session to read, overwrite or change permissions on the masked path fail
+- **AND** the underlying key retains its original contents
+
+### Requirement: Codex startup stops on required seal failure
+
+KiroCrew SHALL refuse to start the Codex agent if the inner sandbox cannot establish a required signing key or scratch directory seal. The failure SHALL identify the seal that could not be established.
+
+#### Scenario: The runtime refuses a required seal
+- **WHEN** applying either of the required read-only seals fails
+- **THEN** the launcher reports the failing seal and exits before starting the agent process
+
 ### Requirement: Codex governance model is documented
 
-The spec and `docs/architecture.md` SHALL describe the read-only ACP mode, signed policy ceiling, per-call approval bypass, and credential-home mask.
+The spec and `docs/architecture.md` SHALL state that Codex ACP runs in `agent-full-access` mode with KiroCrew sandboxing disabled, using the rootless Podman crew container as its OS execution boundary. KiroCrew's per-command approval and policy route does not constrain Codex in this mode. The Codex process can read credentials in its crew home. Podman's container restrictions remain in force.
 
 #### Scenario: Governance model documented in architecture docs
 - **WHEN** an operator reads `docs/architecture.md`
-- **THEN** they find a note explaining that Codex crews bypass ghostship's per-call approval gate, run under a verified read-only ACP mode, remain subject to the signed policy ceiling, and that the credential-dir OS mask compensates for the ACP-v1 read-visibility gap
+- **THEN** they find a note explaining that Codex's own command sandbox and KiroCrew's process and policy gates do not constrain Codex, crew-home credentials are accessible to that crew, and the crew continues to run under the Podman container restrictions.
+
 ### Requirement: SEL signing key is resolved from the KiroCrew trust root
 
 Any future SEL consumer SHALL resolve the key under `$KIROCREW_HOME/trust/` and SHALL NOT hardcode legacy or bare relative paths. No current ghostship code reads the SEL key; it is distinct from `.local_secret`, `policy_signing_key`, and `admiral_secret`.
@@ -357,3 +382,21 @@ Any future SEL consumer SHALL resolve the key under `$KIROCREW_HOME/trust/` and 
 #### Scenario: Crew boots on KiroCrew 0.9.0 without SEL-related error
 - **WHEN** a ghostship-managed crew is launched against a KiroCrew `0.9.0` (or later) gateway
 - **THEN** the gateway log contains no SEL-related error attributable to a missing or incorrect ghostship SEL key reference; ghostship requires no code change for SEL signing to function
+
+### Requirement: Codex commands use full ACP access
+
+Codex ACP sessions SHALL start with `INITIAL_AGENT_MODE=agent-full-access`, and KiroCrew's Codex `mode` option SHALL be set to `agent-full-access`, so Codex's command runner does not create a nested bubblewrap sandbox or ask for command approval.
+
+#### Scenario: Codex shell command executes without a nested Codex sandbox
+- **WHEN** a Codex-backed task runs a shell command on rootless Podman
+- **THEN** Codex does not attempt its own bubblewrap namespace
+- **AND** Codex does not ask for approval before running the command.
+
+### Requirement: Codex commands use the rootless container boundary
+
+KiroCrew SHALL use `agent.sandbox=off` and `agent.sandbox_allow_unsandboxed_exec=true` for Codex. The image patch SHALL bypass KiroCrew's sandbox-floor refusal only for Codex when the effective sandbox mode is `off`. Codex commands SHALL run within the existing rootless Podman container restrictions and SHALL have access to credentials in their crew home.
+
+#### Scenario: Codex uses the rootless crew container
+- **WHEN** a Codex-backed task runs in a crew
+- **THEN** commands run under the Podman container's existing mounts, rootless identity, seccomp, and capability restrictions
+- **AND** the Codex process can read credentials stored in its crew home.

@@ -203,7 +203,10 @@ class TestAuthDocsRoutesMatchTheImplementation:
         assert "has no route for `/crews/*/auth/refresh`" in self.SECTION
         for key in (API_KEY, ""):
             routes = generate_caddy_config(CaddyConfig(ga_api_key=key))["apps"]["http"]["servers"]["ga-main"]["routes"]
-            paths = [p for route in routes for matcher in route["match"] for p in matcher.get("path", [])]
+            paths = [
+                p for route in routes for matcher in route.get("match", [])
+                for p in matcher.get("path", [])
+            ]
             assert not any(fnmatch.fnmatchcase("/crews/alpha/auth/refresh", p) for p in paths)
             assert any(fnmatch.fnmatchcase("/crews/alpha/dashboard", p) for p in paths)  # the sibling it is compared to
 

@@ -8,7 +8,13 @@ import httpx2 as httpx
 import pytest
 
 from transport import lifecycle
-from transport.crew_gateway import CrewGatewayClient, CrewUnresponsiveError
+from transport.crew_gateway import (
+    CrewGatewayClient,
+    CrewUnresponsiveError,
+    GatewayAcceptanceUnknown,
+    GatewayRefusal,
+    classify_gateway_refusal,
+)
 
 
 CREW = {"container": "gs-contract", "cookie": "test-cookie", "acp_backend": "codex"}
@@ -90,8 +96,6 @@ def test_recovery_error_redacts_real_http_response():
 @pytest.mark.parametrize("path", ["/api/spawn", "/api/spawn/prior/continue", "/api/spawn/prior/steer", "/api/crons"])
 @pytest.mark.parametrize("failure", ["disconnect", "server-error", "misleading-memory-error", "bad-json"])
 def test_ambiguous_write_is_never_replayed(path, failure):
-    from transport.crew_gateway import GatewayAcceptanceUnknown
-
     submitted = []
 
     def handle(request):
@@ -151,6 +155,124 @@ def test_write_retries_only_after_explicit_refreshable_auth_refusal(headers, bod
     assert len(refreshes) == retry
 
 
+# ── TRN-391 1.1: read recovery branches ───────────────────────────────────────
+
+
+def test_transient_get_503_is_retried_without_restore(monkeypatch):
+    """Phase 0: a read that receives a transient 503 retries once and returns
+    the successful response without starting an unnecessary restore."""
+    calls = []
+    restores = []
+    sleeps = []
+
+    def handle(request):
+        calls.append(request.url.path)
+        if len(calls) == 1:
+            return httpx.Response(503, text="temporarily unavailable")
+        return httpx.Response(200, json={"status": "ok"})
+
+    def restore(crew, crew_id):
+        restores.append(crew_id)
+        return crew
+
+    monkeypatch.setattr("transport.crew_gateway.time.sleep", sleeps.append)
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+        client = CrewGatewayClient(
+            http, refresh_cookie=None, restore_crew=restore, removed_crew=object()
+        )
+        result = client.request_with_recovery(CREW, "contract", "GET", "/api/status")
+
+    assert result == {"status": "ok"}
+    assert calls == ["/api/status", "/api/status"]
+    assert restores == []
+    # Exactly one bounded backoff between the two attempts.
+    assert len(sleeps) == 1
+
+
+def test_network_error_with_healthy_probe_retries_without_restore():
+    """Gateway already recovered: a read that fails to connect retries after
+    a successful liveness probe, without restoring the crew."""
+    calls = []
+    restores = []
+
+    def handle(request):
+        path = request.url.path
+        calls.append(path)
+        if path == "/":
+            # The liveness probe finds a healthy gateway.
+            return httpx.Response(200, text="healthy")
+        status_calls = [p for p in calls if p == "/api/status"]
+        if len(status_calls) == 1:
+            raise httpx.ConnectError("connection refused", request=request)
+        return httpx.Response(200, json={"status": "ok"})
+
+    def restore(crew, crew_id):
+        restores.append(crew_id)
+        return crew
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+        client = CrewGatewayClient(
+            http, refresh_cookie=None, restore_crew=restore, removed_crew=object()
+        )
+        result = client.request_with_recovery(CREW, "contract", "GET", "/api/status")
+
+    assert result == {"status": "ok"}
+    assert calls == ["/api/status", "/", "/api/status"]
+    assert restores == []
+
+
+def test_unreachable_gateway_is_restored_before_retry():
+    """Phase 2: when the gateway stays unreachable after a read failure, the
+    recovery restores the crew before the single permitted retry."""
+    calls = []
+    restores = []
+
+    def handle(request):
+        path = request.url.path
+        calls.append(path)
+        if path == "/":
+            raise httpx.ConnectError("connection refused", request=request)
+        status_calls = [p for p in calls if p == "/api/status"]
+        if len(status_calls) == 1:
+            raise httpx.ConnectError("connection refused", request=request)
+        return httpx.Response(200, json={"status": "restored"})
+
+    def restore(crew, crew_id):
+        restores.append(crew_id)
+        return {**crew, "cookie": "post-restore-cookie"}
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+        client = CrewGatewayClient(
+            http, refresh_cookie=None, restore_crew=restore, removed_crew=object()
+        )
+        result = client.request_with_recovery(CREW, "contract", "GET", "/api/status")
+
+    assert result == {"status": "restored"}
+    assert restores == ["contract"]
+    assert calls == ["/api/status", "/", "/api/status"]
+
+
+def test_failed_restoration_reports_unresponsive_error():
+    """Phase 2 failure: a restore that raises is reported as a failed
+    restoration, not silently retried."""
+
+    def handle(request):
+        if request.url.path == "/":
+            raise httpx.ConnectError("connection refused", request=request)
+        raise httpx.ConnectError("connection refused", request=request)
+
+    def restore(crew, crew_id):
+        raise RuntimeError("container restart failed")
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+        client = CrewGatewayClient(
+            http, refresh_cookie=None, restore_crew=restore, removed_crew=object()
+        )
+        with pytest.raises(CrewUnresponsiveError, match="gateway restoration failed"):
+            client.request_with_recovery(CREW, "contract", "GET", "/api/status")
+
+
 def test_explicit_unsupported_steer_remains_available_to_follow_up_adapter():
     with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(
         502, json={"code": "steer_failed", "error": "steer_unsupported: queue a follow-up"},
@@ -161,3 +283,144 @@ def test_explicit_unsupported_steer_remains_available_to_follow_up_adapter():
                 CREW, "contract", "POST", "/api/spawn/task/steer", json={"message": "one"}
             )
     assert rejected.value.response.status_code == 502
+
+
+# ── TRN-391 1.2: refusal classification and method-specific recovery ──────────
+
+
+def _status_error(status: int, body) -> httpx.HTTPStatusError:
+    request = httpx.Request("POST", "http://gs-contract:5476/api/spawn")
+    if isinstance(body, dict):
+        response = httpx.Response(status, json=body, request=request)
+    else:
+        response = httpx.Response(status, text=body, request=request)
+    return httpx.HTTPStatusError("gateway refusal", request=request, response=response)
+
+
+@pytest.mark.parametrize("status,body,expected", [
+    # busy — the gateway is alive but holds the conversation
+    (409, {"code": "conversation_busy"}, GatewayRefusal.BUSY),
+    # session-gone — the conversation no longer exists (both documented codes)
+    (400, {"code": "conversation_gone"}, GatewayRefusal.SESSION_GONE),
+    (404, {"code": "conversation_gone"}, GatewayRefusal.SESSION_GONE),
+    # session-starting — the session is still coming up
+    (503, {"code": "session_starting"}, GatewayRefusal.SESSION_STARTING),
+    # restore-failed — resume failures in each documented shape
+    (400, {"code": "resume_failed"}, GatewayRefusal.RESTORE_FAILED),
+    (500, {"code": "spawn_rejected", "error": "resume_failed: boom"}, GatewayRefusal.RESTORE_FAILED),
+    (500, {"code": "spawn_rejected", "error": "RuntimeError: resume_failed: boom"}, GatewayRefusal.RESTORE_FAILED),
+    # everything else is a plain rejection
+    (500, {"code": "spawn_rejected", "error": "sandbox unavailable"}, GatewayRefusal.REJECTED),
+    (418, {"unexpected": "shape"}, GatewayRefusal.REJECTED),
+])
+def test_refusal_classification(status, body, expected):
+    """Classification is verified independently of the request recovery path."""
+    assert classify_gateway_refusal(_status_error(status, body)) is expected
+
+
+def test_non_dict_body_classifies_as_rejected():
+    assert classify_gateway_refusal(_status_error(500, "plain text")) is GatewayRefusal.REJECTED
+
+
+def _no_recovery(*_args):
+    pytest.fail("the request must not trigger credential refresh or crew restoration")
+
+
+@pytest.mark.parametrize("status,body", [
+    (409, {"code": "conversation_busy"}),
+    (404, {"code": "conversation_gone"}),
+    (400, {"code": "resume_failed"}),
+])
+def test_read_refusals_surface_without_recovery(status, body):
+    """A read that receives a recognized refusal surfaces the gateway's
+    HTTPStatusError directly — no refresh, no restore, one call."""
+    calls = []
+
+    def handle(request):
+        calls.append(request.url.path)
+        return httpx.Response(status, json=body)
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+        client = CrewGatewayClient(
+            http, refresh_cookie=_no_recovery, restore_crew=_no_recovery, removed_crew=object()
+        )
+        with pytest.raises(httpx.HTTPStatusError):
+            client.request_with_recovery(CREW, "contract", "GET", "/api/status")
+    assert calls == ["/api/status"]
+
+
+def test_get_session_starting_is_retried_once(monkeypatch):
+    """GET 503 session_starting follows the documented GET-503 retry: one
+    bounded retry, then the refusal surfaces."""
+    monkeypatch.setattr("transport.crew_gateway.time.sleep", lambda _secs: None)
+    calls = []
+
+    def handle(request):
+        calls.append(request.url.path)
+        return httpx.Response(503, json={"code": "session_starting"})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+        client = CrewGatewayClient(
+            http, refresh_cookie=_no_recovery, restore_crew=_no_recovery, removed_crew=object()
+        )
+        with pytest.raises(httpx.HTTPStatusError):
+            client.request_with_recovery(CREW, "contract", "GET", "/api/status")
+    assert calls == ["/api/status", "/api/status"]
+
+
+def test_steer_session_starting_stays_on_the_follow_up_path():
+    """The steer follow-up path: session_starting on /steer is a recognized
+    refusal the adapter handles — never an uncertain-acceptance error."""
+    calls = []
+
+    def handle(request):
+        calls.append(request.url.path)
+        return httpx.Response(503, json={"code": "session_starting"})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+        client = CrewGatewayClient(
+            http, refresh_cookie=_no_recovery, restore_crew=_no_recovery, removed_crew=object()
+        )
+        with pytest.raises(httpx.HTTPStatusError):
+            client.request_with_recovery(
+                CREW, "contract", "POST", "/api/spawn/task/steer", json={"message": "one"}
+            )
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("path", ["/api/spawn", "/api/spawn/prior/continue"])
+def test_write_session_starting_is_uncertain_acceptance(path):
+    """An unacknowledged write whose refusal cannot be safely replayed
+    (session_starting on a non-steer write) reports unknown acceptance."""
+    calls = []
+
+    def handle(request):
+        calls.append(request.url.path)
+        return httpx.Response(503, json={"code": "session_starting"})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+        client = CrewGatewayClient(
+            http, refresh_cookie=_no_recovery, restore_crew=_no_recovery, removed_crew=object()
+        )
+        with pytest.raises(GatewayAcceptanceUnknown):
+            client.request_with_recovery(CREW, "contract", "POST", path, json={"task": "one"})
+    assert len(calls) == 1
+
+
+def test_write_busy_refusal_surfaces_as_status_error():
+    """A 4xx busy refusal on a write is a definite rejection, not an
+    uncertain acceptance — the HTTPStatusError passes through unchanged."""
+    calls = []
+
+    def handle(request):
+        calls.append(request.url.path)
+        return httpx.Response(409, json={"code": "conversation_busy"})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+        client = CrewGatewayClient(
+            http, refresh_cookie=_no_recovery, restore_crew=_no_recovery, removed_crew=object()
+        )
+        with pytest.raises(httpx.HTTPStatusError) as rejected:
+            client.request_with_recovery(CREW, "contract", "POST", "/api/spawn", json={"task": "one"})
+    assert rejected.value.response.status_code == 409
+    assert len(calls) == 1

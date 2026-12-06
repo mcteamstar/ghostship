@@ -218,16 +218,48 @@ When `api_key` is non-empty, all HTTP requests (except public paths) SHALL requi
 - **WHEN** an ASGI WebSocket scope arrives with path `/crews/<id>/ui/...`
 - **THEN** the registered WS handler is called without any bearer-token check
 
+### Requirement: Bearer failure throttle configuration has focused coverage
+
+Tests SHALL verify defaults, valid overrides, and invalid fallback for bearer failure throttle configuration.
+
+#### Scenario: Invalid environment value
+- **WHEN** a bearer throttle environment setting cannot be parsed as a supported value
+- **THEN** it follows the current fallback and warning behavior
+
+### Requirement: Security helper contracts have focused coverage
+
+Tests SHALL verify credential source precedence and read errors, logging redaction installation, and safe audit event emission with disposable data.
+
+#### Scenario: Managed secret and environment both configured
+- **WHEN** the managed file and environment variable both supply a secret
+- **THEN** resolution uses the managed file
+
+#### Scenario: Managed secret is unavailable
+- **WHEN** the managed secret file is missing or unreadable
+- **THEN** resolution uses the configured environment value with its deprecation warning, or the supplied default when the environment has no value
+
+#### Scenario: Redaction installed for active handlers
+- **WHEN** redaction is installed on a logger and its current handlers
+- **THEN** subsequently emitted log records redact registered secret values
+
+#### Scenario: Authentication decision audited
+- **WHEN** a synthetic authentication event is recorded
+- **THEN** the audit entry has the expected outcome, source and timestamp fields without credentials
+
+#### Scenario: Registered credentials are omitted from audit output
+- **WHEN** a registered secret is supplied as an audit event field
+- **THEN** neither the emitted audit line nor the returned event dictionary contains the secret
+
 ### Requirement: SecurityHeadersMiddleware injects security headers on every response
 
-The middleware SHALL add baseline security headers to every HTTP response and, when on HTTPS, a non-zero `Strict-Transport-Security` header. It SHALL detect HTTPS from the ASGI scheme or `X-Forwarded-Proto`. When `enforce_redirect` is enabled, plaintext HTTP requests SHALL be redirected 301 to HTTPS (control characters stripped from the redirect target).
+The middleware SHALL add baseline security headers to every HTTP response and, when on HTTPS, a non-zero `Strict-Transport-Security` header. It SHALL detect HTTPS from the ASGI scheme or a trusted forwarded scheme. When `enforce_redirect` is enabled, plaintext HTTP requests SHALL be redirected 301 to HTTPS (control characters stripped from the redirect target).
 
 #### Scenario: Security headers are added to responses
 - **WHEN** a response passes through `SecurityHeadersMiddleware`
 - **THEN** `X-Content-Type-Options: nosniff` and a Content-Security-Policy header are present in the response
 
 #### Scenario: HSTS header added on HTTPS responses
-- **WHEN** the incoming request is HTTPS (scheme or X-Forwarded-Proto)
+- **WHEN** the incoming request is HTTPS (direct TLS or verified proxy metadata)
 - **THEN** the response includes `Strict-Transport-Security` with a non-zero `max-age`
 
 #### Scenario: HSTS header absent on HTTP responses
@@ -235,8 +267,12 @@ The middleware SHALL add baseline security headers to every HTTP response and, w
 - **THEN** no `Strict-Transport-Security` header is added
 
 #### Scenario: X-Forwarded-Proto detection
-- **WHEN** the ASGI scheme is `http` but the request carries `X-Forwarded-Proto: https`
-- **THEN** `_is_https` returns `True`
+- **WHEN** a verified proxy forwards an HTTPS request over HTTP
+- **THEN** the response includes HSTS and does not redirect back to HTTPS
+
+#### Scenario: Direct plaintext request supplies a forwarded scheme
+- **WHEN** an untrusted peer sends a plaintext request with a forwarded HTTPS scheme
+- **THEN** the normal plaintext security rules apply
 
 #### Scenario: Enforce-redirect sends 301 on HTTP
 - **WHEN** `enforce_redirect=True` AND the request is plain HTTP AND path is not `/health`
@@ -260,16 +296,16 @@ The middleware SHALL add baseline security headers to every HTTP response and, w
 
 ### Requirement: _request_source extracts client IP from scope or Request object
 
-The helper SHALL return the first hop from `X-Forwarded-For` when present, or the ASGI `client` IP otherwise. It SHALL accept both an ASGI scope dict and a Starlette Request object. It SHALL return `None` when no IP can be determined.
+Tests SHALL verify verified proxy and socket-peer source resolution for bearer authentication and its audit path. Source resolution SHALL support both ASGI scope and Request callers and return no address if neither a verified forwarded address nor a peer is available.
 
 #### Scenario: X-Forwarded-For first hop returned from scope dict
-- **WHEN** the ASGI scope dict contains an `X-Forwarded-For` header with `"1.2.3.4, 5.6.7.8"`
-- **THEN** `_request_source` returns `"1.2.3.4"`
+- **WHEN** a request from a configured trusted peer carries a valid first forwarded address
+- **THEN** attribution uses the validated first forwarded address
 
 #### Scenario: ASGI client IP returned when no XFF header
-- **WHEN** the scope has no `X-Forwarded-For` header AND `scope["client"]` is `("10.0.0.1", 1234)`
-- **THEN** `_request_source` returns `"10.0.0.1"`
+- **WHEN** a request has a peer address and has no verified forwarded address
+- **THEN** scope and Request callers use the same peer fallback, including when forwarded metadata is malformed or supplied by an untrusted peer
 
 #### Scenario: None returned when source unavailable
-- **WHEN** the scope has no XFF header and no `client` entry
-- **THEN** `_request_source` returns `None`
+- **WHEN** neither trusted metadata nor a socket peer identifies the caller
+- **THEN** no client address is returned

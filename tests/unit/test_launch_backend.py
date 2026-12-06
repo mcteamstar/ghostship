@@ -208,6 +208,31 @@ class TestAuthFollowsBackend(_LaunchHarness):
         self.assertNotIn("KIRO_API_KEY", env)
 
 
+class TestCodexExecutionMode(_LaunchHarness):
+    """Codex's own bwrap sandbox is disabled; the Podman crew is the boundary."""
+
+    ENABLED = "claude,codex"
+
+    def setUp(self):
+        super().setUp()
+        self.store.put("codex", "api-key", "codex-key")
+
+    def test_codex_uses_full_access_mode_inside_the_crew(self):
+        result = self.launch(backend="codex")
+
+        self.assertNotIn("error", result)
+        self.assertEqual(self.created_env()["INITIAL_AGENT_MODE"], "agent-full-access")
+        self.assertEqual(self.created_env()["OPENAI_API_KEY"], "codex-key")
+        self.assertEqual(self.finish_calls[-1]["backend"], "codex")
+
+    def test_other_backends_do_not_receive_codex_mode(self):
+        self.store.put("claude", "setup-token", "claude-token")
+
+        self.launch(backend="claude")
+
+        self.assertNotIn("INITIAL_AGENT_MODE", self.created_env())
+
+
 class TestLaunchPollCommit(_LaunchHarness):
     """The launch-time kiro poll commits only while its login flow is still pending (TRN-258)."""
 

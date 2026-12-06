@@ -337,9 +337,10 @@ class Config:
     # digest — resolves correctly on amd64 (Linux) and arm64 (macOS).
     # 2026-11-05: bumped v0.11.2 → v0.12.0 stable (TRN-299). Multi-arch index
     # digest — resolves correctly on amd64 (Linux) and arm64 (macOS).
-    # 2026-11-22: pinned KiroCrew v0.13.1 stable (TRN-363), Kiro CLI 2.27.1.
-    # Multi-arch index digest verified for Linux amd64 and arm64.
-    kc_base_image: str = "ghcr.io/kirodotdev/kirocrew@sha256:080c81417fd67d03ca28fdd983cb309efbcea8ee618adaeeb75a2ed96bcf58d1"
+    # 2026-12-06: pinned KiroCrew v0.14.2 stable (TRN-396), Kiro CLI 2.37.1.
+    # Verified multi-arch index; amd64 and arm64 manifests share the seeded DB schema.
+    # Native path-based scratch sealing still fails under rootless SELinux; keep patch.
+    kc_base_image: str = "ghcr.io/kirodotdev/kirocrew@sha256:7ba965385c0d7b060b3d9342ca3265911a9f9f9a24d5e71361122bfeb7ccdc6a"
 
     # ── Crew lifecycle ───────────────────────────────────────────────────────
     ga_max_crews: int = 100
@@ -434,14 +435,14 @@ class Config:
 
     # ── ACP backend selection ─────────────────────────────────────────────────
     # GA_CREW_AGENT: the ACP backend(s) to build and run. Comma-separated list;
-    # first entry is the runtime default. Values: "kiro" (default), "claude",
-    # "codex", "opencode". Kiro is always in the set (prepended if absent).
+    # first entry is the runtime default. Supported backends are "kiro" (default),
+    # "claude", and "codex". Kiro is always in the set (prepended if absent).
     # Deprecated aliases: GA_CREW_ACP_BACKEND → read with warning in from_env().
     # GA_AGENT_BACKENDS is install-time only (handled in install.sh).
     ga_crew_agent: str = "kiro"
 
     # ANTHROPIC_API_KEY: Anthropic API key injected into crew containers
-    # when GA_CREW_ACP_BACKEND=claude. Optional when using Claude OAuth login
+    # for Claude-backend crews. Optional when using Claude OAuth login
     # (ga-claude-auth). When set, takes precedence over OAuth credentials.
     # When neither API key nor OAuth credentials are present at launch time,
     # launch() returns not_authenticated with a login URL (TRN-170).
@@ -451,7 +452,7 @@ class Config:
     # injected as ANTHROPIC_BASE_URL into Claude-backend crew containers.
     # When set, allows operators to redirect crew traffic to a local LLM
     # proxy (litellm, OpenRouter, LM Studio, etc.) without image changes.
-    # Has no effect when GA_CREW_ACP_BACKEND != "claude". Default: unset.
+    # Has no effect for non-Claude backends. Default: unset.
     anthropic_base_url: str = ""
 
     # CLAUDE_CODE_OAUTH_TOKEN: long-lived token from `claude setup-token`,
@@ -462,7 +463,7 @@ class Config:
     claude_code_oauth_token: str = ""
 
     # OPENAI_API_KEY: OpenAI API key injected under the same name into crew
-    # containers when GA_CREW_ACP_BACKEND=codex. Optional when using Codex OAuth
+    # containers for Codex-backend crews. Optional when using Codex OAuth
     # login (ga-codex-auth). When set, takes precedence over OAuth credentials.
     # When neither API key nor OAuth credentials are present at launch time,
     # launch() returns not_authenticated with a login URL (TRN-172, mirrors
@@ -472,7 +473,7 @@ class Config:
     # OPENAI_BASE_URL: optional OpenAI-compatible endpoint URL injected
     # as OPENAI_BASE_URL into Codex-backend crew containers. When set, redirects
     # crew traffic to an OpenAI-compatible endpoint without image changes.
-    # Has no effect when GA_CREW_ACP_BACKEND != "codex". Default: unset.
+    # Has no effect for non-Codex backends. Default: unset.
     openai_base_url: str = ""
 
     # ── kiro-cli identity ────────────────────────────────────────────────────
