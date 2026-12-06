@@ -68,11 +68,11 @@ class TestGhostshipSpawn(TestCase):
         _Handler.response_headers = {}
         self.cookie = "cookie-secret-for-test"
         self.cookie_path = self._tmp_cookie_path()
-        self.cookie_path.write_text(self.cookie, encoding="utf-8")
+        self._write_session("127.0.0.1", self.cookie)
         self.base_patch = patch.object(
-            spawn, "_BASE_URL", f"http://127.0.0.1:{self.server.server_port}"
+            spawn, "_GATEWAY_PORT", self.server.server_port
         )
-        self.cookie_patch = patch.object(spawn, "_COOKIE_PATH", self.cookie_path)
+        self.cookie_patch = patch.object(spawn, "_SESSION_PATH", self.cookie_path)
         self.base_patch.start()
         self.cookie_patch.start()
 
@@ -91,6 +91,19 @@ class TestGhostshipSpawn(TestCase):
         handle, name = tempfile.mkstemp(prefix="ghostship-spawn-cookie-")
         os.close(handle)
         return Path(name)
+
+    def _write_session(self, address: str, cookie: str) -> None:
+        self.cookie_path.write_text(json.dumps({
+            "version": 1, "address": address, "cookie": cookie,
+        }), encoding="utf-8")
+
+    def test_invalid_address_never_receives_a_request(self) -> None:
+        self._write_session("example.invalid", self.cookie)
+        rc, output, error = self._run(["--list"])
+        self.assertEqual(rc, 1)
+        self.assertFalse(_Handler.requests)
+        self.assertIn("invalid crew-local gateway address", error)
+        self.assertNotIn(self.cookie, output + error)
 
     def _run(self, argv: list[str], stdin: str = "") -> tuple[int, str, str]:
         stdout = io.StringIO()
@@ -181,7 +194,7 @@ class TestGhostshipSpawn(TestCase):
         self.assertEqual(len(_Handler.requests), 1)
 
     def test_invalid_cookie_is_rejected_without_echo(self) -> None:
-        self.cookie_path.write_text("top-secret\r\nX-Leak: yes", encoding="utf-8")
+        self._write_session("127.0.0.1", "top-secret\r\nX-Leak: yes")
         rc, output, error = self._run(["ghost"], "task")
         self.assertEqual(rc, 1)
         self.assertEqual(output, "")

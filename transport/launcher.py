@@ -500,11 +500,10 @@ class CrewLauncher:
                 _get_crew,
                 _wait_gateway,
                 _mint_cookie,
-                _mint_internal_cookie,
                 _patch_crew_config,
                 _deployed_agent_names,
                 _enroll_crew_members,
-                _write_dashboard_cookie,
+                _prepare_internal_session,
                 _reseed_crew_schedules,
                 _cred_store,
                 _inject_auth,
@@ -521,11 +520,10 @@ class CrewLauncher:
                 _get_crew,
                 _wait_gateway,
                 _mint_cookie,
-                _mint_internal_cookie,
                 _patch_crew_config,
                 _deployed_agent_names,
                 _enroll_crew_members,
-                _write_dashboard_cookie,
+                _prepare_internal_session,
                 _reseed_crew_schedules,
                 _cred_store,
                 _inject_auth,
@@ -786,27 +784,7 @@ class CrewLauncher:
                     else c
                 )
                 logger.info("Crew %s restarted and cookie refreshed", crew_id)
-                # Also refresh the internally-bound cookie for crew member
-                # spawn auth
-                new_internal = _mint_internal_cookie(podman, c.container)
-                if new_internal:
-                    with registry:
-                        if crew_id in registry._reg["crews"]:
-                            registry._reg["crews"][crew_id][
-                                "internal_cookie"
-                            ] = new_internal
-                    c.internal_cookie = new_internal
-                    crew = (
-                        {**crew, "internal_cookie": new_internal}
-                        if isinstance(crew, dict)
-                        else c
-                    )
-                    _write_dashboard_cookie(podman, c.container, new_internal)
-                else:
-                    logger.warning(
-                        "Crew %s restarted but internal cookie refresh failed",
-                        crew_id,
-                    )
+                _prepare_internal_session(c.container, crew_id, podman=podman)
             else:
                 raise RuntimeError(
                     f"Cookie refresh failed after restarting crew {crew_id}"
@@ -912,8 +890,7 @@ class CrewLauncher:
                 _inject_policy,
                 _patch_models,
                 _mint_cookie,
-                _mint_internal_cookie,
-                _write_dashboard_cookie,
+                _prepare_internal_session,
                 _enroll_crew_members,
                 _prewarm_crew,
                 _secret_identifier,
@@ -937,8 +914,7 @@ class CrewLauncher:
                 _inject_policy,
                 _patch_models,
                 _mint_cookie,
-                _mint_internal_cookie,
-                _write_dashboard_cookie,
+                _prepare_internal_session,
                 _enroll_crew_members,
                 _prewarm_crew,
                 _secret_identifier,
@@ -1050,15 +1026,6 @@ class CrewLauncher:
             _cleanup_crew(podman, container, volume, home_volume)
             return {"error": f"Failed to mint session cookie for crew {crew_id}"}
 
-        internal_cookie = _mint_internal_cookie(podman, container)
-        if internal_cookie:
-            _write_dashboard_cookie(podman, container, internal_cookie)
-        else:
-            logger.warning(
-                "Could not mint internal cookie for crew %s — spawn auth unavailable",
-                crew_id,
-            )
-
         crew_image_version = "unknown"
         try:
             inspect_data = podman.container_inspect(container)
@@ -1075,7 +1042,6 @@ class CrewLauncher:
             home_volume=home_volume,
             port=5476,
             cookie=cookie,
-            internal_cookie=internal_cookie or "",
             status="running",
             comp=comp,
             acp_backend=backend,
@@ -1096,8 +1062,7 @@ class CrewLauncher:
 
         # Also build the crew_entry dict for callers that expect it
         crew_entry = crew_obj.to_dict()
-        if internal_cookie:
-            crew_entry["internal_cookie"] = internal_cookie
+        _prepare_internal_session(container, crew_id, podman=podman)
         if policy_version is not None:
             crew_entry["policy_version"] = policy_version
             crew_entry["policy_signing_key_id"] = _secret_identifier(policy_signing_key)

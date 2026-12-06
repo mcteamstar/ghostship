@@ -466,7 +466,7 @@ class TestDispatchCaptainCheckinMemoryPressure(unittest.TestCase):
         fake_lc = MagicMock()
         fake_lc._require_crew.return_value = self.crew_dict
         fake_lc._to_crew.return_value = self.crew_obj
-        fake_lc._write_dashboard_cookie = MagicMock()
+        fake_lc._prepare_internal_session = MagicMock(return_value=True)
         fake_lc._crew_api_with_recovery = MagicMock()
         return fake_lc
 
@@ -553,7 +553,7 @@ class TestDispatchCaptainCheckinClaudeModelOverride(unittest.TestCase):
         fake_lc = MagicMock()
         fake_lc._require_crew.return_value = crew_dict
         fake_lc._to_crew.return_value = crew_obj
-        fake_lc._write_dashboard_cookie = MagicMock()
+        fake_lc._prepare_internal_session = MagicMock(return_value=True)
 
         spawn_calls = []
 
@@ -612,7 +612,7 @@ class TestSteerCaptainCheckinFallback(unittest.TestCase):
         fake_lc = MagicMock()
         fake_lc._require_crew.return_value = crew_dict
         fake_lc._to_crew.return_value = self.crew_obj
-        fake_lc._write_dashboard_cookie = MagicMock()
+        fake_lc._prepare_internal_session = MagicMock(return_value=True)
 
         # /continue raises httpx.HTTPStatusError 400 (TRN-285 M-4 classification)
         bad_req = httpx.Request("POST", "http://gateway.test/api/spawn/old-task-001/continue")
@@ -665,7 +665,7 @@ class TestCaptainDoOrderReorder(unittest.TestCase):
         fake_lc._require_crew.return_value = self.crew_dict
         fake_lc._to_crew.return_value = self.crew_obj
         fake_lc._ensure_crew_running.return_value = self.crew_dict
-        fake_lc._write_dashboard_cookie = MagicMock()
+        fake_lc._prepare_internal_session = MagicMock(return_value=True)
         fake_lc._crew_api_with_recovery = MagicMock(
             return_value={"id": "new-raven-task"}
         )
@@ -1023,7 +1023,7 @@ class TestSteerCaptainCheckinHttpxErrors(unittest.TestCase):
         fake_lc._require_crew.return_value = self.crew_dict_with_sched
         fake_lc._to_crew.return_value = self.crew_obj
         fake_lc._crew_api_with_recovery.side_effect = api_side_effect
-        fake_lc._write_dashboard_cookie = MagicMock()
+        fake_lc._prepare_internal_session = MagicMock(return_value=True)
 
         with (
             patch("transport.captain_engine._lc", return_value=fake_lc),
@@ -1059,7 +1059,7 @@ class TestSteerCaptainCheckinHttpxErrors(unittest.TestCase):
         fake_lc._require_crew.return_value = self.crew_dict_with_sched
         fake_lc._to_crew.return_value = self.crew_obj
         fake_lc._crew_api_with_recovery.side_effect = side_effect
-        fake_lc._write_dashboard_cookie = MagicMock()
+        fake_lc._prepare_internal_session = MagicMock(return_value=True)
 
         with (
             patch("transport.captain_engine._lc", return_value=fake_lc),

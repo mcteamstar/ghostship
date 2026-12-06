@@ -685,7 +685,6 @@ try:
         _inject_codex_auth,
         _inject_policy,
         _mint_cookie,
-        _mint_internal_cookie,
         _nuke_login_container,
         _nuke_claude_login_container,
         _nuke_codex_login_container,
@@ -728,7 +727,6 @@ try:
         _to_crew,
         _validate_agent,
         _wait_gateway,
-        _write_dashboard_cookie,
     )
 except ModuleNotFoundError:
     from transport.lifecycle import (  # local dev
@@ -774,7 +772,6 @@ except ModuleNotFoundError:
         _inject_codex_auth,
         _inject_policy,
         _mint_cookie,
-        _mint_internal_cookie,
         _nuke_login_container,
         _nuke_claude_login_container,
         _nuke_codex_login_container,
@@ -817,7 +814,6 @@ except ModuleNotFoundError:
         _to_crew,
         _validate_agent,
         _wait_gateway,
-        _write_dashboard_cookie,
     )
 
 # Academy comp/manifest/validation surface — extracted from lifecycle

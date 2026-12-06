@@ -10,10 +10,10 @@ import sys
 from pathlib import Path
 from urllib import error, request
 
-_BASE_URL = "http://localhost:5476"
-_COOKIE_PATH = Path("/home/kirocrew/.kiro/crew/.dashboard_cookie")
+_SESSION_PATH = Path("/home/kirocrew/.kiro/crew/.gateway_session.json")
+_LOOPBACK_HOSTS = {"127.0.0.1": "127.0.0.1", "::1": "[::1]"}
+_GATEWAY_PORT = 5476
 _COOKIE_NAME = "mc_token_5476"
-_DEFAULT_ORIGIN = _BASE_URL
 _PERSONA_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 _TASK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _MODEL_MAX_LENGTH = 500
@@ -92,21 +92,25 @@ def _read_task_text() -> str:
     return text
 
 
-def _read_cookie() -> str:
+def _read_session() -> tuple[str, str]:
     try:
-        cookie = _COOKIE_PATH.read_text(encoding="utf-8").strip()
-    except OSError as exc:
-        raise SpawnError("could not read dashboard cookie") from exc
-    if not cookie:
-        raise SpawnError("dashboard cookie is empty")
-    if not _COOKIE_VALUE_RE.fullmatch(cookie):
-        raise SpawnError("dashboard cookie has invalid format")
-    return cookie
+        session = json.loads(_SESSION_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SpawnError("could not read crew-local gateway session") from exc
+    if not isinstance(session, dict) or session.get("version") != 1:
+        raise SpawnError("invalid crew-local gateway session version")
+    address = session.get("address")
+    if not isinstance(address, str) or address not in _LOOPBACK_HOSTS:
+        raise SpawnError("invalid crew-local gateway address")
+    cookie = session.get("cookie")
+    if not isinstance(cookie, str) or not _COOKIE_VALUE_RE.fullmatch(cookie):
+        raise SpawnError("gateway session cookie has invalid format")
+    return f"http://{_LOOPBACK_HOSTS[address]}:{_GATEWAY_PORT}", cookie
 
 
-def _origin() -> str:
+def _origin(base_url: str) -> str:
     configured = os.environ.get("KIROCREW_CORS_ORIGINS", "")
-    return configured.split(",", 1)[0].strip() or _DEFAULT_ORIGIN
+    return configured.split(",", 1)[0].strip() or base_url
 
 
 def _redact(text: str, cookie: str) -> str:
@@ -124,12 +128,13 @@ def _request_gateway(
     path: str,
     payload: dict[str, object] | None,
     cookie: str,
+    base_url: str,
 ) -> str:
     data = None
     headers = {
         "Accept": "application/json",
         "Cookie": f"{_COOKIE_NAME}={cookie}",
-        "Origin": _origin(),
+        "Origin": _origin(base_url),
     }
     if payload is not None:
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -139,7 +144,7 @@ def _request_gateway(
     # as well: following a gateway-supplied Location could send the cookie or
     # request body away from the crew's own loopback gateway.
     req = request.Request(
-        f"{_BASE_URL}{path}",
+        f"{base_url}{path}",
         data=data,
         headers=headers,
         method=method,
@@ -192,8 +197,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             payload = {"task": _read_task_text()}
             method = "POST"
-        cookie = _read_cookie()
-        output = _request_gateway(operation, method, path or "", payload, cookie)
+        base_url, cookie = _read_session()
+        output = _request_gateway(operation, method, path or "", payload, cookie, base_url)
     except SpawnError as exc:
         print("ghostship-spawn: " + " ".join(str(exc).splitlines()), file=sys.stderr)
         return 1

@@ -387,43 +387,44 @@ def _to_crew(crew_id: str, crew) -> Crew:
     return Crew.from_dict(crew_id, crew)
 
 
-_DASHBOARD_COOKIE_PATH = "/home/kirocrew/.kiro/crew/.dashboard_cookie"
+# Serialize publication and registry updates for the same crew. A bounded
+# lock table avoids retaining a lock for every historical crew ID.
+_loopback_session_locks = tuple(threading.Lock() for _ in range(32))
+_SPAWN_HELPER_PATH = Path("/skills/ghostship-spawn/scripts/ghostship-spawn")
 
 
-def _write_dashboard_cookie(podman: "PodmanClient", container: str, cookie: str) -> bool:
-    """Write the dashboard cookie value to .dashboard_cookie inside the container.
-
-    Writes ``mc_token_<port>=<value>`` raw value (not the full header) to
-    ``/home/kirocrew/.kiro/crew/.dashboard_cookie`` with mode 0600 so crew
-    members can read it via ``$(cat .dashboard_cookie)`` and construct
-    ``Cookie: mc_token_5476=$COOKIE`` for gateway REST calls.
-
-    Non-fatal — returns True on success, False on failure (logged as WARNING).
-    Parallel to ``.local_secret`` which the gateway writes itself at startup.
-    """
+def _prepare_internal_session(container: str, crew_id: str, *, podman: PodmanClient | None = None) -> bool:
+    """Validate or migrate a crew's internal session and managed spawn helper."""
+    lock = _loopback_session_locks[hash(crew_id) % len(_loopback_session_locks)]
     try:
-        # SEC-2: build a minimal in-memory tar holding the cookie value as a
-        # single member with mode 0600, and untar it into the target directory
-        # via container_archive_put. The cookie value never passes through a
-        # shell, so no interpolation/injection surface exists.
-        dest_dir = os.path.dirname(_DASHBOARD_COOKIE_PATH)
-        member_name = os.path.basename(_DASHBOARD_COOKIE_PATH)
-        payload = cookie.encode("utf-8")
-        buf = io.BytesIO()
-        with tarfile.open(fileobj=buf, mode="w") as tar:
-            info = tarfile.TarInfo(name=member_name)
-            info.size = len(payload)
-            info.mode = 0o600
-            tar.addfile(info, io.BytesIO(payload))
-        buf.seek(0)
-        podman.container_archive_put(container, dest_dir, buf.read())
-        logger.debug("Dashboard cookie written to %s in %s", _DASHBOARD_COOKIE_PATH, container)
+        if podman is None:
+            podman = _get_podman()
+        with lock:
+            with registry:
+                entry = registry._reg["crews"].get(crew_id)
+                if entry is None or entry.get("container") != container:
+                    return False
+                current = entry.get("internal_session")
+            script = Path(__file__).with_name("prepare_loopback_session.py").read_text()
+            helper = _SPAWN_HELPER_PATH.read_text()
+            data = json.dumps({"session": current, "helper": helper}).encode()
+            output = podman.container_exec_stdin(
+                container, ["python3", "-c", script], data, timeout=50,
+            )
+            pair = json.loads(output)
+            if (not isinstance(pair, dict) or pair.get("version") != 1
+                    or pair.get("address") not in ("127.0.0.1", "::1")
+                    or not isinstance(pair.get("cookie"), str) or not pair["cookie"]):
+                return False
+            with registry:
+                entry = registry._reg["crews"].get(crew_id)
+                if entry is None or entry.get("container") != container:
+                    return False
+                entry["internal_session"] = pair
+                entry.pop("internal_cookie", None)
         return True
-    except Exception as exc:
-        logger.warning(
-            "Failed to write dashboard cookie to %s in %s: %s",
-            _DASHBOARD_COOKIE_PATH, container, exc,
-        )
+    except Exception:
+        logger.warning("Crew %s internal gateway session is unavailable", crew_id)
         return False
 
 
@@ -433,10 +434,7 @@ def _refresh_cookie(crew, crew_id: str) -> bool:
     Returns True on success, False on failure. On success the registry is
     updated with the new cookie value so subsequent calls use it.
 
-    Also mints a new internal cookie (loopback-bound, for crew members) and
-    updates ``.dashboard_cookie`` inside the container plus the registry's
-    ``internal_cookie`` field.  Internal cookie failure is non-fatal — the
-    external cookie refresh still returns True.
+    Also reconciles the separate crew-local session before the next check-in.
     """
     try:
         podman = _get_podman()
@@ -448,14 +446,9 @@ def _refresh_cookie(crew, crew_id: str) -> bool:
     if not new_cookie:
         return False
 
-    # Also mint an internally-bound cookie for crew member spawn auth.
-    new_internal = _mint_internal_cookie(podman, c.container)
-
     with registry:
         if crew_id in registry._reg["crews"]:
             registry._reg["crews"][crew_id]["cookie"] = new_cookie
-            if new_internal:
-                registry._reg["crews"][crew_id]["internal_cookie"] = new_internal
         # H-1 fix: update the in-memory crew dict inside the lock so the
         # registry write and the local reference are both updated atomically.
         # This eliminates the stale-cookie window where the registry is already
@@ -464,14 +457,7 @@ def _refresh_cookie(crew, crew_id: str) -> bool:
         if isinstance(crew, dict):
             crew["cookie"] = new_cookie
 
-    if new_internal:
-        c.internal_cookie = new_internal
-        if isinstance(crew, dict):
-            crew["internal_cookie"] = new_internal
-        _write_dashboard_cookie(podman, c.container, new_internal)
-    else:
-        logger.warning("Internal cookie refresh failed for crew %s", crew_id)
-
+    _prepare_internal_session(c.container, crew_id, podman=podman)
     logger.info("Cookie refreshed for crew %s", crew_id)
     return True
 
@@ -802,56 +788,6 @@ def _mint_cookie(podman: PodmanClient, container: str, crew_url: str) -> str | N
         return cookie_val or None
     except Exception as e:
         logger.error("Cookie mint failed: %s", e)
-        return None
-
-
-def _mint_internal_cookie(podman: PodmanClient, container: str) -> str | None:
-    """Mint a dashboard cookie bound to 127.0.0.1 by doing the exchange from inside.
-
-    Runs both the token mint and the token exchange inside the container so the
-    resulting session cookie is bound to loopback (127.0.0.1) rather than the
-    transport host's IP.  Crew members can then use this cookie for gateway REST
-    calls (spawn, steer, continue) from inside the container without hitting the
-    IP-mismatch check.
-
-    Returns the raw cookie value (without the ``mc_token_<port>=`` prefix) or
-    None on any failure.  Non-fatal — callers log a WARNING and continue.
-    """
-    try:
-        # Step 1: mint a one-time URL token (runs inside container, unchanged)
-        raw = podman.container_exec(
-            container,
-            ["kirocrew", "token", "--ttl", "24h"],
-        )
-        m = re.search(r'token=([A-Za-z0-9._-]+)', raw)
-        if not m:
-            logger.warning(
-                "Internal cookie mint: could not parse token from `kirocrew token` output "
-                "(%d bytes)", len(raw)
-            )
-            return None
-        token = m.group(1)
-
-        # Step 2: exchange from INSIDE the container so cookie binds to 127.0.0.1
-        curl_out = podman.container_exec(
-            container,
-            ["curl", "-si", f"http://localhost:{CREW_GATEWAY_PORT}/?token={token}"],
-        )
-        cookie_val = ""
-        prefix = f"mc_token_{CREW_GATEWAY_PORT}="
-        empty_marker = f'mc_token_{CREW_GATEWAY_PORT}=""'
-        for line in curl_out.splitlines():
-            low = line.lower()
-            if low.startswith("set-cookie:") and prefix in line and empty_marker not in line:
-                cookie_val = line.split(prefix)[1].split(";")[0].strip()
-                break
-        if not cookie_val:
-            logger.warning("Internal cookie mint: Set-Cookie not found in curl output")
-            return None
-        logger.debug("Internal cookie minted for %s", container)
-        return cookie_val
-    except Exception as exc:
-        logger.warning("Internal cookie mint failed for %s: %s", container, exc)
         return None
 
 

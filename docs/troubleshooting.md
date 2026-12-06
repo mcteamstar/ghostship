@@ -563,3 +563,17 @@ After a reset, rebuild the ghostship images and restart:
 ```bash
 ./install.sh
 ```
+
+### Crew-local spawn reports `403 IP mismatch`
+
+Crew-local gateway sessions bind to the loopback address used when Ghostship
+mints the cookie. Ghostship prefers IPv4 for a new session and uses IPv6 when
+IPv4 cannot establish one. The spawn helper sends its requests to the same
+literal address, using the versioned session file in the crew home.
+
+After an upgrade, Captain updates the managed helper and refreshes legacy
+cookie-only state before dispatching or continuing Raven. If Captain reports
+that the internal gateway session is unavailable, check the transport log and
+verify the crew gateway listens on at least one loopback family. Once the
+gateway is reachable, the next check-in can provision a new session. The Portal
+and browser session use separate credentials.
