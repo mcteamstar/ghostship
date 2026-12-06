@@ -150,8 +150,11 @@ for category in "${SELECTED_CATEGORIES[@]}"; do
       run_category integration run_integration
       ;;
     e2e)
+      # tests/e2e/isolated is its own lane (tests/e2e/isolated/run.sh builds a
+      # disposable Linux stack and runs test_service.py directly); pytest
+      # collection would fail on its required env vars.
       run_category e2e \
-        python3 -m pytest tests/e2e -p no:xdist
+        python3 -m pytest tests/e2e --ignore=tests/e2e/isolated -p no:xdist
       ;;
   esac
 done
