@@ -678,3 +678,47 @@ kiro-cli mcp add --name ghostship \
 For a KiroCrew base image rollback, restore the previous image digest and its
 matching Kiro CLI database seed together, then rebuild Ghostship. Existing crews
 keep their original image. Verify authentication on a fresh crew.
+
+### Inference routing by credential profile
+
+Claude and Codex can each use different inference routes on the same
+transport. Configure the route under the backend and credential profile name:
+
+```yaml
+backends:
+  claude:
+    profiles:
+      local:
+        base_url: http://inference.example
+        model:
+          default: local-model
+      default:
+        base_url: null
+  codex:
+    profiles:
+      local:
+        base_url: http://inference.example/v1
+        model:
+          default: local-model
+      default:
+        base_url: null
+```
+
+Store the gateway keys separately with
+`ghostship auth login claude --method api-key --profile local` and
+`ghostship auth login codex --method api-key --profile local`. Apply the
+configuration with `ghostship install`, then launch a new crew with the
+corresponding backend and `profile="local"`. Verify the gateway serves
+Anthropic Messages for Claude and OpenAI Responses for Codex.
+
+An omitted profile URL inherits the backend URL for API-key login. An
+explicit YAML null selects the backend's native endpoint. With profile routing
+enabled, hosted login methods use the native endpoint and an explicit custom
+URL requires API-key login. Put keys in the credential store rather than in
+the URL or YAML. Backends without profile routing retain the previous behavior.
+
+The profile model is a fallback, ahead of the backend and transport model
+defaults. Persona model pins, an explicit dispatch model, and backend model
+overrides keep their existing precedence. A changed profile route requires
+crew recreation because the endpoint and static credentials are injected at
+creation. Preserve needed workspace files before recreating a crew.

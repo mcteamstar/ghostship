@@ -33,6 +33,11 @@ import tarfile
 from dataclasses import dataclass
 from typing import Any
 
+try:
+    from .inference_routes import check_route
+except ImportError:  # container entry point
+    from inference_routes import check_route
+
 logger = logging.getLogger(__name__)
 
 
@@ -82,6 +87,45 @@ _BACKEND_STATIC_VARIABLES = {
     "codex": ("OPENAI_API_KEY",),
     "claude": ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"),
 }
+
+
+def _seed_codex_api_key(podman, container: str, payload: str | bytes, route) -> None:
+    """Configure a custom Responses provider and initialize its ACP auth."""
+    import json
+
+    key = payload.encode("utf-8") if isinstance(payload, str) else payload
+    # codex-acp can drop OPENAI_BASE_URL when spawning app-server. Use the
+    # provider configuration it reads from the same home as its auth store.
+    model = f'model = {json.dumps(route.model_default, ensure_ascii=False)}\n' if route.model_default else ""
+    config = (
+        '# Managed by Ghostship for the crew inference route.\n'
+        f'{model}'
+        'model_provider = "ghostship_profile"\n'
+        'forced_login_method = "api"\n\n'
+        '[model_providers.ghostship_profile]\n'
+        'name = "Ghostship profile"\n'
+        f'base_url = {json.dumps(route.base_url, ensure_ascii=False)}\n'
+        'wire_api = "responses"\n'
+        'requires_openai_auth = true\n'
+        'supports_websockets = false\n'
+    )
+    write_config = (
+        "import os, pathlib, sys;"
+        "p=pathlib.Path(os.environ.get('CODEX_HOME') or pathlib.Path.home()/'.codex')/'config.toml';"
+        "p.parent.mkdir(mode=0o700, parents=True, exist_ok=True);"
+        "data=sys.stdin.read();"
+        "sys.exit('Codex configuration already exists') if p.exists() and p.read_text()!=data else None;"
+        "p.write_text(data) if not p.exists() else None"
+    )
+    try:
+        podman.container_exec_stdin(
+            container, ["python3", "-c", write_config], config.encode("utf-8"),
+        )
+        podman.container_exec_stdin(
+            container, ["codex", "login", "--with-api-key"], key + b"\n",
+        )
+    except Exception:
+        raise RuntimeError("Could not configure the Codex inference provider and API-key authentication.") from None
 
 
 def is_static_credential(backend: str, method: str | None) -> bool:
@@ -502,6 +546,14 @@ class CrewLauncher:
         profile = c.acp_profile or "default"
         backend = c.acp_backend or "kiro"
         credential = _cred_store.get(backend, profile)
+        try:
+            from .lifecycle import cfg
+        except ImportError:  # container entry point
+            from lifecycle import cfg
+        try:
+            route = check_route(cfg, podman, crew, credential.get("method") if credential else None)
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from exc
 
         # H-3 fix (D3): Consolidate the early in-progress check and the leader
         # election under a single lock acquisition. The previous two-step
@@ -658,6 +710,8 @@ class CrewLauncher:
                     method = credential.get("method")
                     if backend == "codex" and method == "chatgpt":
                         _inject_codex_auth(podman, c.container, _oauth_archive(credential))
+                    elif backend == "codex" and method == "api-key" and route and route.base_url:
+                        _seed_codex_api_key(podman, c.container, credential["payload"], route)
                     elif backend == "claude" and method == "oauth":
                         _inject_claude_auth(podman, c.container, _oauth_archive(credential))
                     elif backend == "kiro" and method in ("builder-id", "identity-center"):
@@ -673,6 +727,7 @@ class CrewLauncher:
                 c.container,
                 _resolve_comp(c.comp),
                 backend=c.acp_backend or "kiro",
+                **({"model_default": route.model_default} if route and route.model_default else {}),
             )
             podman.container_stop(c.container)
             podman.container_start(c.container)
@@ -828,6 +883,7 @@ class CrewLauncher:
         backend: str,
         acp_profile: str = "default",
         credential: dict | None = None,
+        inference_route=None,
     ) -> dict:
         """Complete crew setup after auth is confirmed.
 
@@ -913,7 +969,7 @@ class CrewLauncher:
         if _cred is None and backend in ("claude", "codex"):
             raise RuntimeError(f"No usable credential for {backend} profile {acp_profile!r}")
         if backend == "claude":
-            _effective_endpoint = ANTHROPIC_BASE_URL or "api.anthropic.com"
+            _effective_endpoint = (inference_route.base_url if inference_route else ANTHROPIC_BASE_URL) or "api.anthropic.com"
             logger.warning(
                 "Claude backend: crew %s requires outbound access to "
                 "%s to function", crew_id, _effective_endpoint,
@@ -924,7 +980,7 @@ class CrewLauncher:
                 payload = _oauth_archive(_cred)
                 _inject_claude_auth(podman, container, payload)
         elif backend == "codex":
-            _effective_endpoint = OPENAI_BASE_URL or "api.openai.com"
+            _effective_endpoint = (inference_route.base_url if inference_route else OPENAI_BASE_URL) or "api.openai.com"
             logger.warning(
                 "Codex backend: crew %s requires outbound access to "
                 "%s to function", crew_id, _effective_endpoint,
@@ -934,6 +990,8 @@ class CrewLauncher:
             if _cred and _cred["method"] == "chatgpt":
                 payload = _oauth_archive(_cred)
                 _inject_codex_auth(podman, container, payload)
+            elif _cred and _cred["method"] == "api-key" and inference_route and inference_route.base_url:
+                _seed_codex_api_key(podman, container, _cred["payload"], inference_route)
         else:
             # kiro path: api-key credential was already injected as KIRO_API_KEY
             # env var at container_create time. For device flows (builder-id,
@@ -943,7 +1001,11 @@ class CrewLauncher:
 
         policy_signing_key = __import__("secrets").token_hex(32)
 
-        _patch_crew_config(podman, container, comp_entry, backend=backend)
+        _patch_crew_config(
+            podman, container, comp_entry, backend=backend,
+            **({"model_default": inference_route.model_default}
+               if inference_route and inference_route.model_default else {}),
+        )
 
         podman.container_stop(container)
         podman.container_start(container)
@@ -1018,6 +1080,7 @@ class CrewLauncher:
             comp=comp,
             acp_backend=backend,
             acp_profile=acp_profile,
+            inference_route=inference_route.record() if inference_route else None,
             created_at=datetime.now(timezone.utc).isoformat(),
             last_used=time.time(),
             enrolled_agents=[n.removesuffix(".json") for n in copied_agents],

@@ -48,6 +48,11 @@ try:
 except ImportError:
     from transport.config import Config  # local dev
 
+try:
+    from .inference_routes import check_route, resolve_route
+except ImportError:  # container entry point
+    from inference_routes import check_route, resolve_route
+
 logger = logging.getLogger(__name__)
 
 # Serialize completion and logout so a newly committed credential cannot be
@@ -343,6 +348,12 @@ class LoginFlow(ABC):
         sentinel immediately before releasing the lock so concurrent callers
         cannot race past the pending check.
         """
+        method = {"claude": "oauth", "codex": "chatgpt"}.get(self.backend)
+        if method:
+            try:
+                resolve_route(cfg, self.backend, profile, method)
+            except ValueError as exc:
+                return {"error": str(exc)}
         # Merge profile into pending_extra so it travels with the flow state.
         if pending_extra is None:
             pending_extra = {"profile": profile}
@@ -568,21 +579,24 @@ def _propagate_credential(podman, backend: str, profile: str, inject) -> list[st
     """
     with registry:
         targets = [
-            (crew_id, info["container"])
+            (crew_id, dict(info))
             for crew_id, info in registry._reg["crews"].items()
             if info.get("status") == "running"
             and info.get("acp_backend", "kiro") == backend
             and info.get("acp_profile", "default") == profile
         ]
     failed: list[str] = []
-    for crew_id, container in targets:
+    for crew_id, info in targets:
+        container = info["container"]
         try:
-            if _cred_store.get(backend, profile) is None:
+            credential = _cred_store.get(backend, profile)
+            if credential is None:
                 logger.info(
                     "[%s] profile %s no longer stored; skipping injection into crew %s",
                     backend, profile, crew_id,
                 )
                 continue
+            check_route(cfg, podman, info, credential.get("method"))
             inject(podman, container)
         except Exception:
             logger.warning(
@@ -1850,6 +1864,10 @@ async def _handle_login_claude_setup_token_post(request: Request) -> Response:
     if err is not None:
         return err
     with _credential_transaction_lock:
+        try:
+            resolve_route(cfg, "claude", profile, "setup-token")
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
         _cred_store.put("claude", "setup-token", secret.strip(), profile=profile)
     _security.audit_auth_event(
         action="login", outcome="success", account="claude",

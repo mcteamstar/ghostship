@@ -60,6 +60,8 @@ class ComposeConfig:
     ga_pickup_max_poll_secs: str = "30"
     ga_crew_agent: str = "kiro"
     anthropic_base_url: str = ""
+    ga_codex_profiles: str = ""
+    ga_claude_profiles: str = ""
     openai_base_url: str = ""
     kiro_identity_provider: str = ""
     kiro_region: str = ""
@@ -181,6 +183,8 @@ def generate_compose(config: ComposeConfig) -> str:
         "GA_PICKUP_MAX_POLL_SECS": config.ga_pickup_max_poll_secs,
         "GA_CREW_AGENT": config.ga_crew_agent,
         "ANTHROPIC_BASE_URL": config.anthropic_base_url,
+        "GA_CODEX_PROFILES": config.ga_codex_profiles,
+        "GA_CLAUDE_PROFILES": config.ga_claude_profiles,
         "OPENAI_BASE_URL": config.openai_base_url,
         "KIRO_IDENTITY_PROVIDER": config.kiro_identity_provider,
         "KIRO_REGION": config.kiro_region,
@@ -369,6 +373,8 @@ def _config_from_env() -> ComposeConfig:
         ga_pickup_max_poll_secs=env.get("GA_PICKUP_MAX_POLL_SECS", "30"),
         ga_crew_agent=env.get("GA_CREW_AGENT", "kiro"),
         anthropic_base_url=env.get("ANTHROPIC_BASE_URL", ""),
+        ga_codex_profiles=env.get("GA_CODEX_PROFILES", ""),
+        ga_claude_profiles=env.get("GA_CLAUDE_PROFILES", ""),
         openai_base_url=env.get("OPENAI_BASE_URL", ""),
         kiro_identity_provider=env.get("KIRO_IDENTITY_PROVIDER", ""),
         kiro_region=env.get("KIRO_REGION", ""),

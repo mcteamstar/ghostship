@@ -447,6 +447,8 @@ def main() -> None:
         ga_pickup_max_poll_secs=_g("GA_PICKUP_MAX_POLL_SECS", "30"),
         ga_crew_agent=ga_crew_agent,
         anthropic_base_url=_g("ANTHROPIC_BASE_URL"),
+        ga_codex_profiles=_g("GA_CODEX_PROFILES"),
+        ga_claude_profiles=_g("GA_CLAUDE_PROFILES"),
         openai_base_url=_g("OPENAI_BASE_URL"),
         kiro_identity_provider=_g("KIRO_IDENTITY_PROVIDER"),
         kiro_region=_g("KIRO_REGION"),

@@ -40,6 +40,8 @@ This module is intentionally dependency-light: only PyYAML and the stdlib.
 from __future__ import annotations
 
 import argparse
+import json
+from urllib.parse import urlsplit
 import ipaddress
 import os
 import re
@@ -119,6 +121,8 @@ DEFAULTS: dict[str, str] = {
     "KIRO_IDENTITY_PROVIDER": "",
     "KIRO_REGION": "",
     "ANTHROPIC_BASE_URL": "",
+    "GA_CLAUDE_PROFILES": {},
+    "GA_CODEX_PROFILES": {},
     "OPENAI_BASE_URL": "",
     # ── per-backend model control (TRN-257) ──
     "KC_MODEL_KIRO_OVERRIDE": "",
@@ -208,6 +212,8 @@ _KEY_MAP: dict[tuple[str, ...], str] = {
     ("backends", "default"): "GA_CREW_AGENT",
     ("backends", "kiro", "identity_center", "url"): "KIRO_IDENTITY_PROVIDER",
     ("backends", "kiro", "identity_center", "region"): "KIRO_REGION",
+    ("backends", "claude", "profiles"): "GA_CLAUDE_PROFILES",
+    ("backends", "codex", "profiles"): "GA_CODEX_PROFILES",
     ("backends", "claude", "base_url"): "ANTHROPIC_BASE_URL",
     ("backends", "codex", "base_url"): "OPENAI_BASE_URL",
     # per-backend model control (TRN-257)
@@ -532,6 +538,30 @@ def _normalise_scalar(value: Any) -> str:
     return str(value)
 
 
+def _profile_config_json(value: Any, path: str) -> str:
+    if not isinstance(value, dict):
+        raise ValueError(f"{path} must be a mapping")
+    for name, route in value.items():
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])?", name):
+            raise ValueError(f"{path} contains an invalid profile name")
+        label = f"{path}.{name}"
+        if not isinstance(route, dict) or route.keys() - {"base_url", "model"}:
+            raise ValueError(f"{label} accepts only base_url and model")
+        url = route.get("base_url")
+        if url is not None:
+            parsed = urlsplit(url) if isinstance(url, str) else None
+            if (not parsed or parsed.scheme not in ("http", "https")
+                    or not parsed.hostname or parsed.username is not None
+                    or parsed.query or parsed.fragment or any(c.isspace() for c in url)):
+                raise ValueError(f"{label}.base_url must be an HTTP(S) URL without credentials, query or fragment")
+        model = route.get("model", {})
+        if not isinstance(model, dict) or model.keys() - {"default"}:
+            raise ValueError(f"{label}.model accepts only default")
+        if "default" in model and (not isinstance(model["default"], str) or not model["default"].strip()):
+            raise ValueError(f"{label}.model.default must be a nonempty string")
+    return json.dumps(value, sort_keys=True)
+
+
 def flatten_to_env(merged: dict[str, Any]) -> dict[str, str]:
     """Flatten a merged config tree into ``{ENV_VAR: value}``.
 
@@ -550,6 +580,9 @@ def flatten_to_env(merged: dict[str, Any]) -> dict[str, str]:
             continue
         if path == _API_KEY_PATH:
             continue  # three-state; handled by _api_key_env below
+        if var in ("GA_CLAUDE_PROFILES", "GA_CODEX_PROFILES"):
+            env[var] = _profile_config_json(value, ".".join(path))
+            continue
         env[var] = _normalise_scalar(value)
     env.update(_api_key_env(_lookup_path(merged, _API_KEY_PATH)))
     env.update(_require_api_key_env(_lookup_path(merged, _REQUIRE_API_KEY_PATH)))

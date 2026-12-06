@@ -345,3 +345,35 @@ class TestProfileLaunch(_LaunchHarness):
         self.assertEqual(listed["default-crew"], "default")
         self.assertEqual(listed["corp-crew"], "corp")
         self.assertEqual(listed["legacy-crew"], "default")  # legacy entry defaults to "default"
+
+
+class TestLaunchInferenceProfiles(_LaunchHarness):
+    ENABLED = "claude,codex"
+
+    def test_backend_profiles_use_their_own_route_and_key(self):
+        local = {"base_url": "http://supply.example", "model": {"default": "qwen4"}}
+        hosted = {"base_url": None}
+        config = Config(
+            ga_claude_profiles={"local": local, "default": hosted},
+            ga_codex_profiles={"local": local, "default": hosted},
+        )
+        with patch.object(self.tools, "cfg", config):
+            for backend, env_prefix in (("claude", "ANTHROPIC"), ("codex", "OPENAI")):
+                self.store.put(backend, "api-key", f"{backend}-local", profile="local")
+                self.store.put(backend, "api-key", f"{backend}-hosted")
+                for profile, suffix in (("local", "local"), (None, "hosted")):
+                    with self.subTest(backend=backend, profile=profile):
+                        result = self.tools.launch(
+                            f"{backend}-{suffix}", backend=backend,
+                            profile=profile, dashboard=False,
+                        )
+                        self.assertNotIn("error", result)
+                        env = self.podman.created_envs[-1]
+                        self.assertEqual(env[f"{env_prefix}_API_KEY"], f"{backend}-{suffix}")
+                        route = self.finish_calls[-1]["inference_route"]
+                        if profile:
+                            self.assertEqual(env[f"{env_prefix}_BASE_URL"], "http://supply.example")
+                            self.assertEqual(route.model_default, "qwen4")
+                        else:
+                            self.assertNotIn(f"{env_prefix}_BASE_URL", env)
+                            self.assertIsNone(route.model_default)

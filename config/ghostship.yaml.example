@@ -193,6 +193,13 @@ backends:
   #   # Anthropic-compatible base URL (e.g. a local LiteLLM proxy).
   #   # Credentials go via `ghostship auth login claude`, not here.
   #   base_url: ""
+  #   profiles:
+  #     local:
+  #       base_url: http://inference.example
+  #       model:
+  #         default: local-model
+  #     hosted:
+  #       base_url: null
   #
   # codex:
   #   # Per-backend model control for codex crews (see kiro.model above).
@@ -203,6 +210,13 @@ backends:
   #   # OpenAI-compatible base URL. Empty = https://api.openai.com/v1.
   #   # Credentials go via `ghostship auth login codex`, not here.
   #   base_url: ""
+  #   profiles:
+  #     local:
+  #       base_url: http://inference.example/v1
+  #       model:
+  #         default: local-model
+  #     hosted:
+  #       base_url: null
 
 # ── Portal (Caddy reverse proxy) ──────────────────────────────────────────────
 

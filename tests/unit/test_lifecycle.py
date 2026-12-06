@@ -1506,11 +1506,11 @@ class TestPatchFollowsCrewBackend(unittest.TestCase):
             p.start()
         self.addCleanup(lambda: [p.stop() for p in self._patchers])
 
-    def _config_overrides(self, backend):
+    def _config_overrides(self, backend, **kwargs):
         import base64
         import json
         rec = _ExecRecorder()
-        self.life._patch_crew_config(rec, "gs-crew-x", backend=backend)
+        self.life._patch_crew_config(rec, "gs-crew-x", backend=backend, **kwargs)
         return json.loads(base64.b64decode(rec.calls[-1][-1]))
 
     def _agent_overrides(self, backend):
@@ -1560,6 +1560,12 @@ class TestPatchFollowsCrewBackend(unittest.TestCase):
                         agent = self._agent_overrides(backend)
                     self.assertEqual(agent["model"], expected)
                     self.assertNotIn("default_model", agent)
+
+    def test_profile_model_is_the_gateway_fallback(self):
+        for backend in ("claude", "codex"):
+            with self.subTest(backend=backend):
+                agent = self._config_overrides(backend, model_default="qwen4")["agent"]
+                self.assertEqual(agent["model"], "qwen4")
 
     def test_patch_models_uses_crew_backend(self):
         rec = _ExecRecorder()

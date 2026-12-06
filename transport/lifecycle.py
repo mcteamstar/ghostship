@@ -1319,6 +1319,7 @@ def _patch_crew_config(
     comp_entry: dict | None = None,
     *,
     backend: str,
+    model_default: str | None = None,
 ) -> None:
     """Patch KiroCrew config while the container is running.
 
@@ -1416,7 +1417,7 @@ def _patch_crew_config(
         agent_overrides["sandbox_allow_unsandboxed_exec"] = True
     # KiroCrew consumes agent.model as its global fallback, below persona pins.
     # Always write auto when unset so reapplying config clears an earlier pin.
-    agent_overrides["model"] = _resolve_backend_default_model(backend) or "auto"
+    agent_overrides["model"] = model_default or _resolve_backend_default_model(backend) or "auto"
 
     # Build the full config override structure passed to patch_crew_config.py.
     # The script deep-merges every top-level key into config.local.json, so
@@ -1593,6 +1594,7 @@ def _finish_crew_setup(
     backend: str,
     acp_profile: str = "default",
     credential: dict | None = None,
+    inference_route=None,
 ) -> dict:
     """Complete crew setup after auth is confirmed.
 
@@ -1618,6 +1620,7 @@ def _finish_crew_setup(
         backend=backend,
         acp_profile=acp_profile,
         credential=credential,
+        inference_route=inference_route,
     )
 
 

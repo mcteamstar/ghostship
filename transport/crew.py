@@ -71,6 +71,7 @@ class Crew:
     comp: str = "spec-ops"
     acp_backend: str = "kiro"
     acp_profile: str = "default"
+    inference_route: dict | None = None
     created_at: str = ""
     last_used: float = 0.0
     # In-memory only — the ACP prewarm marker. Excluded from to_dict (D2).
@@ -129,6 +130,7 @@ class Crew:
             "crew_image_version": self.crew_image_version,
             "acp_backend": self.acp_backend,
             "acp_profile": self.acp_profile,
+            **({"inference_route": self.inference_route} if self.inference_route is not None else {}),
             "enrolled_agents": list(self.enrolled_agents),
         }
         if self.internal_cookie:
@@ -165,6 +167,7 @@ class Crew:
             comp=comp,
             acp_backend=d.get("acp_backend", "kiro"),
             acp_profile=d.get("acp_profile", "default"),
+            inference_route=d.get("inference_route"),
             created_at=d.get("created_at", ""),
             last_used=d.get("last_used", 0.0),
             warm_until=0.0,

@@ -239,6 +239,11 @@ try:
 except ModuleNotFoundError:
     from transport import login  # local dev
 
+try:
+    from .inference_routes import resolve_route
+except ImportError:  # container entry point
+    from inference_routes import resolve_route
+
 logger = logging.getLogger(__name__)
 
 # ── Config singleton (D4) ─────────────────────────────────────────────────────
@@ -289,8 +294,6 @@ def _resolve_profile(backend: str, requested: str | None, store: CredentialStore
     _vp_cred(resolved, allow_default=True)
     return resolved
 
-_ANTHROPIC_BASE_URL = cfg.anthropic_base_url
-_OPENAI_BASE_URL = cfg.openai_base_url
 
 
 
@@ -989,6 +992,11 @@ def launch(
                     "instructions": "Open login_url to authenticate, then call launch again.",
                 }
 
+    try:
+        inference_route = resolve_route(cfg, backend, resolved_profile, _cred["method"] if _cred else None)
+    except ValueError as exc:
+        return {"error": str(exc)}
+
     with registry:
         existing = registry._reg["crews"].get(crew_id)
         if existing:
@@ -1047,8 +1055,8 @@ def launch(
             if _cred:
                 if _cred["method"] == "api-key":
                     container_env["ANTHROPIC_API_KEY"] = _cred["payload"].decode("utf-8") if isinstance(_cred["payload"], bytes) else _cred["payload"]
-                    if _ANTHROPIC_BASE_URL:
-                        container_env["ANTHROPIC_BASE_URL"] = _ANTHROPIC_BASE_URL
+                    if inference_route and inference_route.base_url:
+                        container_env["ANTHROPIC_BASE_URL"] = inference_route.base_url
                 elif _cred["method"] == "setup-token":
                     container_env["CLAUDE_CODE_OAUTH_TOKEN"] = _cred["payload"].decode("utf-8") if isinstance(_cred["payload"], bytes) else _cred["payload"]
                 # oauth method: ~/.claude/ is injected in _finish_crew_setup via _inject_claude_auth
@@ -1063,8 +1071,8 @@ def launch(
             if _cred and _cred["method"] == "api-key":
                 container_env["OPENAI_API_KEY"] = _cred["payload"].decode("utf-8") if isinstance(_cred["payload"], bytes) else _cred["payload"]
             # chatgpt method: ~/.codex/ is injected in _finish_crew_setup via _inject_codex_auth
-            if _OPENAI_BASE_URL:
-                container_env["OPENAI_BASE_URL"] = _OPENAI_BASE_URL
+            if inference_route and inference_route.base_url:
+                container_env["OPENAI_BASE_URL"] = inference_route.base_url
         if GA_GIT_AUTHOR_NAME and GA_GIT_AUTHOR_EMAIL:
             container_env["GIT_AUTHOR_NAME"] = GA_GIT_AUTHOR_NAME
             container_env["GIT_AUTHOR_EMAIL"] = GA_GIT_AUTHOR_EMAIL
@@ -1171,7 +1179,7 @@ def launch(
                 registry._reg["crews"].pop(crew_id, None)
             return {"error": f"Gateway not ready within 60s for crew {crew_id}"}
 
-        result = _finish_crew_setup(podman, crew_id, container, volume, home_volume, auth_b64, selected_comp, comp_entry, admiral_secret=_admiral_secret_hex, dashboard=effective_dashboard, backend=backend, acp_profile=resolved_profile, credential=_cred)
+        result = _finish_crew_setup(podman, crew_id, container, volume, home_volume, auth_b64, selected_comp, comp_entry, admiral_secret=_admiral_secret_hex, dashboard=effective_dashboard, backend=backend, acp_profile=resolved_profile, credential=_cred, inference_route=inference_route)
         # _finish_crew_setup error-dict paths have already called _cleanup_crew
         # (removing the admiral secret and Podman resources). The registry placeholder
         # entry written before the try block still exists and must be removed here.

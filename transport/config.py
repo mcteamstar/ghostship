@@ -22,10 +22,11 @@ intentionally NOT part of `Config`.
 from __future__ import annotations
 
 import ipaddress
+import json
 import logging
 import math
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 class ConfigError(ValueError):
@@ -454,6 +455,8 @@ class Config:
     # proxy (litellm, OpenRouter, LM Studio, etc.) without image changes.
     # Has no effect for non-Claude backends. Default: unset.
     anthropic_base_url: str = ""
+    ga_claude_profiles: dict = field(default_factory=dict)
+    ga_codex_profiles: dict = field(default_factory=dict)
 
     # CLAUDE_CODE_OAUTH_TOKEN: long-lived token from `claude setup-token`,
     # delivered as the ga-claude-code-oauth-token Podman secret and injected into
@@ -599,6 +602,8 @@ class Config:
             ga_orders_dir=os.environ.get("GA_ORDERS_DIR", ""),
             ga_crew_agent=ga_crew_agent,
             anthropic_api_key=os.environ.get("ANTHROPIC_API_KEY", ""),
+            ga_claude_profiles=json.loads(os.environ.get("GA_CLAUDE_PROFILES") or "{}"),
+            ga_codex_profiles=json.loads(os.environ.get("GA_CODEX_PROFILES") or "{}"),
             anthropic_base_url=os.environ.get("ANTHROPIC_BASE_URL", "").strip(),
             claude_code_oauth_token=os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", ""),
             openai_api_key=os.environ.get("OPENAI_API_KEY", ""),
