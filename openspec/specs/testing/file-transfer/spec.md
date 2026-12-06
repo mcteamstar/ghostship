@@ -52,3 +52,11 @@ and verification functions in `transport/files.py`, covering:
 #### Scenario: _transfer_upload slash-ref workaround is exercised
 - **WHEN** `_transfer_upload` is called and `git rev-parse HEAD` fails (empty working tree after clone)
 - **THEN** `git checkout -b <branch> origin/<branch>` is called to check out the first available remote branch
+
+### Requirement: Isolated E2E covers supplied content used by a task
+
+The PR service E2E harness SHALL verify content supplied to a real disposable crew workspace is available to a task dispatched to that crew.
+
+#### Scenario: Dispatched task consumes a supplied file
+- **WHEN** a test supplies a file with known contents and dispatches a deterministic task to read it
+- **THEN** pickup returns a result derived from that file and matches the expected content
