@@ -3,9 +3,18 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
+from pathlib import Path
 
 FIXTURE_REPLY = "ghostship isolated E2E fixture reply"
+# TRN-391: when a prompt references a seeded E2E file, the fixture reads the
+# ACTUAL workspace bytes and replies with their contents. The per-run random
+# token in the filename/content means a hardcoded answer cannot pass.
+_SEED_PATTERN = re.compile(r"e2e-seed-[0-9a-f]+\.txt")
+_WORKSPACE_ROOTS = (
+    Path("/home/kirocrew/workplace/kirocrew-workspace"),
+)
 _session_id = "ghostship-e2e-session"
 _mode_option = {
     "id": "mode",
@@ -35,6 +44,42 @@ def _write_message(message: dict) -> None:
 
 def _response(message_id, result: dict) -> None:
     _write_message({"jsonrpc": "2.0", "id": message_id, "result": result})
+
+
+def _prompt_text(params: dict) -> str:
+    """Flatten an ACP session/prompt param into plain text (defensively:
+    the prompt may be a string or a list of content blocks)."""
+    prompt = params.get("prompt")
+    if isinstance(prompt, str):
+        return prompt
+    if isinstance(prompt, list):
+        return "\n".join(
+            block.get("text", "")
+            for block in prompt
+            if isinstance(block, dict) and block.get("type") == "text"
+        )
+    return ""
+
+
+def _seed_reply(params: dict) -> str | None:
+    """Return the seeded file's real contents when the prompt references one,
+    a distinct missing-marker when the file is absent, and None for ordinary
+    prompts. The marker keeps a missing/incorrect supply a hard test failure
+    instead of a silently plausible answer."""
+    match = _SEED_PATTERN.search(_prompt_text(params))
+    if match is None:
+        return None
+    name = match.group(0)
+    candidates = [Path.cwd() / name]
+    candidates.extend(root / name for root in _WORKSPACE_ROOTS)
+    candidates.extend(root / "repo" / name for root in _WORKSPACE_ROOTS)
+    for candidate in candidates:
+        try:
+            if candidate.is_file():
+                return candidate.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+    return f"E2E SEED FILE MISSING: {name}"
 
 
 def main() -> int:
@@ -76,6 +121,8 @@ def main() -> int:
             _response(message_id, {"configOptions": [_mode_option]})
         elif method == "session/prompt":
             _session_id = str(params.get("sessionId") or _session_id)
+            seed = _seed_reply(params)
+            reply = seed if seed is not None else FIXTURE_REPLY
             _write_message({
                 "jsonrpc": "2.0",
                 "method": "session/update",
@@ -83,7 +130,7 @@ def main() -> int:
                     "sessionId": _session_id,
                     "update": {
                         "sessionUpdate": "agent_message_chunk",
-                        "content": {"type": "text", "text": FIXTURE_REPLY},
+                        "content": {"type": "text", "text": reply},
                     },
                 },
             })

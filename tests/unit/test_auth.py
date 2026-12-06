@@ -1542,6 +1542,72 @@ class TestTrn233RateLimit(unittest.TestCase):
         self.assertFalse(limiter.recorded)
 
 
+# ── Bearer throttle configuration (TRN-391 1.3) ───────────────────────────────
+
+class TestBearerThrottleConfiguration(unittest.TestCase):
+    """GA_BEARER_THROTTLE_* environment overrides: defaults, valid values,
+    and invalid fallback with a naming WARNING."""
+
+    def test_defaults_when_env_absent(self):
+        from transport.auth import _parse_bearer_throttle_var
+        with unittest.mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(_parse_bearer_throttle_var("GA_BEARER_THROTTLE_MAX_FAILURES", 10), 10)
+            self.assertEqual(_parse_bearer_throttle_var("GA_BEARER_THROTTLE_WINDOW_SECS", 300), 300)
+
+    def test_valid_overrides_are_applied(self):
+        from transport.auth import _parse_bearer_throttle_var
+        env = {"GA_BEARER_THROTTLE_MAX_FAILURES": "3", "GA_BEARER_THROTTLE_WINDOW_SECS": "42"}
+        with unittest.mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(_parse_bearer_throttle_var("GA_BEARER_THROTTLE_MAX_FAILURES", 10), 3)
+            self.assertEqual(_parse_bearer_throttle_var("GA_BEARER_THROTTLE_WINDOW_SECS", 300), 42)
+
+    def test_invalid_values_fall_back_with_naming_warning(self):
+        from transport.auth import _parse_bearer_throttle_var
+        for name, default in (
+            ("GA_BEARER_THROTTLE_MAX_FAILURES", 10),
+            ("GA_BEARER_THROTTLE_WINDOW_SECS", 300),
+        ):
+            for raw in ("notanumber", "0", "-5", ""):
+                env = {} if raw == "" else {name: raw}
+                with self.subTest(name=name, raw=raw):
+                    with unittest.mock.patch.dict(os.environ, env, clear=True):
+                        if raw == "":
+                            # Empty env means "unset" — default without a warning.
+                            self.assertEqual(_parse_bearer_throttle_var(name, default), default)
+                        else:
+                            with self.assertLogs("transport.server", level="WARNING") as captured:
+                                value = _parse_bearer_throttle_var(name, default)
+                            self.assertEqual(value, default)
+                            self.assertIn(name, captured.output[0])
+
+    def test_middleware_reads_env_overrides_at_construction(self):
+        from transport.auth import BearerAuthMiddleware
+        env = {"GA_BEARER_THROTTLE_MAX_FAILURES": "2", "GA_BEARER_THROTTLE_WINDOW_SECS": "60"}
+        with unittest.mock.patch.dict(os.environ, env, clear=True):
+            mw = BearerAuthMiddleware(_RecordingApp(), api_key="thekey123")
+        self.assertEqual(mw._bearer_throttle.max_failures, 2)
+        self.assertEqual(mw._bearer_throttle.window_secs, 60.0)
+
+    def test_env_override_changes_lockout_threshold(self):
+        """End-to-end config effect: with the override set, the 3rd failure
+        (max=2) is throttled instead of the 11th (default max=10)."""
+        from transport.auth import BearerAuthMiddleware
+        env = {"GA_BEARER_THROTTLE_MAX_FAILURES": "2", "GA_BEARER_THROTTLE_WINDOW_SECS": "300"}
+        with unittest.mock.patch.dict(os.environ, env, clear=True):
+            mw = BearerAuthMiddleware(_RecordingApp(), api_key="thekey123")
+        for _ in range(2):
+            scope = _make_scope("GET", "/mcp", headers={"authorization": "Bearer wrong"},
+                                client=("9.9.9.9", 1))
+            messages, send = _collect_send()
+            _run(mw(scope, _receive, send))
+            self.assertEqual(_status_of(messages), 401)
+        scope = _make_scope("GET", "/mcp", headers={"authorization": "Bearer wrong"},
+                            client=("9.9.9.9", 1))
+        messages, send = _collect_send()
+        _run(mw(scope, _receive, send))
+        self.assertEqual(_status_of(messages), 429)
+
+
 # ── BearerAuthMiddleware — throttle behaviour (TRN-291) ──────────────────────
 
 class TestBearerThrottle(unittest.TestCase):

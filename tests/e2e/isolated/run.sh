@@ -115,8 +115,9 @@ cleanup_resources() {
       --project-name "$PREFIX" -f "$DATA_DIR/compose.yml" \
       down --volumes --remove-orphans >/dev/null 2>&1
   fi
-  podman_local rm -f gs-e2e-fixture >/dev/null 2>&1
-  podman_local volume rm -f gs-vol-e2e-fixture gs-home-e2e-fixture >/dev/null 2>&1
+  podman_local rm -f gs-e2e-fixture gs-e2e-captain >/dev/null 2>&1
+  podman_local volume rm -f gs-vol-e2e-fixture gs-home-e2e-fixture \
+    gs-vol-e2e-captain gs-home-e2e-captain >/dev/null 2>&1
   podman_local secret rm admiral-pubkey-e2e-fixture >/dev/null 2>&1
   podman_local secret rm "$PREFIX-api-key" "$PREFIX-transport-secret" >/dev/null 2>&1
   podman_local network rm "$PREFIX-portside" "$PREFIX-starboard" >/dev/null 2>&1
@@ -125,7 +126,7 @@ cleanup_resources() {
 
 assert_resources_clean() {
   local name
-  for name in "$PREFIX-transport" "$PREFIX-radar" "$PREFIX-portal" gs-e2e-fixture; do
+  for name in "$PREFIX-transport" "$PREFIX-radar" "$PREFIX-portal" gs-e2e-fixture gs-e2e-captain; do
     if podman_local container exists "$name" >/dev/null 2>&1; then
       echo "E2E container remains after cleanup: $name" >&2
       return 1
@@ -143,7 +144,7 @@ assert_resources_clean() {
       return 1
     fi
   done
-  for name in gs-vol-e2e-fixture gs-home-e2e-fixture; do
+  for name in gs-vol-e2e-fixture gs-home-e2e-fixture gs-vol-e2e-captain gs-home-e2e-captain; do
     if podman_local volume inspect "$name" >/dev/null 2>&1; then
       echo "E2E crew volume remains after cleanup: $name" >&2
       return 1
@@ -257,8 +258,9 @@ npm run build
 npm run e2e
 
 # Ensure assertion failures in each required service flow remain non-zero at
-# the command boundary, so the PR job cannot silently accept them.
-for flow in portal batch transfer; do
+# the command boundary, so the PR job cannot silently accept them. TRN-391
+# adds the Captain lifecycle and seeded-file flows to the required set.
+for flow in portal batch transfer captain seed; do
   probe_log="$E2E_ARTIFACTS/assertion-probe-$flow.log"
   if python3 "$REPO_DIR/tests/e2e/isolated/test_service.py" \
     --failure-probe "$flow" > "$probe_log" 2>&1; then
@@ -271,7 +273,7 @@ for flow in portal batch transfer; do
     exit 1
   fi
 done
-echo "Required-flow assertion failures propagate for Portal, batch, and transfer checks"
+echo "Required-flow assertion failures propagate for Portal, batch, transfer, captain, and seed checks"
 
 # Exercise the same resource finalizer under a deliberately non-zero child
 # exit. The parent verifies that cleanup is idempotent and prefix-scoped.

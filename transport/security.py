@@ -606,10 +606,16 @@ def audit_auth_event(
         "source": source,
         "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
-    # Redact defensively in case a caller passed a value that was registered.
+    # Redact the returned structure as well as the log line. Callers may inspect
+    # or forward the event dict, so registered credentials must not escape in
+    # that form either.
+    event = {
+        key: redact(value) if isinstance(value, str) else value
+        for key, value in event.items()
+    }
     line = redact(
-        f"auth_audit action={action} outcome={outcome} "
-        f"account={account or '-'} source={source or '-'} ts={event['ts']}"
+        f"auth_audit action={event['action']} outcome={event['outcome']} "
+        f"account={event['account'] or '-'} source={event['source'] or '-'} ts={event['ts']}"
     )
     (emit or _audit_logger.info)(line)
     return event

@@ -6,7 +6,7 @@ The release review found specific gaps after accounting for existing gateway, au
 
 ## What Changes
 
-- Add focused tests for uncovered gateway recovery branches, bearer throttle configuration, and security helper behavior.
+- Add focused tests for uncovered gateway recovery branches, bearer throttle configuration, and security helper behavior. Ensure registered credentials are redacted from both emitted and returned audit events.
 - Use the isolated TRN-381 stack to verify Captain order/stop and a supplied file read by a dispatched crew.
 - Express coverage in terms of observable results and reuse the existing workflows and fixtures.
 

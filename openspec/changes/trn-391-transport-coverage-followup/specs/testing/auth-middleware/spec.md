@@ -27,3 +27,7 @@ Tests SHALL verify credential source precedence and read errors, logging redacti
 #### Scenario: Authentication decision audited
 - **WHEN** a synthetic authentication event is recorded
 - **THEN** the audit entry has the expected outcome, source and timestamp fields without credentials
+
+#### Scenario: Registered credentials are omitted from audit output
+- **WHEN** a registered secret is supplied as an audit event field
+- **THEN** neither the emitted audit line nor the returned event dictionary contains the secret

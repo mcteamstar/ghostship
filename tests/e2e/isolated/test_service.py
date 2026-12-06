@@ -5,6 +5,7 @@ import email.utils
 import io
 import json
 import os
+import secrets
 import subprocess
 import sys
 import tarfile
@@ -27,6 +28,10 @@ PORTAL_KEY = os.environ["GHOSTSHIP_API_KEY"]
 BACKEND_KEY = os.environ["GHOSTSHIP_E2E_BACKEND_KEY"]
 CREW_ID = "e2e-fixture"
 CONTAINER = f"gs-{CREW_ID}"
+# TRN-391: the Captain lifecycle owns its own crew lifetime — launched,
+# ordered, stopped, and nuked by the flow itself so its schedule state and
+# mail never mix with the main fixture crew's assertions.
+CAPTAIN_CREW_ID = "e2e-captain"
 MAIL_SUBJECT = "Ghostship E2E synthetic subject"
 MAIL_BODY = "SYNTHETIC_MAIL_BODY_SHOULD_NOT_RENDER"
 MAIL_ATTACHMENT_NAME = "SYNTHETIC_ATTACHMENT_NAME_SHOULD_NOT_RENDER.txt"
@@ -143,6 +148,111 @@ def _download(url: str) -> httpx.Response:
     return response
 
 
+def _poll_until(probe, satisfied, timeout_secs: int, what: str):
+    """Bounded polling for an externally visible state. Returns the last
+    probe result so the caller can fold it into an assertion failure."""
+    deadline = time.monotonic() + timeout_secs
+    last = None
+    while True:
+        last = probe()
+        if satisfied(last):
+            return last
+        assert time.monotonic() < deadline, f"{what} did not converge: {last}"
+        time.sleep(2)
+
+
+def _captain_flow() -> None:
+    """TRN-391 2.1: order and stop a Captain through Transport against a
+    disposable crew; the status entry point reports activation, then paused
+    scheduling. Cleanup is unconditional."""
+    try:
+        launched = _mcp_call(
+            "launch", crew_id=CAPTAIN_CREW_ID, backend="codex", dashboard=False
+        )
+        assert launched.get("status") == "ready", f"captain crew failed to launch: {launched}"
+        ordered = _mcp_call(
+            "captain",
+            crew_id=CAPTAIN_CREW_ID,
+            action="order",
+            message="E2E standing order: acknowledge this order and stand down.",
+            # Long interval + no immediate fire keeps the flow deterministic —
+            # the monitor must not steer a check-in mid-test.
+            interval=3600,
+            fire_immediately=False,
+        )
+        assert ordered.get("status") == "ordered", f"captain order failed: {ordered}"
+
+        activated = _poll_until(
+            lambda: _mcp_call("captain", crew_id=CAPTAIN_CREW_ID, action="status"),
+            lambda s: s.get("status") == "enabled" and s.get("enabled") is True,
+            60,
+            "captain activation",
+        )
+        assert activated.get("mailbox") == "captain@localhost", activated
+
+        stopped = _mcp_call("captain", crew_id=CAPTAIN_CREW_ID, action="stop")
+        assert stopped.get("status") == "stopped", f"captain stop failed: {stopped}"
+
+        paused = _poll_until(
+            lambda: _mcp_call("captain", crew_id=CAPTAIN_CREW_ID, action="status"),
+            lambda s: s.get("status") == "paused" and s.get("enabled") is False,
+            60,
+            "captain paused scheduling",
+        )
+        assert paused.get("enabled") is False, paused
+    finally:
+        # Unconditional cleanup: the captain crew's lifetime ends with this
+        # flow whether the launch assertion passed, failed, or returned
+        # not-ready. Best-effort here — a cleanup error must not mask the
+        # flow's own failure, and run.sh's cleanup_resources plus
+        # assert_resources_clean remain the hard second safety net.
+        try:
+            nuked = _mcp_call("nuke", crew_id=CAPTAIN_CREW_ID, confirm=True)
+            assert nuked.get("status") == "nuked", f"captain crew cleanup failed: {nuked}"
+        except Exception as exc:
+            print(f"captain crew cleanup deferred to run.sh: {exc}", flush=True)
+
+
+def _seed_file_flow() -> None:
+    """TRN-391 2.2: supply a disposable file with per-run contents and
+    dispatch a task that reads it. Pickup must return data derived from the
+    actual workspace bytes — a missing or wrong file fails the assertions."""
+    token = secrets.token_hex(8)
+    file_name = f"e2e-seed-{token}.txt"
+    file_contents = f"E2E SEED {token} derived from supplied bytes"
+
+    supplied = _mcp_call("supply", crew_id=CREW_ID, path=file_name)
+    assert supplied.get("delivery_url"), supplied
+    _upload(supplied["delivery_url"], file_contents.encode("utf-8"))
+
+    dispatched = _mcp_call(
+        "dispatch",
+        crew_id=CREW_ID,
+        agent="ghost",
+        slot=False,
+        task=(
+            f"Read the file {file_name} in your workspace and reply with "
+            "its exact contents."
+        ),
+    )
+    assert dispatched.get("status") == "dispatched", dispatched
+    task_id = dispatched["task_id"]
+
+    picked_up = _poll_until(
+        lambda: _mcp_call("pickup", crew_id=CREW_ID, task_ids=[task_id], timeout_secs=20),
+        lambda p: p.get("done") is True,
+        150,
+        "seeded-file task",
+    )
+    task = picked_up.get(task_id, {})
+    assert task.get("done") is True, task
+    blob = json.dumps(task)
+    # The reply must carry the per-run contents the fixture read from the
+    # supplied file — a hardcoded answer or a missing file cannot pass.
+    assert file_contents in blob, f"pickup did not return the supplied bytes: {task}"
+    assert "E2E SEED FILE MISSING" not in blob, task
+
+
 def _run() -> None:
     response = httpx.post(
         f"{BASE_URL}/login/codex/api-key",
@@ -224,13 +334,19 @@ def _run() -> None:
             f"mail history exposed synthetic body or attachment data: {private_content}"
         )
 
+    # TRN-391 additions. The seeded-file flow reuses the main fixture crew;
+    # the Captain lifecycle owns its own crew and runs last so neither flow
+    # can disturb the established dispatch/mail assertions above.
+    _seed_file_flow()
+    _captain_flow()
+
     print(f"isolated service E2E passed for {CREW_ID}", flush=True)
 
 
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--failure-probe":
         flow = sys.argv[2]
-        if flow not in {"portal", "batch", "transfer"}:
+        if flow not in {"portal", "batch", "transfer", "captain", "seed"}:
             raise SystemExit(f"unknown required-flow failure probe: {flow}")
         raise AssertionError(f"deliberate required-flow failure: {flow}")
     _run()
