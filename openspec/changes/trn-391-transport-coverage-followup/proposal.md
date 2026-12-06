@@ -25,4 +25,4 @@ None.
 
 ## Impact
 
-Existing Python tests and the isolated PR E2E harness from TRN-381. Unit and integration work can proceed before that harness lands. The two E2E additions depend on it.
+Existing Python tests and the isolated PR E2E harness from TRN-381. The unit and integration coverage is independent; the Captain and seeded-file flows extend that existing harness.
