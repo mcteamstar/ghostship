@@ -222,7 +222,7 @@ def _refresh_locked(crew_id: str, crew: dict) -> dict:
     method = credential.get("method")
     if backend in ("claude", "codex"):
         try:
-            check_route(_login.cfg, _get_podman(), crew, method)
+            check_route(_login.cfg, _get_podman(), crew, method, credential=credential)
         except ValueError as exc:
             return outcome(RECREATE_REQUIRED, str(exc))
         except Exception as exc:

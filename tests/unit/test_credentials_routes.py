@@ -1264,3 +1264,66 @@ class TestAuthPayloadHasProfile(unittest.TestCase):
         self.assertTrue(_auth_payload_has_profile(p(True)))
         self.assertFalse(_auth_payload_has_profile(p(False)))
         self.assertFalse(_auth_payload_has_profile("not-base64!"))
+
+
+# ── TRN-415: api-key login with optional URL ──────────────────────────────────
+
+class TestApiKeyLoginWithUrl(unittest.TestCase):
+    """URL supplied to api-key login is stored and echoed in the response."""
+
+    def _make_store(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        return CredentialStore(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _run(self, coro):
+        loop = asyncio.new_event_loop()
+        try:
+            return loop.run_until_complete(coro)
+        finally:
+            loop.close()
+
+    def _login(self, backend, store, body):
+        import transport.login as _login
+        req = _make_request(body)
+        if backend == "claude":
+            handler = _login._handle_login_claude_api_key_post
+        else:
+            handler = _login._handle_login_codex_api_key_post
+        with patch.object(_login, "_cred_store", store), \
+             patch.object(_login, "_backend_enabled", return_value=True), \
+             patch.object(_login, "_security", MagicMock(audit_auth_event=lambda **k: None)):
+            return self._run(handler(req))
+
+    def test_claude_api_key_login_stores_url(self):
+        store = self._make_store()
+        resp = self._login("claude", store,
+                           {"secret": "sk-test", "url": "http://supply.example/v1"})
+        self.assertEqual(resp.status_code, 200)
+        body = json.loads(resp.body)
+        self.assertEqual(body.get("base_url"), "http://supply.example/v1")
+        cred = store.get("claude")
+        self.assertEqual(cred.get("base_url"), "http://supply.example/v1")
+
+    def test_codex_api_key_login_stores_url(self):
+        store = self._make_store()
+        resp = self._login("codex", store,
+                           {"secret": "sk-test", "url": "http://supply.example/v1"})
+        self.assertEqual(resp.status_code, 200)
+        body = json.loads(resp.body)
+        self.assertEqual(body.get("base_url"), "http://supply.example/v1")
+
+    def test_login_without_url_omits_base_url_from_response(self):
+        store = self._make_store()
+        resp = self._login("claude", store, {"secret": "sk-test"})
+        self.assertEqual(resp.status_code, 200)
+        body = json.loads(resp.body)
+        self.assertNotIn("base_url", body)
+
+    def test_login_without_url_does_not_store_base_url(self):
+        store = self._make_store()
+        self._login("claude", store, {"secret": "sk-test"})
+        cred = store.get("claude")
+        self.assertNotIn("base_url", cred)

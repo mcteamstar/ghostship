@@ -12,7 +12,8 @@ class InferenceRoute:
         return asdict(self)
 
 
-def resolve_route(config, backend: str, profile: str, method: str | None) -> InferenceRoute | None:
+def resolve_route(config, backend: str, profile: str, method: str | None,
+                  credential: dict | None = None) -> InferenceRoute | None:
     if backend == "claude":
         profiles, default_url = config.ga_claude_profiles, config.anthropic_base_url
         if method != "api-key":
@@ -22,7 +23,10 @@ def resolve_route(config, backend: str, profile: str, method: str | None) -> Inf
     else:
         return None
     settings = profiles.get(profile, {})
-    base_url = settings.get("base_url", default_url) or ""
+    # Credential-stored URL wins over config, which wins over backend default.
+    cred_url = (credential or {}).get("base_url") or ""
+    config_url = settings.get("base_url", default_url) or ""
+    base_url = cred_url or config_url
     if profiles and method and method != "api-key":
         if settings.get("base_url"):
             raise ValueError(f"{backend} profile {profile!r} requires API-key login for its custom endpoint.")
@@ -31,10 +35,11 @@ def resolve_route(config, backend: str, profile: str, method: str | None) -> Inf
     return InferenceRoute(base_url, model_default)
 
 
-def check_route(config, podman, crew: dict, method: str | None) -> InferenceRoute | None:
+def check_route(config, podman, crew: dict, method: str | None,
+                credential: dict | None = None) -> InferenceRoute | None:
     backend = crew.get("acp_backend") or "kiro"
     profile = crew.get("acp_profile") or "default"
-    route = resolve_route(config, backend, profile, method)
+    route = resolve_route(config, backend, profile, method, credential=credential)
     if route is None:
         return None
     recorded = crew.get("inference_route")

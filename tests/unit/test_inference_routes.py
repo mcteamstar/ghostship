@@ -109,3 +109,65 @@ def test_codex_wake_preserves_unrelated_config_and_rejects_route_drift(tmp_path)
 
     path.write_bytes(config.replace(b"https://gateway.example", b"https://other.example"))
     assert subprocess.run(script, input=generated, env=env).returncode != 0
+
+
+# ── TRN-415: credential-stored URL ───────────────────────────────────────────
+
+@pytest.mark.parametrize("backend", ["claude", "codex"])
+def test_credential_url_wins_over_config(monkeypatch, backend):
+    """Credential base_url takes precedence over config profile URL."""
+    env_key = f"GA_{backend.upper()}_PROFILES"
+    monkeypatch.setenv(env_key, '{"supply":{"base_url":"http://config.example/v1"}}')
+    config = Config.from_env()
+    credential = {"base_url": "http://cred.example/v1"}
+    route = resolve_route(config, backend, "supply", "api-key", credential=credential)
+    assert route.base_url == "http://cred.example/v1"
+
+
+@pytest.mark.parametrize("backend", ["claude", "codex"])
+def test_config_url_used_when_credential_has_no_url(monkeypatch, backend):
+    """Config profile URL used when credential carries no base_url."""
+    env_key = f"GA_{backend.upper()}_PROFILES"
+    monkeypatch.setenv(env_key, '{"supply":{"base_url":"http://config.example/v1"}}')
+    config = Config.from_env()
+    route = resolve_route(config, backend, "supply", "api-key", credential={})
+    assert route.base_url == "http://config.example/v1"
+
+
+@pytest.mark.parametrize("backend", ["claude", "codex"])
+def test_backend_default_when_neither_has_url(monkeypatch, backend):
+    """Backend default URL used when neither credential nor config supplies one."""
+    url_key = "ANTHROPIC_BASE_URL" if backend == "claude" else "OPENAI_BASE_URL"
+    monkeypatch.setenv(url_key, "https://default.example")
+    monkeypatch.delenv(f"GA_{backend.upper()}_PROFILES", raising=False)
+    config = Config.from_env()
+    route = resolve_route(config, backend, "default", "api-key", credential={})
+    assert route.base_url == "https://default.example"
+
+
+@pytest.mark.parametrize("backend", ["claude", "codex"])
+def test_check_route_immutability_fires_when_credential_url_changes(monkeypatch, backend):
+    """Drift in credential-stored URL triggers the recreate-required error."""
+    env_key = f"GA_{backend.upper()}_PROFILES"
+    monkeypatch.setenv(env_key, '{}')
+    config = Config.from_env()
+    cred_v1 = {"base_url": "http://v1.example/v1", "method": "api-key"}
+    original = resolve_route(config, backend, "supply", "api-key", credential=cred_v1)
+    crew = {"acp_backend": backend, "acp_profile": "supply",
+            "inference_route": original.record()}
+    assert check_route(config, None, crew, "api-key", credential=cred_v1) == original
+
+    cred_v2 = {"base_url": "http://v2.example/v1", "method": "api-key"}
+    with pytest.raises(ValueError, match=r"Restore the launch-time route"):
+        check_route(config, None, crew, "api-key", credential=cred_v2)
+
+
+@pytest.mark.parametrize("backend", ["claude", "codex"])
+def test_credential_url_none_falls_through_to_config(monkeypatch, backend):
+    """Explicit None base_url in credential falls through to config."""
+    env_key = f"GA_{backend.upper()}_PROFILES"
+    monkeypatch.setenv(env_key, '{"supply":{"base_url":"http://config.example/v1"}}')
+    config = Config.from_env()
+    route = resolve_route(config, backend, "supply", "api-key",
+                          credential={"base_url": None})
+    assert route.base_url == "http://config.example/v1"

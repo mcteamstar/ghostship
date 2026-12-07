@@ -568,7 +568,8 @@ class CrewLauncher:
         except ImportError:  # container entry point
             from lifecycle import cfg
         try:
-            route = check_route(cfg, podman, crew, credential.get("method") if credential else None)
+            route = check_route(cfg, podman, crew, credential.get("method") if credential else None,
+                                credential=credential)
         except ValueError as exc:
             raise RuntimeError(str(exc)) from exc
 

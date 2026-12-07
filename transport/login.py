@@ -618,7 +618,7 @@ def _propagate_credential(podman, backend: str, profile: str, inject) -> list[st
                     backend, profile, crew_id,
                 )
                 continue
-            check_route(cfg, podman, info, credential.get("method"))
+            check_route(cfg, podman, info, credential.get("method"), credential=credential)
             inject(podman, container)
         except Exception:
             logger.warning(
@@ -1856,8 +1856,10 @@ async def _handle_login_claude_api_key_post(request: Request) -> Response:
     profile, err = _parse_profile_from_body(body)
     if err is not None:
         return err
+    base_url = (body.get("url") or "").strip() if isinstance(body, dict) else ""
     with _credential_transaction_lock:
-        _cred_store.put("claude", "api-key", secret.strip(), profile=profile)
+        _cred_store.put("claude", "api-key", secret.strip(), profile=profile,
+                        base_url=base_url or None)
     _security.audit_auth_event(
         action="login", outcome="success", account="claude",
         source=_request_source(request), emit=logger.info,
@@ -1868,6 +1870,7 @@ async def _handle_login_claude_api_key_post(request: Request) -> Response:
         "backend": "claude",
         "method": "api-key",
         "stored_at": st.get("stored_at"),
+        **({"base_url": st["base_url"]} if st.get("base_url") else {}),
     })
 
 
@@ -1972,8 +1975,10 @@ async def _handle_login_codex_api_key_post(request: Request) -> Response:
     profile, err = _parse_profile_from_body(body)
     if err is not None:
         return err
+    base_url = (body.get("url") or "").strip() if isinstance(body, dict) else ""
     with _credential_transaction_lock:
-        _cred_store.put("codex", "api-key", secret.strip(), profile=profile)
+        _cred_store.put("codex", "api-key", secret.strip(), profile=profile,
+                        base_url=base_url or None)
     _security.audit_auth_event(
         action="login", outcome="success", account="codex",
         source=_request_source(request), emit=logger.info,
@@ -1984,6 +1989,7 @@ async def _handle_login_codex_api_key_post(request: Request) -> Response:
         "backend": "codex",
         "method": "api-key",
         "stored_at": st.get("stored_at"),
+        **({"base_url": st["base_url"]} if st.get("base_url") else {}),
     })
 
 

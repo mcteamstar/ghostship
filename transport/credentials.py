@@ -240,6 +240,7 @@ class CredentialStore:
             "stored_at": env.get("stored_at"),
             "provider": env.get("provider"),
             "payload": payload,
+            **({"base_url": env["base_url"]} if env.get("base_url") else {}),
         }
 
     # ── write ──────────────────────────────────────────────────────────────── 
@@ -251,12 +252,18 @@ class CredentialStore:
         payload: bytes | str,
         provider: dict | None = None,
         profile: str = "default",
+        base_url: str | None = None,
     ) -> None:
         """Store (and replace) the credential for *backend*/*profile*.
 
         Atomic: writes a temp file in the per-backend credentials directory,
         ``fsync``s it, then ``os.replace``s it into place, so a crash mid-write
         leaves the previous credential intact.
+
+        *base_url* is an optional custom inference endpoint to store alongside
+        the credential. When supplied, it is persisted in the envelope as
+        ``base_url`` and surfaced by :meth:`status` without exposing the secret.
+        Omit it (or pass ``None``) to preserve the existing behavior.
         """
         _validate_profile(profile, allow_default=True)
         _validate(backend, method)
@@ -271,6 +278,8 @@ class CredentialStore:
             "provider": provider,
             "payload": base64.b64encode(payload_bytes).decode("ascii"),
         }
+        if base_url:
+            envelope["base_url"] = base_url
         data = json.dumps(envelope).encode("utf-8")
         self._ensure_dir(backend)
         final = self._path(backend, profile)
@@ -395,6 +404,7 @@ class CredentialStore:
                 "method": env.get("method"),
                 "stored_at": env.get("stored_at"),
                 "provider": env.get("provider"),
+                **({"base_url": env["base_url"]} if env.get("base_url") else {}),
             }
         return out
 
@@ -426,6 +436,7 @@ class CredentialStore:
                     "method": env.get("method"),
                     "stored_at": env.get("stored_at"),
                     "provider": env.get("provider"),
+                    **({"base_url": env["base_url"]} if env.get("base_url") else {}),
                 }
         return out
 

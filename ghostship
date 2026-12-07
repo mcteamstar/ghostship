@@ -983,6 +983,18 @@ def auth_login(args: list) -> int:
         _paste_body: dict = {"secret": secret}
         if profile != "default":
             _paste_body["profile"] = profile
+        # --url: attach custom inference endpoint for api-key methods (TRN-415)
+        endpoint_url = None
+        if "--url" in args:
+            idx = args.index("--url")
+            if idx + 1 < len(args):
+                endpoint_url = args[idx + 1]
+        if endpoint_url:
+            if method != "api-key":
+                print(f"error: --url is only supported for api-key login "
+                      f"(got method={method!r}).", file=sys.stderr)
+                return 1
+            _paste_body["url"] = endpoint_url
         try:
             resp = _http_json(
                 f"{base_url}/login/{backend}/{method}", "POST",
@@ -1002,7 +1014,11 @@ def auth_login(args: list) -> int:
                   file=sys.stderr)
             return 1
         stored_method = resp.get("method", method)
-        print(f"Stored {backend} credential ({stored_method}).")
+        stored_url = resp.get("base_url", "")
+        msg = f"Stored {backend} credential ({stored_method})."
+        if stored_url:
+            msg += f" Endpoint: {stored_url}"
+        print(msg)
         return 0
 
     # Flow methods (device code, oauth, etc.)
@@ -1238,7 +1254,11 @@ def auth_status(args: list) -> int:
             stored_at = info.get("stored_at") or ""
             if stored_at and "T" in stored_at:
                 stored_at = stored_at.split("T")[0]
-            print(f"  {p:<20}  {method:<20}  {stored_at}")
+            stored_url = info.get("base_url") or ""
+            line = f"  {p:<20}  {method:<20}  {stored_at}"
+            if stored_url:
+                line += f"  {stored_url}"
+            print(line)
     return 0
 
 
@@ -1261,6 +1281,8 @@ Flags (all verbs):
 Flags for login:
   --method <method>          Skip method menu (methods vary by backend)
   --profile <name>           Named profile to store under (default: default)
+  --url <endpoint>           Custom inference endpoint URL to store with the
+                             credential (api-key only; e.g. http://host/v1)
   --yes                      Replace existing credential without confirmation
   --insecure                 Allow sending secrets over plain HTTP to remote hosts
   --identity-provider <url>  IAM Identity Center start URL (kiro identity-center)
