@@ -983,15 +983,15 @@ def auth_login(args: list) -> int:
         _paste_body: dict = {"secret": secret}
         if profile != "default":
             _paste_body["profile"] = profile
-        # --url: attach custom inference endpoint for api-key methods (TRN-415)
+        # --endpoint: attach custom inference endpoint for api-key methods (TRN-415)
         endpoint_url = None
-        if "--url" in args:
-            idx = args.index("--url")
+        if "--endpoint" in args:
+            idx = args.index("--endpoint")
             if idx + 1 < len(args):
                 endpoint_url = args[idx + 1]
         if endpoint_url:
             if method != "api-key":
-                print(f"error: --url is only supported for api-key login "
+                print(f"error: --endpoint is only supported for api-key login "
                       f"(got method={method!r}).", file=sys.stderr)
                 return 1
             _paste_body["url"] = endpoint_url
@@ -1281,7 +1281,7 @@ Flags (all verbs):
 Flags for login:
   --method <method>          Skip method menu (methods vary by backend)
   --profile <name>           Named profile to store under (default: default)
-  --url <endpoint>           Custom inference endpoint URL to store with the
+  --endpoint <url>           Custom inference endpoint URL to store with the
                              credential (api-key only; e.g. http://host/v1)
   --yes                      Replace existing credential without confirmation
   --insecure                 Allow sending secrets over plain HTTP to remote hosts
