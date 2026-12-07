@@ -82,6 +82,36 @@ def _login(client: httpx.Client) -> None:
     assert client.cookies.get("gs_session"), "Portal did not issue a session cookie"
 
 
+def _reject_invalid_portal_logins() -> None:
+    url = f"{BASE_URL}/dashboard/login"
+    for case, expected in [("wrong-key", 401), ("missing-csrf", 403), ("mismatched-csrf", 403)]:
+        with httpx.Client() as client:
+            client.get(url, timeout=15).raise_for_status()
+            csrf = client.cookies.get("gs_csrf")
+            assert csrf, "Portal did not issue a CSRF cookie"
+            fields = {"ga_api_key": PORTAL_KEY, "next": "/"}
+            if case == "wrong-key":
+                fields.update(ga_api_key="invalid-fixture-key", csrf_token=csrf)
+            elif case == "mismatched-csrf":
+                fields["csrf_token"] = "invalid-fixture-csrf-token"
+            response = client.post(url, data=fields, timeout=15)
+            assert response.status_code == expected, (case, response.status_code)
+            assert not client.cookies.get("gs_session"), case
+            assert all("gs_session=" not in header for header in response.headers.get_list("set-cookie")), case
+
+
+def _named_kiro_key_flow() -> None:
+    headers = {"Authorization": f"Bearer {PORTAL_KEY}"}
+    profile = "e2e-named-kiro"
+    response = httpx.post(
+        f"{BASE_URL}/login/kiro/api-key", headers=headers,
+        json={"secret": "synthetic-kiro-key", "profile": profile}, timeout=15,
+    )
+    assert response.status_code == 200 and response.json().get("status") == "stored"
+    profiles = httpx.get(f"{BASE_URL}/login/kiro/profiles", headers=headers, timeout=15)
+    assert profiles.status_code == 200 and profiles.json().get("profiles") == [profile]
+
+
 def _mail_tar() -> bytes:
     from datetime import datetime, timezone
 
@@ -254,6 +284,8 @@ def _seed_file_flow() -> None:
 
 
 def _run() -> None:
+    _reject_invalid_portal_logins()
+    _named_kiro_key_flow()
     response = httpx.post(
         f"{BASE_URL}/login/codex/api-key",
         json={"secret": BACKEND_KEY},

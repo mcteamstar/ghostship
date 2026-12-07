@@ -13,16 +13,21 @@ from typing import Any
 import httpx2 as httpx
 
 try:
+    from pickup_budget import PickupTimeout, bounded_timeout, pickup_budget, pickup_deadline
+except ModuleNotFoundError:
+    from .pickup_budget import PickupTimeout, bounded_timeout, pickup_budget, pickup_deadline
+
+try:
     from captain import _read_all_mail_counts, _read_all_mail_subjects, _skim_all_mailboxes
     from constants import PERSONA_NAMES
-    from crew import Crew
+    from crew import Crew, member_parent_session
     from crew_gateway import CrewUnresponsiveError, _gateway_error_detail, _unresponsive_error
     from podman import PodmanClient
     from registry import _find_batch_by_task_ids, _update_batch_status, _write_batch
 except ModuleNotFoundError:
     from .captain import _read_all_mail_counts, _read_all_mail_subjects, _skim_all_mailboxes
     from .constants import PERSONA_NAMES
-    from .crew import Crew
+    from .crew import Crew, member_parent_session
     from .crew_gateway import CrewUnresponsiveError, _gateway_error_detail, _unresponsive_error
     from .podman import PodmanClient
     from .registry import _find_batch_by_task_ids, _update_batch_status, _write_batch
@@ -114,6 +119,10 @@ def _resolve_dispatch_slot(
             "treating as slot=None (member-slot or headless resolution proceeds normally)"
         )
         slot = None
+    bindings = (crew.member_bindings or None) if isinstance(crew, Crew) else crew.get("member_bindings")
+    if slot is None and bindings is not None:
+        key = bindings.get(agent, {}).get("slot_key")
+        return (agent, member_parent_session(key)) if key else (None, None)
     if slot is None and agent in enrolled:
         # Echo the agent name (clean) not "member-<agent>" (implementation detail).
         return agent, f"dashboard:member-{agent}"
@@ -130,8 +139,10 @@ class TaskService:
         write_batch=_write_batch, find_batch=_find_batch_by_task_ids,
         update_batch_status=_update_batch_status, read_mail_counts=_read_all_mail_counts,
         read_mail_subjects=_read_all_mail_subjects, skim_mailboxes=_skim_all_mailboxes,
+        verify_member_route=None,
     ) -> None:
         self.config = config
+        self.verify_member_route = verify_member_route
         self.require_crew = require_crew
         self.ensure_running = ensure_running
         self.to_crew = to_crew
@@ -169,6 +180,16 @@ class TaskService:
             self._task_timestamps[task_id] = stamps
         self.record_last_task_at(crew_id, created_at)
         return created_at
+
+    def _dispatch_route(self, agent, slot, crew, crew_id):
+        if slot is False:
+            return None, None
+        if self.verify_member_route is None:
+            return _resolve_dispatch_slot(agent, slot, crew)
+        if slot is True:
+            logger.warning("slot=True is not a valid value; using default member routing")
+        key = self.verify_member_route(crew.to_dict() if isinstance(crew, Crew) else crew, crew_id, agent)
+        return (agent, key) if key is not None else (None, None)
 
     @staticmethod
     def _spawn_payload(task: str | None, agent: str, model: str | None, parent_session: str | None) -> dict:
@@ -214,7 +235,10 @@ class TaskService:
         if (denied := self.sign_in().dispatch_guard(crew_id, crew)) is not None:
             return denied
 
-        effective_slot, parent_session = _resolve_dispatch_slot(agent, slot, crew)
+        try:
+            effective_slot, parent_session = self._dispatch_route(agent, slot, crew, crew_id)
+        except (KeyError, RuntimeError) as exc:
+            return {"error": str(exc)}
 
         body = self._spawn_payload(task, agent, model, parent_session)
 
@@ -325,8 +349,15 @@ class TaskService:
         if task_ids is not None and len(task_ids) == 0:
             return {"error": "task_ids must not be empty"}
 
+        effective_timeout = min(max(0, timeout_secs), self.config.ga_pickup_max_poll_secs, 30)
+        with pickup_budget(effective_timeout):
+            return self._pickup(crew_id, task_id, task_ids, agent, effective_timeout)
+
+    def _pickup(self, crew_id, task_id, task_ids, agent, effective_timeout):
         try:
             crew = self.ensure_running(self.require_crew(crew_id), crew_id)
+        except PickupTimeout:
+            return {"crew_id": crew_id, "reason": "timeout"}
         except (ValueError, KeyError, RuntimeError) as e:
             return {"error": str(e)}
 
@@ -336,7 +367,6 @@ class TaskService:
             return {"error": str(e)}
 
         container = self.to_crew(crew_id, crew).container
-        effective_timeout = min(max(0, timeout_secs), 30) if timeout_secs > 0 else 0
 
         if task_ids is not None:
             batch_record = self.find_batch(crew_id, task_ids)
@@ -424,7 +454,10 @@ class TaskService:
         # Resolve effective slot and shared parent_session using the unified helper.
         # effective_slot is either the agent name (member slot) or None (headless);
         # all tasks in the batch share the one resolved parent_session.
-        effective_slot, shared_parent_session = _resolve_dispatch_slot(agent, slot, crew)
+        try:
+            effective_slot, shared_parent_session = self._dispatch_route(agent, slot, crew, crew_id)
+        except (KeyError, RuntimeError) as exc:
+            return {"error": str(exc)}
 
         batch_id = str(uuid.uuid4())
         task_ids: list[str] = []
@@ -493,6 +526,18 @@ class TaskService:
         }
         return response
 
+    @staticmethod
+    def _pickup_mail(read, podman, container):
+        try:
+            bounded_timeout()
+            return read(podman, container)
+        except PickupTimeout:
+            return {}
+        except httpx.TimeoutException:
+            if pickup_deadline() is None:
+                raise
+            return {}
+
     def _pickup_batch(
         self,
         crew: dict,
@@ -537,22 +582,26 @@ class TaskService:
         # requested timeout — identical to the single-task internal cap contract.
         capped_timeout = min(max(0, timeout_secs), self.config.ga_pickup_max_poll_secs)
 
+        deadline = pickup_deadline() or time.monotonic() + capped_timeout
+
         # Admiral-mail early-return baseline read before the first round.
         if capped_timeout > 0:
-            initial_counts = read_all_mail_counts(podman, container)
+            initial_counts = self._pickup_mail(read_all_mail_counts, podman, container)
             initial_admiral_mail = initial_counts.get("admiral", 0)
         else:
             initial_admiral_mail = 0
 
-        deadline = time.monotonic() + capped_timeout
 
-        def _poll_round() -> tuple[dict, int]:
-            """Poll every task once; return (results, done_count)."""
+
+        def _poll_round() -> dict:
+            """Poll each task once while the budget permits."""
             results: dict[str, Any] = {}
-            done_count = 0
             for tid in task_ids:
                 try:
+                    bounded_timeout()
                     res = pickup_single(crew, crew_id, tid, podman, container, 0)
+                except PickupTimeout:
+                    break
                 except httpx.HTTPStatusError as exc:
                     if exc.response.status_code != 404:
                         raise
@@ -570,7 +619,6 @@ class TaskService:
                     }
                 results[tid] = res
                 if res.get("done"):
-                    done_count += 1
                     # Per-task status (H-3): mark the task complete in
                     # self._task_timestamps so callers polling pickup can observe
                     # per-task completion within this process session.
@@ -579,10 +627,12 @@ class TaskService:
                             self._task_timestamps[tid]["status"] = "complete"
                             if self._task_timestamps[tid]["completed_at"] is None:
                                 self._task_timestamps[tid]["completed_at"] = datetime.now(timezone.utc).isoformat()
-            return results, done_count
+            return results
 
+        results: dict[str, Any] = {}
         while True:
-            results, done_count = _poll_round()
+            results.update(_poll_round())
+            done_count = sum(bool(result.get("done")) for result in results.values())
             all_done = done_count == total and total > 0
 
             out: dict[str, Any] = dict(results)
@@ -606,7 +656,7 @@ class TaskService:
                 return out
 
             # Admiral-mail early-return: re-read the count and bail if it grew.
-            admiral_mail = read_all_mail_counts(podman, container).get("admiral", 0)
+            admiral_mail = self._pickup_mail(read_all_mail_counts, podman, container).get("admiral", 0)
             if admiral_mail > initial_admiral_mail:
                 out["reason"] = "admiral_mail"
                 return out
@@ -628,25 +678,31 @@ class TaskService:
         timeout_secs: int,
     ) -> dict:
         """Single-task pickup with optional polling and mail state."""
+        deadline = pickup_deadline() or time.monotonic() + timeout_secs
         # Capture initial admiral mail count for early-return detection using a
         # single batched exec rather than a dedicated _mail_count call.
         if timeout_secs > 0:
-            initial_counts = self.read_mail_counts(podman, container)
+            initial_counts = self._pickup_mail(self.read_mail_counts, podman, container)
             initial_admiral_mail = initial_counts.get("admiral", 0)
         else:
             initial_admiral_mail = 0
-        deadline = time.monotonic() + timeout_secs
 
+
+        out = {"crew_id": crew_id, "task_id": task_id, "done": False}
         while True:
             try:
                 r = self.call_gateway(crew, crew_id, "GET", f"/api/spawn/{task_id}")
+            except (PickupTimeout, httpx.TimeoutException):
+                if pickup_deadline() is None:
+                    raise
+                return {**out, "reason": "timeout"}
             except CrewUnresponsiveError as e:
                 return {"error": str(e), "task_id": task_id, "crew_id": crew_id}
             done = r.get("done", False)
 
             # Single exec reads all mailboxes at once.
-            mail_counts = self.read_mail_counts(podman, container)
-            mail_subjects = self.read_mail_subjects(podman, container)
+            mail_counts = self._pickup_mail(self.read_mail_counts, podman, container)
+            mail_subjects = self._pickup_mail(self.read_mail_subjects, podman, container)
             agent_persona = r.get("agent", "")
             agent_mail = mail_counts.get(agent_persona, 0) if agent_persona else 0
             admiral_mail = mail_counts.get("admiral", 0)
@@ -683,7 +739,9 @@ class TaskService:
                 "completed_at": ts.get("completed_at") if ts else None,
             }
             if done and out["error"]:
-                explained = self.sign_in().explain_failure(crew_id, crew, out["error"])
+                explain = self.sign_in().explain_failure
+                options = {"probe": False} if pickup_deadline() is not None else {}
+                explained = explain(crew_id, crew, out["error"], **options)
                 if explained:
                     out.update(explained)
 
@@ -732,18 +790,24 @@ class TaskService:
         timeout_secs: int,
     ) -> dict:
         """List-all pickup with optional polling and mail state."""
+        deadline = pickup_deadline() or time.monotonic() + timeout_secs
         # Capture initial admiral mail count for early-return detection using a
         # single batched exec rather than a dedicated _mail_count call.
         if timeout_secs > 0:
-            initial_counts = self.read_mail_counts(podman, container)
+            initial_counts = self._pickup_mail(self.read_mail_counts, podman, container)
             initial_admiral_mail = initial_counts.get("admiral", 0)
         else:
             initial_admiral_mail = 0
-        deadline = time.monotonic() + timeout_secs
 
+
+        out = {"crew_id": crew_id, "tasks": []}
         while True:
             try:
                 r = self.call_gateway(crew, crew_id, "GET", "/api/spawn")
+            except (PickupTimeout, httpx.TimeoutException):
+                if pickup_deadline() is None:
+                    raise
+                return {**out, "reason": "timeout"}
             except CrewUnresponsiveError as e:
                 return {"error": str(e), "crew_id": crew_id}
             agents = r.get("agents", [])
@@ -753,8 +817,8 @@ class TaskService:
 
             # Single exec reads all mailboxes at once; split into persona summary
             # and admiral count for the response surface.
-            mail_counts = self.read_mail_counts(podman, container)
-            mail_subjects = self.read_mail_subjects(podman, container)
+            mail_counts = self._pickup_mail(self.read_mail_counts, podman, container)
+            mail_subjects = self._pickup_mail(self.read_mail_subjects, podman, container)
             mail_summary: dict[str, int] = {
                 name: mail_counts[name]
                 for name in PERSONA_NAMES

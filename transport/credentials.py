@@ -134,24 +134,28 @@ class CredentialStore:
             os.chmod(str(profile_dir), 0o700)
         except OSError:
             pass
-        if profile_file.exists():
-            # Do not discard the only usable legacy copy when the newer
-            # envelope is unreadable or corrupt.
-            try:
-                envelope = json.loads(profile_file.read_text())
-                _validate(backend, envelope["method"])
-                if not base64.b64decode(envelope["payload"], validate=True):
-                    return
-                flat.unlink()
-            except (OSError, ValueError, TypeError, KeyError):
-                pass
+        # Link without replacing: a concurrent put may already have published
+        # a new default. Both paths live on the same credential filesystem.
+        try:
+            os.link(flat, profile_file)
+        except FileExistsError:
+            pass
+        except FileNotFoundError:
+            return
         else:
-            # Move the flat file atomically into the per-profile slot.
-            os.replace(str(flat), str(profile_file))
             try:
                 os.chmod(str(profile_file), 0o600)
             except OSError:
                 pass
+
+        # Keep the legacy copy if the winning envelope is unusable.
+        try:
+            envelope = json.loads(profile_file.read_text())
+            _validate(backend, envelope["method"])
+            if base64.b64decode(envelope["payload"], validate=True):
+                flat.unlink(missing_ok=True)
+        except (OSError, ValueError, TypeError, KeyError):
+            pass
 
     def _ensure_dir(self, backend: str) -> None:
         """Create ``credentials/`` and ``credentials/<backend>/`` with mode 0700."""

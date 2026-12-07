@@ -74,6 +74,11 @@ crew:
   # Maximum simultaneously running crew containers.
   # Set to 0 to disable the limit.
   max_active: 3
+  # Optional per-container cgroup ceilings. Omit each to retain Podman defaults.
+  # limits:
+  #   cpu_millicores: 2000
+  #   memory_mb: 4096
+  #   pids: 256
 
   # Stop idle crew containers after this many seconds to free memory.
   idle_timeout_secs: 300
@@ -277,9 +282,9 @@ machine:
   # Normal installs never need to touch this section.
   # (Was a top-level images: section before TRN-257.)
   images:
-    # Path to the Podman socket inside the dedicated machine. Resolved
-    # automatically by install.sh — only override for non-standard setups.
-    podman_socket: "/run/user/1000/podman/podman.sock"
+    # Compatibility key. The installer discovers and mounts the socket for
+    # the selected Podman instance.
+    # podman_socket: "/run/user/1000/podman/podman.sock"
 
     # Crew container image. Override to test a custom spec-ops build.
     kc_image: "localhost/spec-ops:latest"

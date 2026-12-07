@@ -34,6 +34,11 @@ from dataclasses import dataclass
 from typing import Any
 
 try:
+    from pickup_budget import bounded_timeout
+except ModuleNotFoundError:
+    from .pickup_budget import bounded_timeout
+
+try:
     from .inference_routes import check_route
 except ImportError:  # container entry point
     from inference_routes import check_route
@@ -109,14 +114,26 @@ def _seed_codex_api_key(podman, container: str, payload: str | bytes, route) -> 
         'requires_openai_auth = true\n'
         'supports_websockets = false\n'
     )
-    write_config = (
-        "import os, pathlib, sys;"
-        "p=pathlib.Path(os.environ.get('CODEX_HOME') or pathlib.Path.home()/'.codex')/'config.toml';"
-        "p.parent.mkdir(mode=0o700, parents=True, exist_ok=True);"
-        "data=sys.stdin.read();"
-        "sys.exit('Codex configuration already exists') if p.exists() and p.read_text()!=data else None;"
-        "p.write_text(data) if not p.exists() else None"
-    )
+    write_config = """
+import os
+import pathlib
+import sys
+import tomllib
+
+path = pathlib.Path(os.environ.get("CODEX_HOME") or pathlib.Path.home() / ".codex") / "config.toml"
+path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+data = sys.stdin.read()
+if not path.exists():
+    path.write_text(data)
+else:
+    expected = tomllib.loads(data)
+    actual = tomllib.loads(path.read_text())
+    for key in ("model_provider", "forced_login_method", "model"):
+        if key in expected and actual.get(key) != expected[key]:
+            sys.exit("Managed Codex route configuration changed")
+    if actual.get("model_providers", {}).get("ghostship_profile") != expected["model_providers"]["ghostship_profile"]:
+        sys.exit("Managed Codex provider configuration changed")
+"""
     try:
         podman.container_exec_stdin(
             container, ["python3", "-c", write_config], config.encode("utf-8"),
@@ -538,6 +555,8 @@ class CrewLauncher:
             raise RuntimeError(str(e))
 
         c = _to_crew(crew_id, crew)
+        if c.status in ("cleanup_pending", "cleanup_failed"):
+            raise RuntimeError(f"Crew {crew_id} is pending cleanup. Retry nuke before relaunching.")
 
         # Running crews keep their launch-time credential; static credential
         # validation happens only on the path that starts a stopped container.
@@ -581,7 +600,8 @@ class CrewLauncher:
             # Another caller is already restarting — wait for it then return
             # the refreshed crew dict
             logger.info("Crew %s restart already in progress — waiting", crew_id)
-            cycle.event.wait(timeout=150)
+            if not cycle.event.wait(timeout=bounded_timeout(150)):
+                bounded_timeout()
             # Read the outcome the leader recorded before firing the Event.
             with self._startup_events_lock:
                 outcome = cycle.outcome
@@ -630,8 +650,18 @@ class CrewLauncher:
             lifecycle_lock = _get_crew_lifecycle_lock(crew_id)
             # Hold the shared lifecycle gate across the probe and any restart so
             # an idle stop cannot land after this wake succeeds.
-            lifecycle_lock.acquire()
+            remaining = bounded_timeout()
+            if remaining is None:
+                lifecycle_lock.acquire()
+            elif not lifecycle_lock.acquire(timeout=remaining):
+                bounded_timeout()
+                raise RuntimeError(f"Crew {crew_id} lifecycle transition is busy")
             lifecycle_lock_held = True
+            with registry:
+                live_entry = registry._reg["crews"].get(crew_id)
+                if live_entry is not None and live_entry.get("status") in ("cleanup_pending", "cleanup_failed"):
+                    raise RuntimeError(f"Crew {crew_id} is pending cleanup. Retry nuke before relaunching.")
+
 
             # A running container with a live gateway needs no restart. This
             # probe is inside the same finalizer as restart work so any probe
@@ -790,12 +820,9 @@ class CrewLauncher:
                     f"Cookie refresh failed after restarting crew {crew_id}"
                 )
             deployed = _deployed_agent_names(podman, c.container)
-            _enroll_crew_members(crew, crew_id, deployed)
-            with registry:
-                if crew_id in registry._reg["crews"]:
-                    registry._reg["crews"][crew_id]["enrolled_agents"] = [
-                        n.removesuffix(".json") for n in deployed
-                    ]
+            enrollment_crew = crew if isinstance(crew, dict) else crew.to_dict()
+            _enroll_crew_members(enrollment_crew, crew_id, deployed)
+            crew = enrollment_crew
             # On-demand recovery is also the point at which gateway state can
             # be inspected again. This reconciles tracked schedules and
             # re-seeds missing gateway jobs after a container restart.
@@ -881,7 +908,6 @@ class CrewLauncher:
                 KIRO_AGENTS_DIR,
                 SCRIPTS_DIR,
                 _wait_gateway,
-                _cleanup_crew,
                 _inject_auth,
                 _inject_claude_auth,
                 _inject_codex_auth,
@@ -905,7 +931,6 @@ class CrewLauncher:
                 KIRO_AGENTS_DIR,
                 SCRIPTS_DIR,
                 _wait_gateway,
-                _cleanup_crew,
                 _inject_auth,
                 _inject_claude_auth,
                 _inject_codex_auth,
@@ -936,7 +961,6 @@ class CrewLauncher:
             podman.container_stop(container)
             podman.container_start(container)
             if not _wait_gateway(crew_url, timeout=60):
-                _cleanup_crew(podman, container, volume, home_volume)
                 return {"error": f"Gateway did not recover for crew {crew_id}"}
 
         # Auth injection (backend-specific) — resolved per-launch from the
@@ -986,7 +1010,6 @@ class CrewLauncher:
         podman.container_stop(container)
         podman.container_start(container)
         if not _wait_gateway(crew_url, timeout=60):
-            _cleanup_crew(podman, container, volume, home_volume)
             return {
                 "error": f"Gateway did not recover after auth restart for crew {crew_id}"
             }
@@ -1023,7 +1046,6 @@ class CrewLauncher:
 
         cookie = _mint_cookie(podman, container, crew_url)
         if not cookie:
-            _cleanup_crew(podman, container, volume, home_volume)
             return {"error": f"Failed to mint session cookie for crew {crew_id}"}
 
         crew_image_version = "unknown"
@@ -1049,7 +1071,6 @@ class CrewLauncher:
             inference_route=inference_route.record() if inference_route else None,
             created_at=datetime.now(timezone.utc).isoformat(),
             last_used=time.time(),
-            enrolled_agents=[n.removesuffix(".json") for n in copied_agents],
             admiral_secret_id=_secret_identifier(admiral_secret),
             crew_image_version=crew_image_version,
         )

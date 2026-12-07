@@ -39,6 +39,7 @@ export interface FleetPayload {
   active_crews?: number | null;
   max_active_crews?: number | null;
   host_memory_available_gb?: number | null;
+  podman_disk_available_bytes?: number | null;
 }
 
 export interface AgentsPayload {

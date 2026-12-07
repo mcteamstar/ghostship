@@ -298,7 +298,7 @@ components:
   - id: transport-pytest
     name: pytest (transport tests)
     category: Python test dependency
-    declarations: [{kind: requirement, path: transport/requirements.txt, package: pytest}]
+    declarations: [{kind: requirement, path: tests/requirements.txt, package: pytest}]
     source: {type: pypi, package: pytest}
     version_policy: Test-only bounded version range.
     compatibility: {status: unknown, evidence: null}
@@ -306,7 +306,7 @@ components:
   - id: transport-pytest-xdist
     name: pytest-xdist (transport tests)
     category: Python test dependency
-    declarations: [{kind: requirement, path: transport/requirements.txt, package: pytest-xdist}]
+    declarations: [{kind: requirement, path: tests/requirements.txt, package: pytest-xdist}]
     source: {type: pypi, package: pytest-xdist}
     version_policy: Test-only bounded version range.
     compatibility: {status: unknown, evidence: null}
@@ -314,7 +314,7 @@ components:
   - id: transport-pytest-cov
     name: pytest-cov (transport tests)
     category: Python test dependency
-    declarations: [{kind: requirement, path: transport/requirements.txt, package: pytest-cov}]
+    declarations: [{kind: requirement, path: tests/requirements.txt, package: pytest-cov}]
     source: {type: pypi, package: pytest-cov}
     version_policy: Test-only bounded version range.
     compatibility: {status: unknown, evidence: null}

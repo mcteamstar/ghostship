@@ -33,7 +33,7 @@ def test_finish_setup_injects_the_selected_profile(tmp_path, monkeypatch, backen
     monkeypatch.setattr(lifecycle, inject_name, inject)
     for name, result in {
         "_wait_gateway": True, "_inject_policy": 1,
-        "_mint_cookie": "gateway-cookie", "_mint_internal_cookie": None,
+        "_mint_cookie": "gateway-cookie", "_prepare_internal_session": None,
         "_prewarm_crew": {"status": "warmed"}, "_secret_identifier": "id",
     }.items():
         monkeypatch.setattr(lifecycle, name, MagicMock(return_value=result))

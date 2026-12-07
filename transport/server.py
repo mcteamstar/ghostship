@@ -1529,7 +1529,7 @@ async def _handle_crew_dashboard_post(request: Request) -> Response:
 
         # No-op: crew already has a dashboard (checked under the lock).
         existing_port = crew_entry.get("dashboard_port")
-        if existing_port is not None:
+        if existing_port is not None and not crew_entry.get("dashboard_route_pending"):
             _caddy_scheme = "http" if cfg.ga_portal_tls_mode == "off" else "https"
             if cfg.ga_host_url:
                 from urllib.parse import urlparse as _urlparse_d
@@ -1542,12 +1542,16 @@ async def _handle_crew_dashboard_post(request: Request) -> Response:
         # Allocate a new port under the same lock so allocation and registry
         # write are atomic (prevents duplicate port allocation from concurrent
         # POSTs).
-        try:
-            dashboard_port = _caddy_portal.allocate_port()
-        except RuntimeError as e:
-            return JSONResponse({"error": str(e)}, status_code=409)
+        if existing_port is None:
+            try:
+                dashboard_port = _caddy_portal.allocate_port()
+            except RuntimeError as e:
+                return JSONResponse({"error": str(e)}, status_code=409)
+        else:
+            dashboard_port = int(existing_port)
 
-        registry._reg["crews"][crew_id]["dashboard_port"] = dashboard_port
+        crew_entry["dashboard_port"] = dashboard_port
+        crew_entry["dashboard_route_pending"] = True
         # Extract cookie value now, while still holding the lock.
         _crew_cookie_val = registry._reg["crews"][crew_id].get("cookie", "")
 
@@ -1563,7 +1567,13 @@ async def _handle_crew_dashboard_post(request: Request) -> Response:
     else:
         dashboard_url = f"{_caddy_scheme}://localhost:{dashboard_port}/"
 
-    _caddy_portal.register_crew(crew_id, dashboard_port, crew_cookie=_crew_cookie_val)
+    if not _caddy_portal.register_crew(crew_id, dashboard_port, crew_cookie=_crew_cookie_val):
+        return JSONResponse({
+            "dashboard_url": None,
+            "error": "Caddy dashboard registration was not confirmed",
+        }, status_code=502)
+    with registry:
+        registry._reg["crews"][crew_id].pop("dashboard_route_pending", None)
     # Store port→crew mapping for forward_auth lookups.
     _dashboard_gate.register_port(crew_id, dashboard_port)
 
@@ -1602,20 +1612,15 @@ async def _handle_crew_dashboard_delete(request: Request) -> Response:
         return JSONResponse({"dashboard_url": None})
 
     with registry:
-        # Re-check under the lock to prevent double-stop from concurrent DELETEs.
-        existing_port = registry._reg["crews"].get(crew_id, {}).get("dashboard_port")
-        if existing_port is None:
-            return JSONResponse({"dashboard_url": None})
-        # C-1: Extract all needed values and mutate registry under the lock,
-        # then call _caddy_deregister_crew AFTER releasing it to avoid holding
-        # the lock across blocking I/O.
+        registry._reg["crews"][crew_id]["dashboard_route_pending"] = True
+    if _caddy_portal.deregister_crew(crew_id) is False:
+        return JSONResponse({"error": "Caddy dashboard removal was not confirmed"}, status_code=502)
+    with registry:
         _dashboard_gate.release_port(int(existing_port))
         _caddy_portal.release_port(int(existing_port))
-        registry._reg["crews"][crew_id].pop("dashboard_port", None)
-        registry._reg["crews"][crew_id]["dashboard_url"] = None
-
-    # C-1: Deregister from Caddy after releasing _registry_lock.
-    _caddy_portal.deregister_crew(crew_id)
+        crew_entry = registry._reg["crews"][crew_id]
+        crew_entry.pop("dashboard_port", None)
+        crew_entry.pop("dashboard_route_pending", None)
 
     logger.info(
         "DELETE /crews/%s/dashboard — released UI port %d",
@@ -2027,12 +2032,20 @@ def _restore_caddy_dashboard_routes(restored_crews: dict[str, dict[str, Any]]) -
         port = info.get("dashboard_port")
         if port is None:
             continue
-        _dashboard_gate.register_port(crew_id, int(port))
-        _caddy_portal.register_crew(
+        registered = _caddy_portal.register_crew(
             crew_id,
             int(port),
             crew_cookie=info.get("cookie", ""),
         )
+        with registry:
+            entry = registry._reg["crews"].get(crew_id)
+            if entry is not None:
+                if registered:
+                    entry.pop("dashboard_route_pending", None)
+                else:
+                    entry["dashboard_route_pending"] = True
+        if registered:
+            _dashboard_gate.register_port(crew_id, int(port))
 
 
 health_routes = [

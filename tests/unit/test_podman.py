@@ -69,6 +69,17 @@ class TestContainerCreate(unittest.TestCase):
         mock_client.request.assert_called_once()
         call_kwargs = mock_client.request.call_args
         self.assertEqual(call_kwargs[0][0], "POST")
+        self.assertNotIn("resource_limits", call_kwargs.kwargs["json"])
+
+    def test_container_create_passes_opt_in_oci_limits(self):
+        mock_client = MagicMock()
+        mock_client.request.return_value = _response(201, b'{"Id": "abc123"}')
+        pc = self._make_client(mock_client)
+        limits = {"cpu": {"quota": 50000, "period": 100000},
+                  "memory": {"limit": 134217728}, "pids": {"limit": 32}}
+        pc.container_create("gs-test", "localhost/spec-ops:latest", {}, "net",
+                            "work", "home", resource_limits=limits)
+        self.assertEqual(mock_client.request.call_args.kwargs["json"]["resource_limits"], limits)
 
     def test_container_create_error_raises(self):
         """A 500 response from container_create raises HTTPStatusError."""

@@ -492,12 +492,15 @@ class RateLimitMiddleware(AsyncMiddlewareBase):
             return
         method = scope.get("method", "")
         endpoint_key = self._match_endpoint(method, path)
+        bearer = _validated_bearer_token(scope, self._api_key)
+        # Unclassified routes can still reach bearer failure accounting.
+        if endpoint_key is None and self._api_key and not bearer:
+            endpoint_key = "mcp"
         limiter = self._limiters.get(endpoint_key) if endpoint_key else None
         if limiter is None:
             await self.app(scope, receive, send)
             return
 
-        bearer = _validated_bearer_token(scope, self._api_key)
         caller = self._caller_key(scope, bearer)
 
         if not limiter.record(caller):

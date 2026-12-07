@@ -31,6 +31,11 @@ from typing import Any
 import httpx2 as httpx
 
 try:
+    from pickup_budget import PickupTimeout, bounded_timeout
+except ModuleNotFoundError:
+    from .pickup_budget import PickupTimeout, bounded_timeout
+
+try:
     from crew_gateway import (
         CrewGatewayClient, CrewUnresponsiveError, _GATEWAY_DETAIL_LIMIT,
         _crew_cookie, _crew_url, _gateway_error_detail, _spawn_backend,
@@ -110,9 +115,9 @@ except ModuleNotFoundError:
     )
 
 try:
-    from crew import Crew  # container: flat /app/
+    from crew import Crew, member_parent_session  # container: flat /app/
 except ModuleNotFoundError:
-    from transport.crew import Crew  # local dev
+    from transport.crew import Crew, member_parent_session  # local dev
 
 try:
     from captain import (  # container: flat /app/
@@ -458,6 +463,11 @@ def _refresh_cookie(crew, crew_id: str) -> bool:
             crew["cookie"] = new_cookie
 
     _prepare_internal_session(c.container, crew_id, podman=podman)
+    if c.member_bindings or c.enrolled_agents:
+        deployed = _deployed_agent_names(podman, c.container)
+        enrollment_crew = crew if isinstance(crew, dict) else c.to_dict()
+        c.member_bindings = _enroll_crew_members(enrollment_crew, crew_id, deployed)
+        c.enrolled_agents = list(c.member_bindings)
     logger.info("Cookie refreshed for crew %s", crew_id)
     return True
 
@@ -469,6 +479,7 @@ _gateway_client = CrewGatewayClient(
     refresh_cookie=lambda crew, crew_id: _refresh_cookie(crew, crew_id),
     restore_crew=lambda crew, crew_id: _ensure_crew_running(crew, crew_id),
     removed_crew=_NUKED_DURING_RESTART,
+    current_crew=lambda crew_id: _get_crew(crew_id),
 )
 
 
@@ -682,12 +693,14 @@ def _wait_gateway(url: str, timeout: int = 30) -> bool:
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
-            if _http.get(f"{url}/api/ready", timeout=2.0).status_code == 200:
+            if _http.get(f"{url}/api/ready", timeout=bounded_timeout(2.0)).status_code == 200:
                 return True
         # best-effort: connection errors during gateway startup are expected; retry until timeout
+        except PickupTimeout:
+            raise
         except Exception:
             pass
-        time.sleep(1.0)
+        time.sleep(bounded_timeout(1.0))
     return False
 
 
@@ -961,13 +974,16 @@ def _cleanup_crew_for_nuke(
                 "error": str(exc) or type(exc).__name__,
             })
 
-    # Keep secret cleanup best-effort just as it is for launch rollback.
-    try:
-        if container.startswith(CREW_CONTAINER_PREFIX):
-            crew_id = container[len(CREW_CONTAINER_PREFIX):]
-            podman.secret_remove(f"admiral-pubkey-{crew_id}")
-    except Exception:
-        pass
+    if container.startswith(CREW_CONTAINER_PREFIX):
+        crew_id = container[len(CREW_CONTAINER_PREFIX):]
+        name = f"admiral-pubkey-{crew_id}"
+        try:
+            if podman.secret_remove(name) is False:
+                raise RuntimeError("Podman secret removal was not confirmed")
+        except Exception as exc:
+            if getattr(getattr(exc, "response", None), "status_code", None) != 404:
+                failures.append({"resource": name, "operation": "secret_remove",
+                                 "error": str(exc) or type(exc).__name__})
 
     return failures
 
@@ -1430,17 +1446,19 @@ def _patch_crew_config(
 
 
 
-def _deployed_agent_names(podman: PodmanClient, container: str) -> list[str]:
+def _deployed_agent_names(podman: PodmanClient, container: str, *, strict: bool = False) -> list[str]:
     """Return the list of agent JSON filenames deployed in this crew container."""
     try:
         out = podman.container_exec(container, ["ls", KIRO_AGENTS_DIR])
         return [n.strip() for n in out.splitlines() if n.strip().endswith(".json")]
     except Exception as e:
+        if strict:
+            raise RuntimeError("Could not verify the deployed member roster") from e
         logger.warning("Could not list deployed agents for %s: %s", container, e)
         return []
 
 
-def _enroll_crew_members(crew: dict, crew_id: str, agent_names: list[str]) -> None:
+def _enroll_crew_members(crew: dict, crew_id: str, agent_names: list[str]) -> dict[str, dict[str, str]]:
     """Create member DM thread bindings for all agents deployed in this crew.
 
     Calls POST /api/members/{slug}/thread for each agent name (derived from
@@ -1457,17 +1475,60 @@ def _enroll_crew_members(crew: dict, crew_id: str, agent_names: list[str]) -> No
     Failures are logged but non-fatal.
     """
     slugs = [n.removesuffix(".json") for n in agent_names if n.endswith(".json")]
+    bindings: dict[str, dict[str, str]] = {}
+    owners: dict[str, str] = {}
+    conflicts: set[str] = set()
     for slug in slugs:
         try:
-            # Use _crew_api directly (not _crew_api_with_recovery) to avoid
-            # re-entering the per-crew recovery lock — this function is called
-            # from within _ensure_crew_running while that lock may already be
-            # held.  The gateway is confirmed live before enrolment runs, so
-            # the recovery wrapper's restart logic is not needed here.
-            _crew_api(crew, "POST", f"/api/members/{slug}/thread")
-            logger.info("Member DM thread enrolled for %s on crew %s", slug, crew_id)
-        except Exception as e:
-            logger.warning("Member enrollment failed for %s on crew %s: %s", slug, crew_id, e)
+            result = _crew_api(crew, "POST", f"/api/members/{slug}/thread")
+            key = result.get("slot_key") if isinstance(result, dict) else None
+            if (
+                not isinstance(key, str) or not key or len(key) > 512
+                or any(not char.isprintable() or char.isspace() for char in key)
+                or result.get("slug") != slug or result.get("member") != slug
+            ):
+                raise ValueError("member thread response does not verify the requested role")
+            if key in conflicts:
+                continue
+            if key in owners:
+                bindings.pop(owners[key], None)
+                conflicts.add(key)
+                raise ValueError("member thread key is shared across roles")
+            owners[key] = slug
+            binding = {"member": slug, "slug": slug, "slot_key": key}
+            bot_id = result.get("bot_id")
+            if isinstance(bot_id, str) and bot_id:
+                binding["bot_id"] = bot_id
+            bindings[slug] = binding
+        except Exception as exc:
+            logger.warning("Member enrollment failed for %s on crew %s: %s", slug, crew_id, exc)
+
+    with registry:
+        entry = registry._reg["crews"].get(crew_id)
+        if entry is not None and entry.get("cookie") == crew.get("cookie"):
+            entry["member_bindings"] = bindings
+            entry["enrolled_agents"] = list(bindings)
+    crew["member_bindings"] = bindings
+    crew["enrolled_agents"] = list(bindings)
+    return bindings
+
+
+def _verify_member_route(crew: dict, crew_id: str, agent: str) -> str | None:
+    """Resolve a deployed role against the authenticated gateway roster."""
+    binding = (crew.get("member_bindings") or {}).get(agent)
+    if binding:
+        return member_parent_session(binding["slot_key"])
+    with _get_recovery_lock(crew_id):
+        current = _get_crew(crew_id)
+        bindings = current.get("member_bindings") or {}
+        if agent not in bindings:
+            agents = _deployed_agent_names(_get_podman(), current["container"], strict=True)
+            if f"{agent}.json" not in agents:
+                return None
+            bindings = _enroll_crew_members(current, crew_id, agents)
+        if agent not in bindings:
+            raise RuntimeError(f"Crew {crew_id}: could not verify member thread for {agent}")
+        return member_parent_session(bindings[agent]["slot_key"])
 
 
 def _inject_policy(
@@ -2415,6 +2476,7 @@ _task_service = TaskService(
     get_podman=_get_podman,
     sign_in=_kiro_signin,
     record_last_task_at=_record_last_task_at,
+    verify_member_route=_verify_member_route,
 )
 
 # Compatibility exports for existing Python callers.

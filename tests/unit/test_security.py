@@ -621,3 +621,32 @@ class TestRateLimiterCapacity(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_failed_auth_capacity_expires_inactive_sources():
+    from transport.security import Throttle
+
+    throttle = Throttle(max_failures=1, window_secs=10, max_keys=2)
+    throttle.record_failure("bearer", "first", now=0)
+    throttle.record_failure("bearer", "second", now=1)
+    assert throttle.is_locked("bearer", "third", now=2)
+    throttle.record_failure("bearer", "third", now=2)
+    assert len(throttle._fails) == 2
+    assert throttle.is_locked("bearer", "first", now=2)
+    assert not throttle.is_locked("bearer", "third", now=10)
+    assert throttle.is_locked("bearer", "second", now=10)
+
+
+def test_concurrent_failed_auth_remains_bounded_and_success_resets():
+    from concurrent.futures import ThreadPoolExecutor
+    from transport.security import Throttle
+
+    throttle = Throttle(max_failures=2, max_keys=3)
+    with ThreadPoolExecutor() as pool:
+        list(pool.map(lambda n: throttle.record_failure("dashboard", str(n), now=1),
+                      [0] * 20 + list(range(1, 20))))
+    assert len(throttle._fails) == 3
+    assert all(len(stamps) <= 2 for stamps in throttle._fails.values())
+    assert throttle.is_locked("dashboard", "0", now=1)
+    throttle.record_success("dashboard", "0")
+    assert not throttle.is_locked("dashboard", "0", now=1)

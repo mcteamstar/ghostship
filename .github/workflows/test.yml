@@ -18,7 +18,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install dependencies
-        run: pip install -r transport/requirements.txt
+        run: pip install -r tests/requirements.txt
 
       - name: Run tests
         run: scripts/run.sh --unit
@@ -68,7 +68,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install test dependencies
-        run: python3 -m pip install -r transport/requirements.txt
+        run: python3 -m pip install -r tests/requirements.txt
 
       - name: Run integration tests
         run: scripts/run.sh --integration
@@ -89,7 +89,7 @@ jobs:
 
       - name: Install test dependencies and Podman
         run: |
-          python3 -m pip install -r transport/requirements.txt
+          python3 -m pip install -r tests/requirements.txt
           sudo apt-get update
           sudo apt-get install -y podman
 
@@ -143,7 +143,7 @@ jobs:
           podman --connection ghost-academy build \
             -t localhost/spec-ops-mid:latest \
             --build-arg "VERSION=$version-spec-ops" \
-            --build-arg AGENT_TOOLCHAINS= \
+            --build-arg AGENT_TOOLCHAINS=codex \
             crews/spec-ops
           podman --connection ghost-academy build \
             -t localhost/spec-ops:latest \
@@ -160,7 +160,7 @@ jobs:
           python3 tests/integration/test_model_defaults.py \
             --connection ghost-academy --image localhost/spec-ops:latest
 
-          podman --connection ghost-academy run --rm -i --network none \
+          podman --connection ghost-academy run --rm -i --network none -e REQUIRE_CODEX_SANDBOX_TEST=1 \
             --security-opt no-new-privileges --cap-drop SYS_ADMIN --cap-drop NET_RAW \
             --entrypoint python3 localhost/spec-ops:latest - \
             < tests/integration/test_codex_sandbox.py
@@ -216,7 +216,7 @@ jobs:
 
       - name: Install test dependencies and Podman
         run: |
-          python3 -m pip install -r transport/requirements.txt
+          python3 -m pip install -r tests/requirements.txt
           python3 -m pip install podman-compose==1.6.0
           sudo apt-get update
           sudo apt-get install -y podman curl slirp4netns dbus-user-session

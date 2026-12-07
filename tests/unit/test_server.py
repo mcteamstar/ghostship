@@ -1135,3 +1135,39 @@ class TestCrewDashboardEndpointRejectsBrowserOrigin(unittest.TestCase):
         _s = self._server()
         # Unknown crew → 404 proves the request got past the Origin guard.
         self.assertEqual(self._call(_s._handle_crew_dashboard_post, "POST", {}), 404)
+
+
+def test_dashboard_enable_retains_pending_port_and_retries(monkeypatch):
+    from unittest.mock import Mock
+    from starlette.requests import Request
+    from transport import server
+
+    crew_id = "alpha"
+    record = {"cookie": "fixture", "status": "running"}
+    reg = {"crews": {crew_id: record}}
+    monkeypatch.setattr("transport.registry._load_registry", lambda: reg)
+    monkeypatch.setattr("transport.registry._save_registry", lambda _: None)
+
+    async def resolve(*_args, **_kwargs):
+        return crew_id, "dashboard", record
+
+    monkeypatch.setattr(server, "_resolve_crew_for_proxy", resolve)
+    portal = Mock()
+    portal.allocate_port.return_value = 64058
+    portal.register_crew.side_effect = [False, True]
+    monkeypatch.setattr(server, "_caddy_portal", portal)
+    gate = Mock()
+    monkeypatch.setattr(server, "_dashboard_gate", gate)
+    request = Request(_make_scope("POST", "/crews/alpha/dashboard"), _receive)
+
+    failed = _run(server._handle_crew_dashboard_post(request))
+    assert failed.status_code == 502
+    assert record["dashboard_route_pending"]
+    assert record["dashboard_port"] == 64058
+    gate.register_port.assert_not_called()
+
+    recovered = _run(server._handle_crew_dashboard_post(request))
+    assert recovered.status_code == 200
+    assert "dashboard_route_pending" not in record
+    portal.allocate_port.assert_called_once()
+    gate.register_port.assert_called_once_with(crew_id, 64058)

@@ -240,39 +240,19 @@ def _dispatch_captain_checkin(
     *,
     recovering: bool = False,
 ) -> str:
-    """Dispatch Raven into its member-raven slot for a Captain check-in.
-
-    Calls POST /api/spawn with keep=True and parent_session=dashboard:member-raven
-    so the session is attested and can make downstream spawns.  Returns the
-    new task_id.  Raises on failure — callers are responsible for error
-    handling.
-
-    Must be called after _enroll_crew_members has run (member-raven slot must
-    exist).  Verifies enrollment before dispatching; raises ValueError if
-    raven is not enrolled.
-    """
+    """Start a retained Captain check-in in Raven's verified member thread."""
     c = _lc()._to_crew(crew_id, crew)
-    enrolled: frozenset[str] = frozenset(c.enrolled_agents or [])
-    if "raven" not in enrolled:
-        # Fallback: read enrolled_agents from registry (crew may be a stale
-        # minimal copy from _require_crew before _ensure_crew_running enriched it)
-        try:
-            with registry:
-                crew_info = registry._reg.get("crews", {}).get(crew_id, {})
-                enrolled = frozenset(crew_info.get("enrolled_agents") or [])
-        except Exception:
-            pass
-    if "raven" not in enrolled:
-        raise ValueError(
-            f"Crew {crew_id}: raven is not enrolled — cannot dispatch Captain check-in. "
-            "Re-launch the crew to enroll members."
-        )
+    parent_key = _lc()._verify_member_route(
+        crew if isinstance(crew, dict) else c.to_dict(), crew_id, "raven"
+    )
+    if parent_key is None:
+        raise ValueError(f"Crew {crew_id}: raven is unavailable for Captain check-in.")
     _require_internal_session(crew_id, c.container)
     spawn_body: dict[str, Any] = {
         "task": _CAPTAIN_CHECKIN_TASK,
         "agent": "raven",
         "keep": True,
-        "parent_session": "dashboard:member-raven",
+        "parent_session": parent_key,
     }
     if recovering:
         # Replace the introduction to stay within the gateway's task size limit.

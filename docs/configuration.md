@@ -7,7 +7,7 @@ These variables are written into the transport container's environment by `insta
 | Variable | Default | Description |
 |:---------|:--------|:------------|
 | `HOST` | `127.0.0.1` | Address Caddy (`ga-portal`) publishes on, for `PORT` and the dashboard port range — the only thing it controls (`network.host`). The default keeps ghostship reachable from this machine only; use `0.0.0.0` (all interfaces) or a specific interface address for remote access, which requires an API key or the explicit opt-out (see `GA_API_KEY`). The transport always listens on `0.0.0.0` inside its own container and publishes no host port. With a specific address, `ghostship setup` still registers `http://localhost:<PORT>/mcp` by default; pass `ghostship setup --url http://<HOST>:<PORT>/mcp`. On macOS (Podman machine), prefer `127.0.0.1` or `0.0.0.0`. |
-| `PORT` | `64057` | Host port Caddy (`ga-portal`) listens on for MCP and file routes. The transport itself always listens on `64057` inside its container (not configurable). Set via `install.sh --port <port>`. |
+| `PORT` | `64057` | Main Caddy listener and published host port for MCP, Radar, login and file routes. The transport itself always listens on `64057` inside its container (not configurable). Set via `install.sh --port <port>`. |
 | `KC_IMAGE` | `localhost/spec-ops:latest` | Crew container image. |
 | `GA_MAX_CREWS` | `100` | Maximum registered crews (running + stopped). Stopped crews cost no memory; this is a housekeeping limit. |
 | `GA_MAX_ACTIVE_CREWS` | `3` | Maximum simultaneously running crews. Enforced on restart — if the running count equals this limit, restart is refused until another crew idles out. Values ≤ 0 all disable the limit. At ~2–3 GB per running crew, the default of 3 fits an 8 GB host. |
@@ -15,7 +15,7 @@ These variables are written into the transport container's environment by `insta
 | `KC_MODEL_DEFAULT` | _(unset)_ | Global model fallback written as `agent.model` in `config.local.json` — the **lowest**-precedence level, used only when no per-agent and no per-backend model is set. Set via `--model-default`. There is no global override; use the per-backend `KC_MODEL_<B>_OVERRIDE` vars instead. See [Model precedence](#model-precedence). |
 | `KC_MODEL_<B>_OVERRIDE` | _(unset)_ | Per-backend model lock for backend `<B>` ∈ {`KIRO`, `CLAUDE`, `CODEX`}, from `backends.<b>.model.override`. Forces every agent on that backend to the named model, overriding per-agent config. Beaten only by a dispatch-time `model=`. |
 | `KC_MODEL_<B>_DEFAULT` | _(unset)_ | Per-backend fallback model for backend `<B>`, from `backends.<b>.model.default`. Used when an agent on that backend has no per-agent model; more specific than `KC_MODEL_DEFAULT`. |
-| `PODMAN_SOCKET` | `/run/user/1000/podman/podman.sock` | Podman socket path. On Linux uses host uid (`id -u`); on macOS uses the `podman machine` guest uid (`podman machine ssh -- id -u`), which may differ. |
+| Podman socket | _(derived by the installer)_ | The selected Podman instance determines the socket mounted in Transport. See [Manual installation](manual-install.md#troubleshooting). |
 | `GA_HOST_URL` | derived from `HOST` | Public base URL baked into presigned `evac`/`supply` links and crew CORS origins (`network.host_url`, `--public-url`). When unset: `http://localhost:<PORT>` for a loopback or wildcard `HOST`, `http://<HOST>:<PORT>` for a specific address. Set it explicitly for a DNS name or TLS. |
 | `GA_FILE_SECRET` | unset (generated once, stored in `DATA_DIR/ga-file-secret`) | HMAC secret signing presigned file URLs. The stored secret survives transport restarts. `install.sh` does not pass an override. |
 | `GA_MAX_UPLOAD_BYTES` | `268435456` (256 MiB) | Positive integer byte ceiling for every `supply` request body, including plain files, archives, and bundles. Oversized declared lengths are rejected before reading; actual bytes are counted while streaming. Configure as `transfer.max_upload_bytes`. |
@@ -95,7 +95,7 @@ container.
 
 ## Advanced / expert-only configuration
 
-The following variables are functional but not listed in `config/ghostship.yaml.example` — they are only needed for unusual deployments. Set them under the matching YAML section (e.g. `images.podman_socket`, `machine.name`) in a config file.
+The following variables are functional but not listed in `config/ghostship.yaml.example` — they are only needed for unusual deployments. Set them under the matching YAML section (e.g. `machine.images.kc_image`, `machine.name`) in a config file.
 
 | Variable | Default | Description |
 |:---------|:--------|:------------|
@@ -308,7 +308,7 @@ default, is documented in **`config/ghostship.yaml.example`** — copy it to
 | `backends` | `default` (scalar); optional `claude`/`codex` sections enable those backends; `<b>.model.override`/`<b>.model.default`; `kiro.identity_center.url`/`.region`; `claude.base_url`; `codex.base_url` | `GA_CREW_AGENT`, `KC_MODEL_<B>_OVERRIDE`/`_DEFAULT`, `KIRO_IDENTITY_PROVIDER`, … |
 | `portal` | `tls_mode`, `domain`, `session_ttl_secs`, `dashboard.default`, `dashboard.port_range.start`/`.size`, `rate_limit.*` | `GA_PORTAL_TLS_MODE`, `GA_PORTAL_DOMAIN`, … |
 | `machine` | `dedicated`, `name`, `resources.cpus`/`resources.memory_mb`/`resources.disk_gb` | `GA_DEDICATED_MACHINE`, `GA_MACHINE_NAME`, … |
-| `machine.images` | `podman_socket`, `kc_image`, `kc_base_image`, `agents_ref` | `PODMAN_SOCKET`, `KC_IMAGE`, `KC_BASE_IMAGE`, _(pin; forces image rebuild on change)_ |
+| `machine.images` | `kc_image`, `kc_base_image`, `agents_ref` | `KC_IMAGE`, `KC_BASE_IMAGE`, _(pin; forces image rebuild on change)_ |
 
 An unrecognised key produces a warning and is ignored (the install continues).
 A YAML syntax error aborts the install with a parse error.
@@ -563,7 +563,7 @@ Ghostship does not write `knowledge.*` settings into crew configuration. The
 historical KiroCrew 0.9.0 check (PR #2448) found that its artifact watcher,
 "auto-add documents" path, and folder ingestion were opt-in. That check used
 `ghcr.io/kirodotdev/kirocrew:0.9.0` (`kiro_crew` 0.9.0), not the current pinned
-base image, so it does not establish the defaults in KiroCrew 0.14.1.
+base image, so it does not establish the defaults in the shipped KiroCrew 0.14.2 image.
 
 The 0.9.0 check also found no single `knowledge.auto_ingest` boolean; the
 separate `knowledge.auto_ingest_artifacts` and `knowledge.auto_add_documents`
@@ -724,3 +724,32 @@ crew recreation because the endpoint and static credentials are injected at
 creation. If route drift prevents access, restore the launch-time route and
 apply the configuration so you can evacuate the workspace. Then apply the new
 route, recreate the crew, and supply the saved workspace.
+
+### Free Podman disk
+
+Launch and fleet responses expose `podman_disk_available_bytes`. Radar shows
+the same reading as **Free disk**, or **Unavailable** if Podman cannot report
+it. The value estimates headroom from the configured Podman server's graph
+root counters. On macOS it measures the Podman VM, and on Linux it measures the
+Podman server's backing filesystem. Reserved blocks, quotas, or separately
+mounted image and volume stores can change the capacity available to a
+specific write. The reading is informational and does not gate launch.
+
+
+### Crew resource ceilings
+
+Set any of the following in YAML to opt into per-container limits. Omitted
+values preserve Podman's default behavior.
+
+```yaml
+crew:
+  limits:
+    cpu_millicores: 500
+    memory_mb: 512
+    pids: 128
+```
+
+CPU is in thousandths of a core, memory in MiB and PIDs include threads. These
+settings apply when creating a crew. Launch requires cgroup v2 with the
+configured controllers available and reports an error when a required
+controller is missing.

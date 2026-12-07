@@ -7,7 +7,7 @@ Ghostship runs a Caddy container (`ga-portal`) as its TLS terminator, edge auth 
 ```
   External traffic
        │
-  [ga-portal :443/:80]          (ga-portside network)
+  [ga-portal :<network.port>]          (ga-portside network)
        │
        ├── /              ──── forward_auth ──▶ ga-radar (Radar dashboard)
        ├── /api/crews*    ──── forward_auth ──▶ ga-radar
@@ -25,7 +25,7 @@ Ghostship runs a Caddy container (`ga-portal`) as its TLS terminator, edge auth 
 
 Two routing tiers:
 
-1. **Main port (443/80)** — static config written at install time. Covers MCP, files, health, auth, the Radar fleet dashboard (`/`), and the fleet API (`/api/crews`).
+1. **Main listener (`network.port`, default 64057)** — static config written at install time. Covers MCP, files, health, auth, the Radar fleet dashboard (`/`), and the fleet API (`/api/crews`).
 2. **Per-crew dashboard ports (64058–64121)** — one Caddy server per port, added/removed live via the Caddy admin API on `launch`/`nuke`.
 
 ### Caddy admin API boundary
@@ -97,6 +97,11 @@ caddy trust --ca /path/to/ga-portal-data/_data/caddy/pki/authorities/local/root.
 When `GA_API_KEY` is set, dashboard HTTP requests and WebSocket handshakes require one valid, unexpired `gs_session` cookie. Caddy's HTTP `forward_auth` check is an edge gate; Transport repeats the session check on its HTTP UI proxy before waking or connecting to a crew. This also rejects direct internal requests that carry the shared transport secret but no dashboard session. Caddy's WebSocket route bypasses its HTTP `forward_auth` subrequest so the upgrade can pass through; the transport validates the session before looking up or connecting to the crew. Browser handshakes must also have an `Origin` matching the external scheme, configured dashboard hostname, and dashboard port. Caddy overwrites private portal host metadata and sends it with the portal transport secret. The expected scheme comes from the configured portal TLS mode or, when TLS mode is `off`, the scheme in `GA_HOST_URL` (HTTP by default). Client-supplied forwarding headers do not establish the origin. Configure `GA_HOST_URL` with the external scheme and hostname when TLS is terminated before Caddy; configure `GA_HOST_URL` or `GA_PORTAL_DOMAIN` when the hostname differs from the portal's published host.
 
 When another proxy sits in front of Caddy, add only that proxy's CIDRs to `GA_TRUSTED_PROXY_CIDR`. Caddy uses `X-Forwarded-For` and `X-Forwarded-Proto` from those immediate peers to preserve client attribution and the observed request scheme. The upstream proxy must sanitize/append `X-Forwarded-For` and set `X-Forwarded-Proto`. `GA_HOST_URL` still defines the expected browser Origin when TLS terminates before Caddy.
+
+For upstream TLS termination, configure `network.host_url` with the external
+HTTPS URL and set `network.trusted_proxy_cidr` to the immediate proxy's trusted
+CIDR. Have that proxy set `X-Forwarded-Proto: https` and sanitize
+`X-Forwarded-For` before forwarding traffic to Portal.
 
 Authenticated non-browser WebSocket clients may omit `Origin`, but they still need the session cookie. When `GA_API_KEY` is unset, dashboard HTTP and WebSocket access needs no dashboard session, but a browser `Origin` is still checked: a WebSocket handshake whose `Origin` is not the dashboard itself is refused, so other web pages cannot hijack a crew's live session. The portal-to-transport shared secret remains an internal gate when configured.
 

@@ -377,3 +377,20 @@ class TestLaunchInferenceProfiles(_LaunchHarness):
                         else:
                             self.assertNotIn(f"{env_prefix}_BASE_URL", env)
                             self.assertIsNone(route.model_default)
+
+
+class TestLaunchHostCapabilities(_LaunchHarness):
+    def test_unavailable_controllers_abort_and_roll_back(self):
+        from unittest.mock import Mock
+
+        self.store.put("claude", "setup-token", "fixture-credential")
+        self.podman.system_info = Mock(return_value={
+            "host": {"cgroupVersion": "v2", "cgroupControllers": ["cpu", "memory"]},
+            "store": {"graphRootAllocated": 10, "graphRootUsed": 4},
+        })
+        with patch.object(self.tools, "cfg", Config(ga_crew_pids=32)):
+            result = self.launch(backend="claude")
+        self.assertIn("unavailable pids", result["error"])
+        self.assertEqual(result["podman_disk_available_bytes"], 6)
+        self.assertEqual(self.podman.created_envs, [])
+        self.assertNotIn("crew-a", self.crews)

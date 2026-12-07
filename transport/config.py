@@ -33,6 +33,19 @@ class ConfigError(ValueError):
     """Raised when an environment variable cannot be parsed into its expected type."""
 
 
+def _optional_ceiling(name: str, minimum: int = 1) -> int | None:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        return None
+    try:
+        limit = int(value)
+    except ValueError:
+        raise ConfigError(f"{name} must be an integer of at least {minimum}") from None
+    if limit < minimum:
+        raise ConfigError(f"{name} must be an integer of at least {minimum}")
+    return limit
+
+
 def _env_bool_default_on(name: str) -> bool:
     """Truthy unless explicitly disabled (default: on)."""
     return os.environ.get(name, "1").strip() not in ("0", "false", "")
@@ -346,6 +359,9 @@ class Config:
     # ── Crew lifecycle ───────────────────────────────────────────────────────
     ga_max_crews: int = 100
     ga_max_active_crews: int = 3
+    ga_crew_cpu_millicores: int | None = None
+    ga_crew_memory_mb: int | None = None
+    ga_crew_pids: int | None = None
     ga_idle_timeout_secs: int = 300
 
     # ── Model ────────────────────────────────────────────────────────────────
@@ -566,6 +582,9 @@ class Config:
             kc_base_image=os.environ.get("KC_BASE_IMAGE", cls.kc_base_image),
             ga_max_crews=_env_int("GA_MAX_CREWS", "100"),
             ga_max_active_crews=_env_int("GA_MAX_ACTIVE_CREWS", "3"),
+            ga_crew_cpu_millicores=_optional_ceiling("GA_CREW_CPU_MILLICORES", 10),
+            ga_crew_memory_mb=_optional_ceiling("GA_CREW_MEMORY_MB"),
+            ga_crew_pids=_optional_ceiling("GA_CREW_PIDS"),
             ga_idle_timeout_secs=_env_int("GA_IDLE_TIMEOUT_SECS", "300"),
             kc_model_default=os.environ.get("KC_MODEL_DEFAULT", ""),
             kc_model_kiro_override=os.environ.get("KC_MODEL_KIRO_OVERRIDE", ""),

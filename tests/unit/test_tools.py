@@ -210,13 +210,7 @@ class TestNuke(unittest.TestCase):
 # ── TestNukeLockOrder ─────────────────────────────────────────────────────────
 
 class TestNukeLockOrder(unittest.TestCase):
-    """nuke(): Caddy/port calls execute after the registry entry is removed (TRN-308).
-
-    The registry write (pop crew entry, clear batch records) must complete and
-    the lock must be released *before* _caddy_portal.deregister_crew() is
-    called.  Under the old code all three happened inside a single
-    ``with registry:`` block; the fix moves the Caddy calls outside.
-    """
+    """Keep the registry entry until resource removal is confirmed."""
 
     def setUp(self):
         self.crew_id = "lock-order-crew"
@@ -236,14 +230,7 @@ class TestNukeLockOrder(unittest.TestCase):
             from transport.tools import nuke  # local dev
         return nuke(crew_id=self.crew_id, confirm=True)
 
-    def test_deregister_called_after_registry_removal(self):
-        """deregister_crew is invoked after the crew entry has been removed.
-
-        Captures the state of the crews backing-dict at the moment
-        deregister_crew fires.  If the Caddy call is still inside the lock
-        (old behaviour), the entry is present; if it is outside (new
-        behaviour), the entry has already been popped.
-        """
+    def test_deregister_retains_crew_id_until_cleanup_completes(self):
         crews = self.crews  # closure reference — same dict nuke() pops from
 
         crew_still_in_registry: dict = {}
@@ -276,14 +263,10 @@ class TestNukeLockOrder(unittest.TestCase):
         self.assertEqual(result.get("status"), "nuked")
         # deregister_crew must have been called exactly once
         fake_caddy.deregister_crew.assert_called_once_with(self.crew_id)
-        # The crew must be absent from the registry at the time deregister_crew ran
-        self.assertFalse(
-            crew_still_in_registry.get("present", True),
-            "deregister_crew was called while crew was still in registry "
-            "(Caddy call should execute after the registry lock is released)",
-        )
+        self.assertTrue(crew_still_in_registry["present"])
+        self.assertNotIn(self.crew_id, self.crews)
 
-    def test_partial_cleanup_reports_failures_after_registry_and_caddy_teardown(self):
+    def test_partial_cleanup_retains_retryable_resource_record(self):
         failures = [{
             "resource": "gs-lock-order-crew",
             "operation": "container_remove",
@@ -308,7 +291,7 @@ class TestNukeLockOrder(unittest.TestCase):
                 volume=f"gs-vol-{self.crew_id}",
                 home_volume=f"gs-home-{self.crew_id}",
             )),
-            patch("transport.tools._cleanup_crew_for_nuke", return_value=failures),
+            patch("transport.tools._cleanup_crew_for_nuke", side_effect=[failures, []]),
             patch("transport.tools._caddy_portal", fake_caddy),
             patch("transport.tools._dashboard_gate", fake_gate),
             patch("transport.tools._read_crew_secret", return_value=None),
@@ -318,6 +301,8 @@ class TestNukeLockOrder(unittest.TestCase):
             self.assertLogs("transport.tools", level="ERROR") as logs,
         ):
             result = self._call()
+            retained = dict(self.crews[self.crew_id])
+            retry = self._call()
 
         self.assertEqual(result, {
             "crew_id": self.crew_id,
@@ -325,11 +310,14 @@ class TestNukeLockOrder(unittest.TestCase):
             "container": f"gs-{self.crew_id}",
             "cleanup_failures": failures,
         })
-        self.assertNotIn(self.crew_id, self.crews)
+        self.assertEqual(retained["status"], "cleanup_failed")
+        self.assertEqual(retained["cleanup_failures"], failures)
+        self.assertNotIn("dashboard_port", retained)
         self.assertEqual(call_order, ["deregister", "gate_release", "caddy_release"])
         self.assertIn("failed to remove gs-lock-order-crew via container_remove", "\n".join(logs.output))
         self.assertIn("failed to remove gs-vol-lock-order-crew via volume_remove", "\n".join(logs.output))
-        self.assertNotEqual(result.get("status"), "nuked")
+        self.assertEqual(retry["status"], "nuked")
+        self.assertNotIn(self.crew_id, self.crews)
 
 
 # ── TestSchedule ─────────────────────────────────────────────────────────────
@@ -718,3 +706,34 @@ class TestGetCrewAgents(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_crew_operations_hold_id_across_launch_and_nuke():
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from transport.tools import _exclusive_crew_operation
+
+    started, finish = threading.Event(), threading.Event()
+
+    @_exclusive_crew_operation
+    def launch(crew_id):
+        if crew_id == "same":
+            started.set()
+            assert finish.wait(2)
+        return {"status": "ready"}
+
+    @_exclusive_crew_operation
+    def nuke(crew_id):
+        return {"status": "nuked"}
+
+    with ThreadPoolExecutor() as pool:
+        pending = pool.submit(launch, "same")
+        try:
+            assert started.wait(2)
+            assert "in progress" in nuke("same")["error"]
+            assert "in progress" in launch("same")["error"]
+            assert launch("unrelated") == {"status": "ready"}
+        finally:
+            finish.set()
+        assert pending.result() == {"status": "ready"}
+    assert nuke("same") == {"status": "nuked"}

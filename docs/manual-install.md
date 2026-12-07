@@ -99,13 +99,13 @@ Once Podman is verified, run:
   cgroup v1, consult your distro's documentation for migration.
 - **Subuids not configured:** If `podman info` warns about subuids, ensure
   `/etc/subuid` and `/etc/subgid` have entries for your user.
-- **Socket path differs:** If your podman socket is at a non-standard path,
-  set `PODMAN_SOCK=/your/path` before running `install.sh`. This is a genuine
-  exception to the no-ambient-environment-variable rule — `install.sh` reads
-  `PODMAN_SOCK` directly from the environment before config-file sourcing to
-  allow overriding the socket path without a config file. It is the only
-  variable with this behaviour. For all other settings, use `--config <path>`
-  or CLI flags (see [configuration.md](configuration.md)).
+- **Socket path differs:** The installer discovers the socket from the selected
+  Podman instance. On Linux with `machine.dedicated: true` it uses
+  `${XDG_RUNTIME_DIR}/<machine.name>/podman.sock`, falling back to
+  `/run/user/<uid>` when `XDG_RUNTIME_DIR` is unset. With
+  `machine.dedicated: false` it uses the default rootless Podman socket.
+  On macOS it uses the socket reported for the selected Podman machine.
+  The installer replaces any ambient `PODMAN_SOCK` with the discovered path.
 
 ## Upgrading
 

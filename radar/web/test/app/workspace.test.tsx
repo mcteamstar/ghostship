@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../../src/App";
 import { MAILBOX_ORDER } from "../../src/api/types";
@@ -96,4 +96,93 @@ it("opens cards from their metadata and keeps card actions independent", async (
   fireEvent.click(within(card).getByText("spec-ops · kiro"));
   expect(screen.getByRole("complementary", { name: "Crew details" })).toBeVisible();
   expect(within(card).getByRole("button", { name: "Collapse details for alpha" })).toHaveAttribute("aria-expanded", "true");
+});
+
+it("filters retained deliveries by subject, sender, and receiving mailbox", async () => {
+  const deliveries = {
+    ghost: [
+      { subject: "Review ready", sender: "raven", timestamp: null },
+      { subject: "Patch landed", sender: "wraith", timestamp: null },
+    ],
+    admiral: [{ subject: "Review follow-up", sender: "raven", timestamp: null }],
+  };
+  routeFetch({
+    "/api/crews": () => jsonResponse(fleet([crew({ crew_id: "alpha", status: "stopped" })])),
+    "/api/crews/alpha/mail-history": () => jsonResponse({ mailboxes: { ...Object.fromEntries(MAILBOX_ORDER.map(name => [name, []])), ...deliveries }, capped: false }),
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Expand details for alpha" }));
+  const history = within(await screen.findByRole("region", { name: "Mailbox history" }));
+  const search = history.getByRole("searchbox", { name: "Search retained messages" });
+  fireEvent.change(search, { target: { value: "review" } });
+  expect(history.getAllByRole("listitem")).toHaveLength(2);
+  fireEvent.change(search, { target: { value: "raven" } });
+  expect(history.getAllByRole("listitem")).toHaveLength(2);
+  fireEvent.change(history.getByRole("combobox", { name: "Receiving mailbox" }), { target: { value: "ghost" } });
+  expect(history.getByRole("listitem")).toHaveTextContent("Review ready");
+  fireEvent.change(search, { target: { value: "admiral" } });
+  expect(history.getByText("No matching deliveries.")).toBeVisible();
+  fireEvent.click(history.getByRole("button", { name: "Clear search" }));
+  expect(history.getAllByRole("listitem")).toHaveLength(2);
+});
+
+it("shows only overdue captains and unhealthy running crews under Needs attention", async () => {
+  const checkin = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  routeFetch({
+    "/api/crews": () => jsonResponse(fleet([
+      crew({ crew_id: "fresh", captain: { enabled: true, schedule: "every 300s", last_checkin_at: checkin(1) } }),
+      crew({ crew_id: "overdue", captain: { enabled: true, schedule: "every 300s", last_checkin_at: checkin(20) } }),
+      crew({ crew_id: "paused", captain: { enabled: false, schedule: "every 300s", last_checkin_at: checkin(60) } }),
+      crew({ crew_id: "stopped", status: "stopped", gateway_healthy: false }),
+      crew({ crew_id: "unhealthy", gateway_healthy: false }),
+    ])),
+  });
+  render(<App />);
+  await screen.findByRole("button", { name: "Expand details for fresh" });
+  fireEvent.click(screen.getByRole("button", { name: "Needs attention" }));
+  expect(screen.getAllByRole("button", { name: /Expand details for / }).map(
+    button => button.getAttribute("aria-label"),
+  ).sort()).toEqual(["Expand details for overdue", "Expand details for unhealthy"]);
+});
+
+it("navigates within the filtered crew list and follows browser history", async () => {
+  routeFetch({
+    "/api/crews": () => jsonResponse(fleet([
+      crew({ crew_id: "alpha" }),
+      crew({ crew_id: "alpine" }),
+      crew({ crew_id: "beta" }),
+    ])),
+  });
+  render(<App />);
+  await screen.findByRole("button", { name: "Expand details for alpha" });
+  fireEvent.change(screen.getByRole("textbox", { name: "Filter crews" }), { target: { value: "al" } });
+  fireEvent.click(screen.getByRole("button", { name: "Expand details for alpha" }));
+  expect(screen.getByRole("button", { name: "Previous crew" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Next crew" }));
+  expect(screen.getByRole("heading", { name: "alpine" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Next crew" })).toBeDisabled();
+
+  history.back();
+  expect(await screen.findByRole("heading", { name: "alpha" })).toBeVisible();
+  history.forward();
+  expect(await screen.findByRole("heading", { name: "alpine" })).toBeVisible();
+});
+
+it("clears the inspector when polling removes the selected crew", async () => {
+  let current = [crew({ crew_id: "alpha" })];
+  routeFetch({ "/api/crews": () => jsonResponse(fleet(current)) });
+  vi.useFakeTimers();
+  try {
+    render(<App />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    fireEvent.click(screen.getByRole("button", { name: "Expand details for alpha" }));
+    expect(screen.getByRole("complementary", { name: "Crew details" })).toBeVisible();
+    current = [];
+    await act(async () => { await vi.advanceTimersByTimeAsync(25_001); });
+    expect(screen.queryByRole("complementary", { name: "Crew details" })).toBeNull();
+    expect(screen.getByText("The selected crew is no longer in the fleet.")).toBeVisible();
+    expect(location.hash).toBe("");
+  } finally {
+    vi.useRealTimers();
+  }
 });

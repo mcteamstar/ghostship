@@ -94,6 +94,9 @@ DEFAULTS: dict[str, str] = {
     # ── crew lifecycle ──
     "GA_MAX_CREWS": "100",
     "GA_MAX_ACTIVE_CREWS": "3",
+    "GA_CREW_CPU_MILLICORES": "",
+    "GA_CREW_MEMORY_MB": "",
+    "GA_CREW_PIDS": "",
     "GA_IDLE_TIMEOUT_SECS": "300",
     "GA_SUBAGENT_TIMEOUT_SECS": "3600",
     "GA_BATCH_MAX_TASKS": "20",
@@ -186,6 +189,9 @@ _KEY_MAP: dict[tuple[str, ...], str] = {
     # crew
     ("crew", "max_crews"): "GA_MAX_CREWS",
     ("crew", "max_active"): "GA_MAX_ACTIVE_CREWS",
+    ("crew", "limits", "cpu_millicores"): "GA_CREW_CPU_MILLICORES",
+    ("crew", "limits", "memory_mb"): "GA_CREW_MEMORY_MB",
+    ("crew", "limits", "pids"): "GA_CREW_PIDS",
     ("crew", "idle_timeout_secs"): "GA_IDLE_TIMEOUT_SECS",
     ("crew", "subagent_timeout_secs"): "GA_SUBAGENT_TIMEOUT_SECS",
     ("crew", "batch_max_tasks"): "GA_BATCH_MAX_TASKS",
@@ -578,6 +584,11 @@ def flatten_to_env(merged: dict[str, Any]) -> dict[str, str]:
         if path == ("backends", "default"):
             env[var] = _normalise_backends_default(value, merged)
             continue
+        if path[:2] == ("crew", "limits") and value not in ("", None):
+            if type(value) is not int or value <= 0:
+                raise ValueError(f"{'.'.join(path)} must be a positive integer")
+            if path[-1] == "cpu_millicores" and value < 10:
+                raise ValueError("crew.limits.cpu_millicores must be at least 10")
         if path == _API_KEY_PATH:
             continue  # three-state; handled by _api_key_env below
         if var in ("GA_CLAUDE_PROFILES", "GA_CODEX_PROFILES"):

@@ -38,7 +38,9 @@ Consumers:
 
 The tests workflow in .github/workflows/test.yml is the release verification
 entry point. Confirm that its test, integration-tests, podman-integration,
-install-smoke, and security-scan jobs pass before release.
+install-smoke, isolated-e2e, and security-scan jobs pass before release.
+The isolated lane starts a disposable installation with synthetic credentials.
+Live E2E in `scripts/run.sh --e2e` targets an existing operator-selected instance.
 
 The security-scan job runs:
 
@@ -51,7 +53,7 @@ section above.
 
 The lightweight integration job uses the same commands shown here:
 
-    python3 -m pip install -r transport/requirements.txt
+    python3 -m pip install -r tests/requirements.txt
     scripts/run.sh --integration
 
 The podman-integration job builds localhost/spec-ops:latest and runs these

@@ -199,7 +199,7 @@ class CaddyPortal:
         """
         _dashboard_ports_in_use.discard(port)
 
-    def register_crew(self, crew_id: str, port: int, crew_cookie: str = "") -> None:
+    def register_crew(self, crew_id: str, port: int, crew_cookie: str = "") -> bool:
         """Register a per-crew Caddy dashboard server via the admin API.
 
         See the module-level ``_caddy_register_crew`` docstring for the full
@@ -308,17 +308,13 @@ class CaddyPortal:
         for attempt in range(max_retries):
             try:
                 resp = _caddy_admin_client.put(url, json=server_obj, timeout=5.0)
-                if resp.status_code in (200, 201):
-                    logger.info(
-                        "Registered Caddy server crew-%s on port %d", crew_id, port
-                    )
-                    return
-                # 409 Conflict means the @id already exists — idempotent success
+                if 200 <= resp.status_code < 300:
+                    logger.info("Registered Caddy server crew-%s on port %d", crew_id, port)
+                    return True
                 if resp.status_code == 409:
-                    logger.info(
-                        "Caddy server crew-%s already exists (409) — idempotent", crew_id
-                    )
-                    return
+                    existing = _caddy_admin_client.get(url, timeout=5.0)
+                    if existing.status_code == 200 and existing.json() == server_obj:
+                        return True
                 logger.warning(
                     "Caddy register crew-%s returned %d (attempt %d/%d): %s",
                     crew_id, resp.status_code, attempt + 1, max_retries, resp.text[:200],
@@ -329,9 +325,10 @@ class CaddyPortal:
                     crew_id, attempt + 1, max_retries, exc,
                 )
             if attempt < max_retries - 1:
-                time.sleep(2 ** attempt)  # 0s, 1s, 2s → ~3s total
+                time.sleep(2 ** attempt)
+        return False
 
-    def deregister_crew(self, crew_id: str) -> None:
+    def deregister_crew(self, crew_id: str) -> bool:
         """Remove a per-crew Caddy dashboard server via the admin API.
 
         See the module-level ``_caddy_deregister_crew`` docstring for the full
@@ -342,10 +339,12 @@ class CaddyPortal:
             resp = _caddy_admin_client.delete(url, timeout=5.0)
             if resp.status_code in (200, 204):
                 logger.info("Deregistered Caddy server crew-%s", crew_id)
+                return True
             elif resp.status_code == 404:
                 logger.debug(
                     "Caddy server crew-%s not found on deregister (404) — OK", crew_id
                 )
+                return True
             else:
                 logger.warning(
                     "Caddy deregister crew-%s returned %d: %s",
@@ -353,6 +352,7 @@ class CaddyPortal:
                 )
         except Exception as exc:
             logger.warning("Caddy deregister crew-%s failed: %s", crew_id, exc)
+        return False
 
 
 # Module-default CaddyPortal — lazily built from the module globals so the
@@ -402,7 +402,7 @@ def _caddy_admin_url() -> str:
     return CADDY_ADMIN_BASE_URL
 
 
-def _caddy_register_crew(crew_id: str, port: int, crew_cookie: str = "") -> None:
+def _caddy_register_crew(crew_id: str, port: int, crew_cookie: str = "") -> bool:
     """Thin wrapper over ``CaddyPortal.register_crew`` (module-default portal).
 
     Builds an HTTP server object bound to *port* with ``@id: crew-{crew_id}``.
@@ -423,7 +423,7 @@ def _caddy_register_crew(crew_id: str, port: int, crew_cookie: str = "") -> None
     ``crew_cookie`` is accepted for backward-compatible call sites but is no
     longer used — the transport owns cookie injection.
     """
-    _get_default_portal().register_crew(crew_id, port, crew_cookie=crew_cookie)
+    return _get_default_portal().register_crew(crew_id, port, crew_cookie=crew_cookie)
 
 
 def _caddy_deregister_crew(crew_id: str) -> None:

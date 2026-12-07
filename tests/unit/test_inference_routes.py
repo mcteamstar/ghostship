@@ -86,3 +86,26 @@ def test_codex_login_does_not_expose_subprocess_output():
     podman.container_exec_stdin.side_effect = RuntimeError("sensitive output")
     with pytest.raises(RuntimeError, match="^Could not configure the Codex inference provider and API-key authentication\\.$"):
         _seed_codex_api_key(podman, "crew", "test-key", InferenceRoute("https://gateway.example/v1", "qwen4"))
+
+
+def test_codex_wake_preserves_unrelated_config_and_rejects_route_drift(tmp_path):
+    import os
+    import subprocess
+    import sys
+
+    from transport.launcher import _seed_codex_api_key
+
+    podman = Mock()
+    route = InferenceRoute("https://gateway.example/v1", "qwen4")
+    _seed_codex_api_key(podman, "crew", "test-key", route)
+    command, generated = podman.container_exec_stdin.call_args_list[0].args[1:]
+    path = tmp_path / "config.toml"
+    config = generated + b'\n[mcp_servers.example]\ncommand = "example-tool"\n'
+    path.write_bytes(config)
+    env = {**os.environ, "CODEX_HOME": str(tmp_path)}
+    script = [sys.executable, *command[1:]]
+    assert subprocess.run(script, input=generated, env=env).returncode == 0
+    assert path.read_bytes() == config
+
+    path.write_bytes(config.replace(b"https://gateway.example", b"https://other.example"))
+    assert subprocess.run(script, input=generated, env=env).returncode != 0

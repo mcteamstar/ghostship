@@ -303,27 +303,36 @@ class LoginFlow(ABC):
             "POST", "/libpod/containers/create",
             json=self._container_create_payload(name),
         )
-        podman.container_start(name)
+        try:
+            podman.container_start(name)
+        except Exception:
+            removed = self._nuke_container(podman, name)
+            if removed is False:
+                raise RuntimeError(f"Login container failed to start and cleanup failed: {name}") from None
+            raise RuntimeError("Login container failed to start and was removed.") from None
         logger.info(
             "[%s] Started ephemeral login container %s", self.backend, name
         )
         return name
 
-    def _nuke_container(self, podman, name: str) -> None:
+    def _nuke_container(self, podman, name: str) -> bool:
         """Best-effort stop and remove the login container."""
         if not name.startswith(self.container_prefix):
             logger.warning(
                 "[%s] Refusing to nuke non-login container: %r", self.backend, name
             )
-            return
+            return False
         try:
             podman.container_stop(name)
         except Exception:
             pass
         try:
             podman.container_remove(name)
-        except Exception:
-            pass
+        except Exception as exc:
+            if getattr(getattr(exc, "response", None), "status_code", None) != 404:
+                logger.warning("[%s] Login container removal failed: %s", self.backend, name)
+                return False
+        return True
 
     def initiate(self, podman, pending_extra: dict | None = None,
                  profile: str = "default") -> dict:
@@ -419,8 +428,6 @@ class LoginFlow(ABC):
                     self._pending = None
             return {"error": f"Failed to start {self._binary_name()} login: {e}"}
 
-        pty_sock.setblocking(False)
-
         # Run PTY read loop via the shared helper (imported from lifecycle to
         # avoid duplicating the select-loop logic)
         try:
@@ -428,16 +435,31 @@ class LoginFlow(ABC):
         except ModuleNotFoundError:
             from transport.lifecycle import _run_pty_login_flow  # local dev
 
-        login_url, login_code = _run_pty_login_flow(
-            pty_sock=pty_sock,
-            prompt_patterns=self._prompt_patterns(),
-            url_patterns=self._url_patterns(),
-            code_pattern=self._code_pattern(),
-            deadline_secs=45.0,
-            initial_bytes=leftover,
-            require_code=self.backend == "codex",
-            post_url_prompts=self._post_url_prompt_patterns(),
-        )
+        try:
+            pty_sock.setblocking(False)
+            login_url, login_code = _run_pty_login_flow(
+                pty_sock=pty_sock,
+                prompt_patterns=self._prompt_patterns(),
+                url_patterns=self._url_patterns(),
+                code_pattern=self._code_pattern(),
+                deadline_secs=45.0,
+                initial_bytes=leftover,
+                require_code=self.backend == "codex",
+                post_url_prompts=self._post_url_prompt_patterns(),
+            )
+        except Exception:
+            try:
+                pty_sock.close()
+            except OSError:
+                pass
+            removed = self._nuke_container(podman, container)
+            with self._lock:
+                if self._pending is pending:
+                    self._pending = None
+            error = "Login terminal failed to initialise"
+            if not removed:
+                error += f"; cleanup failed for {container}"
+            return {"error": error}
 
         if not login_url:
             try:

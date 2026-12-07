@@ -286,13 +286,15 @@ class Throttle:
     """Sliding-window failed-attempt throttle keyed on account+source.
 
     Rejects further attempts once ``max_failures`` is reached within
-    ``window_secs``. A successful login resets the counter. State is held in
-    memory here; in production the same interface is backed by the shared fast
-    store (Redis) so it holds across horizontally-scaled instances.
+    ``window_secs``. A successful login resets the counter. Each process tracks
+    at most ``max_keys`` active caller buckets. New callers are refused at
+    capacity until a bucket expires or a successful login clears one.
     """
 
     max_failures: int = 5
     window_secs: float = 900.0  # 15 minutes
+    max_keys: int = 10_000
+    _next_sweep: float = field(default=0, init=False)
     _fails: dict[str, list[float]] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -308,17 +310,32 @@ class Throttle:
             self._fails.pop(key, None)
         return stamps
 
+    def _sweep(self, now: float) -> None:
+        if now < self._next_sweep:
+            return
+        for key, stamps in list(self._fails.items()):
+            if now - stamps[-1] >= self.window_secs:
+                self._fails.pop(key, None)
+        self._next_sweep = now + min(self.window_secs, 1.0)
+
     def is_locked(self, account: str, source: str, now: float | None = None) -> bool:
         now = time.time() if now is None else now
         key = self._key(account, source)
         with self._lock:
-            return len(self._prune(key, now)) >= self.max_failures
+            self._sweep(now)
+            stamps = self._prune(key, now)
+            return len(stamps) >= self.max_failures or (
+                not stamps and len(self._fails) >= self.max_keys
+            )
 
     def record_failure(self, account: str, source: str, now: float | None = None) -> None:
         now = time.time() if now is None else now
         key = self._key(account, source)
         with self._lock:
+            self._sweep(now)
             stamps = self._prune(key, now)
+            if (not stamps and len(self._fails) >= self.max_keys) or len(stamps) >= self.max_failures:
+                return
             stamps.append(now)
             self._fails[key] = stamps
 

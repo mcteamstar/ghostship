@@ -441,6 +441,9 @@ def main() -> None:
         ga_host_url=ga_host_url,
         ga_max_crews=_g("GA_MAX_CREWS", "100"),
         ga_max_active_crews=_g("GA_MAX_ACTIVE_CREWS", "3"),
+        ga_crew_cpu_millicores=_g("GA_CREW_CPU_MILLICORES", ""),
+        ga_crew_memory_mb=_g("GA_CREW_MEMORY_MB", ""),
+        ga_crew_pids=_g("GA_CREW_PIDS", ""),
         ga_idle_timeout_secs=_g("GA_IDLE_TIMEOUT_SECS", "300"),
         ga_subagent_timeout_secs=_g("GA_SUBAGENT_TIMEOUT_SECS", "3600"),
         ga_batch_max_tasks=_g("GA_BATCH_MAX_TASKS", "20"),
@@ -705,10 +708,10 @@ def _build_images(
     if result.returncode == 0:
         baked_agents = subprocess.run(
             [*podman_cmd, "inspect", "localhost/spec-ops:latest",
-             "--format", "{{ index .Labels \"org.ghostship.agent-toolchains\" }}"],
+             "--format", "{{ index .Labels \"org.ghostship.toolchains\" }}"],
             capture_output=True, text=True,
         ).stdout.strip()
-        if baked_agents and baked_agents != agent_toolchains:
+        if baked_agents != agent_toolchains:
             print(f"  Detected stale crew image (toolchains changed) -- forcing clean rebuild.")
             crew_build_flags = ["--no-cache"]
 
