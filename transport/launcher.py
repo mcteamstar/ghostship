@@ -1007,12 +1007,6 @@ class CrewLauncher:
             if _cred and _cred["method"] == "oauth":
                 payload = _oauth_archive(_cred)
                 _inject_claude_auth(podman, container, payload)
-            # api-key with a custom endpoint and model: seed settings.json so
-            # Claude Code uses the route's model without pinning through
-            # KiroCrew's model registry (TRN-415).
-            if (_cred and _cred["method"] in ("api-key", "setup-token")
-                    and inference_route and inference_route.model_default):
-                _seed_claude_settings(podman, container, inference_route.model_default)
         elif backend == "codex":
             _effective_endpoint = (inference_route.base_url if inference_route else OPENAI_BASE_URL) or "api.openai.com"
             logger.warning(
@@ -1037,15 +1031,8 @@ class CrewLauncher:
 
         _patch_crew_config(
             podman, container, comp_entry, backend=backend,
-            # For the claude backend, model selection goes through Claude Code's
-            # own settings.json (seeded above for api-key profiles with a
-            # model_default). Do not pin agent.model — KiroCrew validates it
-            # against its Claude model registry and rejects non-Claude names
-            # like qwen4. Passing no model_default lets _patch_crew_config write
-            # "auto", leaving model resolution to Claude Code's settings (TRN-415).
             **({"model_default": inference_route.model_default}
-               if inference_route and inference_route.model_default
-               and backend != "claude" else {}),
+               if inference_route and inference_route.model_default else {}),
         )
 
         podman.container_stop(container)

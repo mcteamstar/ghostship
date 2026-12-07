@@ -1145,13 +1145,6 @@ def launch(
                     container_env["ANTHROPIC_API_KEY"] = _cred["payload"].decode("utf-8") if isinstance(_cred["payload"], bytes) else _cred["payload"]
                     if inference_route and inference_route.base_url:
                         container_env["ANTHROPIC_BASE_URL"] = inference_route.base_url
-                    # Set ANTHROPIC_MODEL so Claude Code uses the route's model
-                    # without KiroCrew pinning it through its Claude model
-                    # registry validator (TRN-415). KiroCrew forwards ANTHROPIC_*
-                    # env vars to the claude-agent-acp harness child.
-                    if inference_route and inference_route.model_default:
-                        container_env["ANTHROPIC_MODEL"] = inference_route.model_default
-                        container_env["CLAUDE_CODE_SUBAGENT_MODEL"] = inference_route.model_default
                 elif _cred["method"] == "setup-token":
                     container_env["CLAUDE_CODE_OAUTH_TOKEN"] = _cred["payload"].decode("utf-8") if isinstance(_cred["payload"], bytes) else _cred["payload"]
                 # oauth method: ~/.claude/ is injected in _finish_crew_setup via _inject_claude_auth
