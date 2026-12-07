@@ -8,7 +8,7 @@ Ghostship SHALL reconcile deployed Academy roles with their existing named KiroC
 
 - **WHEN** a crew launches and its gateway becomes ready
 - **THEN** Ghostship opens or recovers each deployed role's standing thread and records the role, member, and returned slot key after verification
-- **AND** the exposed enrolled list contains only verified roles
+- **AND** the registry's `enrolled_agents` list contains only verified roles
 
 #### Scenario: Enrollment survives crew restart
 
@@ -29,6 +29,12 @@ Ghostship SHALL reconcile deployed Academy roles with their existing named KiroC
 
 - **WHEN** the gateway reports a different member for the requested role or two roles resolve to the same slot
 - **THEN** Ghostship declines the conflicting binding and reports the affected role
+
+#### Scenario: Gateway authentication changes during reconciliation
+
+- **WHEN** enrollment resolves a standing thread while the crew's gateway authentication context changes
+- **THEN** the superseded result cannot be published or used to route a task
+- **AND** Ghostship uses a binding verified for the current context or defers with a retryable reason
 
 ### Requirement: Agent memory store defaults at enrollment
 

@@ -1,10 +1,15 @@
 """Request-local deadline for blocking pickup and its downstream calls."""
 
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
+import threading
 import time
 
 _deadline: ContextVar[float | None] = ContextVar("pickup_deadline", default=None)
+_MAX_IN_FLIGHT = 16
+_io_slots = threading.BoundedSemaphore(_MAX_IN_FLIGHT)
+_io_pool = ThreadPoolExecutor(max_workers=_MAX_IN_FLIGHT, thread_name_prefix="pickup-io")
 
 
 class PickupTimeout(TimeoutError):
@@ -35,3 +40,31 @@ def bounded_timeout(default: float | None = None) -> float | None:
 
 def pickup_deadline() -> float | None:
     return _deadline.get()
+
+
+def run_pickup_io(operation, *args, **kwargs):
+    """Bound wall time even when a synchronous dependency cannot be interrupted.
+
+    Native I/O timeouts still inherit the deadline. A timed-out operation keeps
+    its slot until it unwinds and releases any wake or recovery ownership.
+    """
+    remaining = bounded_timeout()
+    if remaining is None:
+        return operation(*args, **kwargs)
+    if not _io_slots.acquire(timeout=remaining):
+        raise PickupTimeout()
+
+    def invoke():
+        bounded_timeout()
+        return operation(*args, **kwargs)
+
+    try:
+        future = _io_pool.submit(copy_context().run, invoke)
+    except BaseException:
+        _io_slots.release()
+        raise
+    future.add_done_callback(lambda _: _io_slots.release())
+    completed, _ = wait((future,), timeout=bounded_timeout())
+    if not completed:
+        raise PickupTimeout()
+    return future.result()

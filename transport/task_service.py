@@ -13,9 +13,9 @@ from typing import Any
 import httpx2 as httpx
 
 try:
-    from pickup_budget import PickupTimeout, bounded_timeout, pickup_budget, pickup_deadline
+    from pickup_budget import PickupTimeout, bounded_timeout, pickup_budget, pickup_deadline, run_pickup_io
 except ModuleNotFoundError:
-    from .pickup_budget import PickupTimeout, bounded_timeout, pickup_budget, pickup_deadline
+    from .pickup_budget import PickupTimeout, bounded_timeout, pickup_budget, pickup_deadline, run_pickup_io
 
 try:
     from captain import _read_all_mail_counts, _read_all_mail_subjects, _skim_all_mailboxes
@@ -351,25 +351,37 @@ class TaskService:
 
         effective_timeout = min(max(0, timeout_secs), self.config.ga_pickup_max_poll_secs, 30)
         with pickup_budget(effective_timeout):
-            return self._pickup(crew_id, task_id, task_ids, agent, effective_timeout)
+            try:
+                return self._pickup(crew_id, task_id, task_ids, agent, effective_timeout)
+            except PickupTimeout:
+                if not effective_timeout:
+                    raise
+                if task_ids is not None:
+                    return {"done": False, "completed_tasks": 0, "total_tasks": len(task_ids),
+                            "reason": "timeout"}
+                if task_id:
+                    return {"crew_id": crew_id, "task_id": task_id, "done": False, "reason": "timeout"}
+                if agent is not None:
+                    return {"agent": agent, "subjects": [], "mail": 0, "reason": "timeout"}
+                return {"crew_id": crew_id, "tasks": [], "reason": "timeout"}
 
     def _pickup(self, crew_id, task_id, task_ids, agent, effective_timeout):
         try:
-            crew = self.ensure_running(self.require_crew(crew_id), crew_id)
-        except PickupTimeout:
-            return {"crew_id": crew_id, "reason": "timeout"}
+            crew = run_pickup_io(lambda: self.ensure_running(self.require_crew(crew_id), crew_id))
         except (ValueError, KeyError, RuntimeError) as e:
             return {"error": str(e)}
 
         try:
-            podman = self.get_podman()
+            podman = run_pickup_io(self.get_podman)
+        except PickupTimeout:
+            raise
         except Exception as e:
             return {"error": str(e)}
 
         container = self.to_crew(crew_id, crew).container
 
         if task_ids is not None:
-            batch_record = self.find_batch(crew_id, task_ids)
+            batch_record = run_pickup_io(self.find_batch, crew_id, task_ids)
             found_batch_id = batch_record["batch_id"] if batch_record else None
             return self._pickup_batch(
                 crew, crew_id, task_ids, podman, container, effective_timeout,
@@ -389,7 +401,7 @@ class TaskService:
                         + ", ".join(sorted(PERSONA_ALLOWLIST))
                     )
                 }
-            all_subjects = self.skim_mailboxes(podman, container)
+            all_subjects = run_pickup_io(self.skim_mailboxes, podman, container)
             subjects = all_subjects.get(agent, [])
             return {
                 "agent": agent,
@@ -529,8 +541,7 @@ class TaskService:
     @staticmethod
     def _pickup_mail(read, podman, container):
         try:
-            bounded_timeout()
-            return read(podman, container)
+            return run_pickup_io(read, podman, container)
         except PickupTimeout:
             return {}
         except httpx.TimeoutException:
@@ -641,9 +652,13 @@ class TaskService:
             out["total_tasks"] = total
 
             if all_done:
+                if pickup_deadline() is not None and time.monotonic() >= deadline:
+                    return {**out, "reason": "timeout"}
                 if batch_id is not None and update_batch_status is not None:
                     try:
-                        update_batch_status(crew_id, batch_id, "complete")
+                        run_pickup_io(update_batch_status, crew_id, batch_id, "complete")
+                    except PickupTimeout:
+                        return {**out, "reason": "timeout"}
                     except Exception as exc:  # best-effort; do not fail the pickup
                         logger.warning(
                             "Could not mark batch %s complete: %s",
@@ -691,7 +706,7 @@ class TaskService:
         out = {"crew_id": crew_id, "task_id": task_id, "done": False}
         while True:
             try:
-                r = self.call_gateway(crew, crew_id, "GET", f"/api/spawn/{task_id}")
+                r = run_pickup_io(self.call_gateway, crew, crew_id, "GET", f"/api/spawn/{task_id}")
             except (PickupTimeout, httpx.TimeoutException):
                 if pickup_deadline() is None:
                     raise
@@ -741,7 +756,10 @@ class TaskService:
             if done and out["error"]:
                 explain = self.sign_in().explain_failure
                 options = {"probe": False} if pickup_deadline() is not None else {}
-                explained = explain(crew_id, crew, out["error"], **options)
+                try:
+                    explained = run_pickup_io(explain, crew_id, crew, out["error"], **options)
+                except PickupTimeout:
+                    explained = None
                 if explained:
                     out.update(explained)
 
@@ -761,6 +779,11 @@ class TaskService:
             out["admiral_subjects"] = admiral_subjects
             out["admiral_mail"] = len(admiral_subjects)
 
+            if pickup_deadline() is not None:
+                try:
+                    bounded_timeout()
+                except PickupTimeout:
+                    return {**out, "reason": "timeout"}
             if done or timeout_secs == 0:
                 return out
 
@@ -803,7 +826,7 @@ class TaskService:
         out = {"crew_id": crew_id, "tasks": []}
         while True:
             try:
-                r = self.call_gateway(crew, crew_id, "GET", "/api/spawn")
+                r = run_pickup_io(self.call_gateway, crew, crew_id, "GET", "/api/spawn")
             except (PickupTimeout, httpx.TimeoutException):
                 if pickup_deadline() is None:
                     raise
@@ -858,9 +881,12 @@ class TaskService:
             # never probing the crew once per listed task.
             for entry in task_list:
                 if entry["done"] and entry["error"]:
-                    explained = self.sign_in().explain_failure(
-                        crew_id, crew, entry["error"], probe=False,
-                    )
+                    try:
+                        explained = run_pickup_io(
+                            self.sign_in().explain_failure, crew_id, crew, entry["error"], probe=False,
+                        )
+                    except PickupTimeout:
+                        break
                     if explained:
                         entry.update(explained)
 
@@ -886,6 +912,11 @@ class TaskService:
                 **subjects_summary,
             }
 
+            if pickup_deadline() is not None:
+                try:
+                    bounded_timeout()
+                except PickupTimeout:
+                    return {**out, "reason": "timeout"}
             if any_done or timeout_secs == 0:
                 return out
 

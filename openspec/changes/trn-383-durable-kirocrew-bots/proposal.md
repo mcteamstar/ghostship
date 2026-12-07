@@ -2,11 +2,11 @@
 
 ## Why
 
-Ghostship already provisions Academy personas as named KiroCrew members. It records copied personas as enrolled even when their standing thread fails to open, and dispatch constructs the thread key from the role name. KiroCrew can return a store-specific key for a Bot using private memory. Ghostship needs verified bindings before adopting that feature safely.
+Ghostship provisions Academy personas as named KiroCrew members. The release branch now verifies each member's standing thread before routing dispatch and Captain. It records binding keys in the crew registry. A reconciliation that loses a race with gateway recovery can still return a stale key to its caller. Close that gap and verify durable identity and history before expanding use of the Bot APIs.
 
 ## What Changes
 
-- Reconcile each deployed role with its existing named Bot and persist the standing thread returned by KiroCrew.
+- Keep the implemented enrollment path that reconciles deployed roles with their existing named Bots and stores verified standing threads. Ensure superseded results cannot reach dispatch.
 - Route member dispatch and Captain through verified bindings while preserving headless dispatch and the existing retained-task lifecycle.
 - Pilot one reviewer on pinned KiroCrew 0.14.2 and 0.15.0-rc.5. Evaluate private memory and native report reads as opt-in experiments after continuity passes.
 

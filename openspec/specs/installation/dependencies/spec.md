@@ -85,3 +85,11 @@ Dependency upgrades SHALL preserve existing provenance and pinning policies, val
 #### Scenario: Build or framework dependency upgrade
 - **WHEN** KiroCrew, OpenSpec, Node.js or Python dependencies change
 - **THEN** review records the applicable migration, skill compatibility, checksum or affected-test checks and confirms the built resolution instead of treating the declaration alone as installed proof
+
+### Requirement: Transport runtime excludes test runner dependencies
+
+Ghostship SHALL keep pytest and test-only plugins out of the production Transport image. The supported test workflow SHALL install a maintained test dependency set separately.
+
+#### Scenario: Build the production Transport image and provision CI
+- **WHEN** the image build installs dependencies and CI provisions its test runner
+- **THEN** the production image excludes pytest and test-only plugins, while CI can run the suites using the test dependency set

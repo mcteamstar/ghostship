@@ -108,3 +108,9 @@ Legacy `True` SHALL emit a warning and use the default enrollment-based resoluti
 #### Scenario: Deployed persona has an unverified binding
 - **WHEN** a single or batch dispatch uses default slot selection for a deployed role whose binding cannot be verified
 - **THEN** dispatch returns a retryable enrollment error before spawning any task
+
+#### Scenario: Member route changes before spawn
+
+- **WHEN** single dispatch, batch dispatch, or Captain has resolved a member route and the gateway context changes before a task is admitted
+- **THEN** each subsequent spawn uses the binding verified for the current context or defers with a retryable enrollment error
+- **AND** any already accepted task IDs remain valid

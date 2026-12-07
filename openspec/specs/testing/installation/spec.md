@@ -62,3 +62,11 @@ The installation test suite SHALL verify that Podman setup receives the effectiv
 #### Scenario: Setup outputs match generated service configuration
 - **WHEN** installation provisions a machine from resolved YAML values
 - **THEN** tests verify the selected machine, socket, data directory, and generated Compose settings refer to the same instance
+
+### Requirement: Installer verification exercises real installation decisions
+
+CI SHALL exercise the production installer paths for image cache invalidation, client registration, effective port selection and dedicated Podman socket wiring.
+
+#### Scenario: Installer inputs change
+- **WHEN** The test invokes the actual installer or production helper with controlled inputs
+- **THEN** The assertion observes the effective image build, registration, listener port or client socket behavior
