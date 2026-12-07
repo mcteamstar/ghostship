@@ -100,12 +100,25 @@ def _seed_claude_settings(podman, container: str, base_url: str) -> None:
     Claude Code reads the env block in settings.json directly, regardless of
     how it was launched — this reaches it even when KiroCrew does not forward
     ANTHROPIC_* env vars to the harness child process (TRN-415).
+
+    CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY=1: tells Claude Code to query
+    /v1/models from the gateway (LiteLLM) so its model list includes our
+    claude-* aliases and passes ACP bridge validation.
+
+    DISABLE_INTERLEAVED_THINKING=1: suppresses the beta thinking header so
+    LiteLLM doesn't return bare thinking-only blocks that some Claude Code
+    paths can't handle.
     """
     import json as _json
     import io as _io
     import tarfile as _tarfile
-    settings = _json.dumps({"env": {"ANTHROPIC_BASE_URL": base_url}},
-                           ensure_ascii=False).encode("utf-8")
+    settings = _json.dumps({
+        "env": {
+            "ANTHROPIC_BASE_URL": base_url,
+            "CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY": "1",
+            "DISABLE_INTERLEAVED_THINKING": "1",
+        }
+    }, ensure_ascii=False).encode("utf-8")
     buf = _io.BytesIO()
     with _tarfile.open(fileobj=buf, mode="w:") as tf:
         info = _tarfile.TarInfo(name="settings.json")
@@ -114,7 +127,7 @@ def _seed_claude_settings(podman, container: str, base_url: str) -> None:
         tf.addfile(info, _io.BytesIO(settings))
     podman.container_exec(container, ["mkdir", "-p", "/home/kirocrew/.claude"])
     podman.container_archive_put(container, "/home/kirocrew/.claude/", buf.getvalue())
-    logger.info("Seeded Claude Code settings (ANTHROPIC_BASE_URL=%s) for %s", base_url, container)
+    logger.info("Seeded Claude Code settings for supply crew container %s", container)
 
 
 def _seed_codex_api_key(podman, container: str, payload: str | bytes, route) -> None:
