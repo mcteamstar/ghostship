@@ -1927,7 +1927,10 @@ async def _handle_internal_crew_bots_reports_get(request: Request) -> Response:
                                      "reason": "expired"},
                                     headers={"Cache-Control": "no-store"})
         except ValueError:
-            pass  # malformed expiry — treat as no expiry
+            # malformed expiry — fail closed rather than silently granting access
+            return JSONResponse({"reports": [], "supported": True, "denied": True,
+                                 "reason": "expired"},
+                                headers={"Cache-Control": "no-store"})
 
     if crew.get("status") != "running":
         return JSONResponse({"error": "crew is not running"}, status_code=503)
@@ -1939,7 +1942,10 @@ async def _handle_internal_crew_bots_reports_get(request: Request) -> Response:
     gateway_url = f"http://{container}:{port}"
     cookie_header = f"mc_token_{port}={cookie_val}"
 
-    page = max(1, int(request.query_params.get("page", "1")))
+    try:
+        page = max(1, int(request.query_params.get("page", "1")))
+    except (ValueError, TypeError):
+        page = 1
     path = _KC_REPORTS_PATH.format(slug=slug)
 
     try:
@@ -1991,7 +1997,10 @@ async def _handle_internal_crew_bots_reports_get(request: Request) -> Response:
             "dashboard_url": item.get("dashboard_url"),
         })
 
-    has_more = bool(raw_data.get("has_more") or raw_data.get("next_page"))
+    has_more = (
+        False if isinstance(raw_data, list)
+        else bool(raw_data.get("has_more") or raw_data.get("next_page"))
+    )
     return JSONResponse({"reports": safe_reports, "supported": True, "has_more": has_more},
                         headers={"Cache-Control": "no-store"})
 

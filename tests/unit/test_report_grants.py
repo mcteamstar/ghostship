@@ -332,3 +332,37 @@ class TestReportGrantsGet(unittest.TestCase):
         resp = self._call("/internal/crews/test-crew/bots/banshee/reports",
                           _crew_with_grant(grant=grant, crew_instance="2026-12-07T10:00:00Z"))
         self.assertEqual(resp.status_code, 409)
+
+    # ── additional robustness cases ───────────────────────────────────────────
+
+    def test_malformed_expires_at_returns_denied(self):
+        """A malformed expires_at value must fail closed, not grant access."""
+        grant = dict(_GRANT)
+        grant["expires_at"] = "not-a-date"
+        resp = self._call("/internal/crews/test-crew/bots/banshee/reports",
+                          _crew_with_grant(grant=grant))
+        body = json.loads(resp.body)
+        self.assertTrue(body.get("denied"))
+        self.assertEqual(body.get("reason"), "expired")
+
+    def test_non_integer_page_returns_200_not_500(self):
+        """A non-integer page query param must not raise ValueError → 500."""
+        gw_body = {"reports": [], "has_more": False}
+        resp = self._call("/internal/crews/test-crew/bots/banshee/reports",
+                          _crew_with_grant(), _gw_response(200, gw_body),
+                          query=b"page=abc")
+        # Must not 500; falls back to page=1 and returns valid JSON.
+        self.assertEqual(resp.status_code, 200)
+        body = json.loads(resp.body)
+        self.assertEqual(body.get("reports"), [])
+
+    def test_gateway_bare_list_response_no_500(self):
+        """Gateway returning a bare JSON array must not raise AttributeError."""
+        gw_body = [{"id": "r1", "verdict": "APPROVED", "created_at": "2026-12-07T11:00:00Z",
+                    "type": "review", "dashboard_url": "http://localhost:64059/"}]
+        resp = self._call("/internal/crews/test-crew/bots/banshee/reports",
+                          _crew_with_grant(), _gw_response(200, gw_body))
+        self.assertEqual(resp.status_code, 200)
+        body = json.loads(resp.body)
+        self.assertEqual(len(body.get("reports", [])), 1)
+        self.assertFalse(body.get("has_more"))
