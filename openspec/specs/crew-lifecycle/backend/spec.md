@@ -78,41 +78,44 @@ The `crews()` MCP tool response SHALL include the `acp_backend` value for each c
 
 ### Requirement: Claude backend external network requirement
 
-When `GA_CREW_ACP_BACKEND=claude`, crew containers SHALL use outbound HTTPS to `api.anthropic.com` by default. If `ANTHROPIC_BASE_URL` is set, the transport SHALL inject and log that endpoint; it SHALL have no effect on other backends.
-
-#### Scenario: Base URL unset — default Anthropic endpoint used
-- **WHEN** `GA_CREW_ACP_BACKEND=claude` and `ANTHROPIC_BASE_URL` is unset
-- **THEN** the crew container is created without an `ANTHROPIC_BASE_URL` env var; Claude Code uses its default endpoint (`api.anthropic.com`)
-- **THEN** the WARNING log at launch names `api.anthropic.com` as the required outbound destination
+Claude crews SHALL use their resolved credential profile's inference endpoint, following the precedence in `auth/launch-profile-selection`. The transport SHALL inject the effective custom URL as `ANTHROPIC_BASE_URL` and log the effective destination at launch. When the route resolves to the native endpoint, the transport SHALL omit the custom URL and Claude Code SHALL use its default Anthropic endpoint.
 
 #### Scenario: Base URL set — custom endpoint injected
-- **WHEN** `GA_CREW_ACP_BACKEND=claude` and `ANTHROPIC_BASE_URL` is set (e.g. `http://my-inference-server:11434`)
-- **THEN** `ANTHROPIC_BASE_URL` is set to that value in the crew container's environment at creation time
-- **THEN** Claude Code routes API calls to the configured endpoint instead of `api.anthropic.com`
-- **THEN** the WARNING log at launch reflects the overridden endpoint
+- **WHEN** a Claude API-key profile sets a custom inference URL
+- **THEN** the crew receives the profile URL and its launch warning identifies that destination
+
+#### Scenario: Base URL unset — default Anthropic endpoint used
+- **WHEN** the selected Claude profile resolves to the native route
+- **THEN** the crew receives no custom Claude URL and the launch warning names `api.anthropic.com`
+
+#### Scenario: Claude profile selects the native endpoint explicitly
+- **WHEN** Claude has a backend-wide URL and the selected profile specifies a native endpoint
+- **THEN** the crew uses the native Anthropic endpoint with no custom URL injected
 
 #### Scenario: Base URL has no effect on kiro-backend crews
-- **WHEN** `GA_CREW_ACP_BACKEND=kiro` (or unset) and `ANTHROPIC_BASE_URL` is set
-- **THEN** `ANTHROPIC_BASE_URL` is NOT injected into the crew container; kiro-cli auth paths are unchanged
+- **WHEN** a non-Claude crew launches on a transport with Claude routing configured
+- **THEN** the transport does not inject the Claude URL into that crew
 
 ### Requirement: Codex backend external network requirement
 
-When `GA_CREW_ACP_BACKEND=codex`, crew containers SHALL use outbound HTTPS to `api.openai.com` by default. If `OPENAI_BASE_URL` is set, the transport SHALL inject and log that endpoint; it SHALL have no effect on non-Codex crews.
-
-#### Scenario: Base URL unset — default OpenAI endpoint used
-- **WHEN** `GA_CREW_ACP_BACKEND=codex` and `OPENAI_BASE_URL` is unset
-- **THEN** the crew container is created without an `OPENAI_BASE_URL` env var; Codex uses its default endpoint (`api.openai.com`)
-- **THEN** the WARNING log at launch names `api.openai.com` as the required outbound destination
+Codex crews SHALL use their resolved credential profile's inference endpoint, following the precedence in `auth/launch-profile-selection`. The transport SHALL inject the effective custom URL as `OPENAI_BASE_URL` and log the effective destination at launch. For a custom API-key route, the transport SHALL also configure the Codex Responses provider with that URL. When the route resolves to the native endpoint, the transport SHALL omit the custom URL and leave Codex's native provider in use.
 
 #### Scenario: Base URL set — custom endpoint injected
-- **WHEN** `GA_CREW_ACP_BACKEND=codex` and `OPENAI_BASE_URL` is set (e.g. `http://my-inference-server:11434/v1`)
-- **THEN** `OPENAI_BASE_URL` is set to that value in the crew container's environment at creation time
-- **THEN** Codex routes API calls to the configured endpoint instead of `api.openai.com`
-- **THEN** the WARNING log at launch reflects the overridden endpoint
+- **WHEN** a Codex API-key profile sets a custom inference URL
+- **THEN** the crew receives the profile URL and uses it for Responses requests
+- **AND** its launch warning identifies that destination
+
+#### Scenario: Base URL unset — default OpenAI endpoint used
+- **WHEN** the selected Codex profile resolves to the native route
+- **THEN** the crew receives no custom Codex URL and the launch warning names `api.openai.com`
+
+#### Scenario: Codex profile selects the native endpoint explicitly
+- **WHEN** Codex has a backend-wide URL and the selected profile specifies a native endpoint
+- **THEN** the crew uses the native Codex provider with no custom URL injected
 
 #### Scenario: Base URL has no effect on non-codex crews
-- **WHEN** `GA_CREW_ACP_BACKEND != "codex"` and `OPENAI_BASE_URL` is set
-- **THEN** `OPENAI_BASE_URL` is NOT injected into the crew container; other backends' auth paths are unchanged
+- **WHEN** a non-Codex crew launches on a transport with Codex routing configured
+- **THEN** the transport does not inject the Codex URL into that crew
 
 ### Requirement: Codex backend requires the Codex-enabled image
 

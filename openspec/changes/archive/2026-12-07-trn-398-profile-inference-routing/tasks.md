@@ -13,3 +13,5 @@
 - [x] 3.1 Add regression coverage for both backends, simultaneous hosted and custom profiles, implicit and explicit selection, legacy fallback, model precedence, login isolation and route drift.
 - [x] 3.2 Document profile routing, native endpoint selection, API-key login, model defaults and recreation. Hand off environment-specific Supply configuration and live smoke tests to TRN-395.
 - [x] 3.3 Verify a fresh Corsair Codex crew uses the selected Responses endpoint and model. Initialize its native API-key store via stdin and test the generated provider configuration and error redaction. Record Supply-specific inference compatibility findings for TRN-395.
+
+Corsair verification on `9d9f4333` used the Codex Supply profile with Qwen. The disposable crew ran a task before and after a cold wake. Its managed provider route and unrelated MCP settings survived the wake.

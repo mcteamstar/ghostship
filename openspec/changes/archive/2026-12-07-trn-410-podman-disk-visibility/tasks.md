@@ -6,4 +6,6 @@
 ## 2. Expose and verify in Radar
 
 - [x] 2.1 Add the typed field and Free disk summary stat. Cover normal, low, zero, missing, and null readings.
-- [ ] 2.2 Document the graph root estimate and storage layout limits. With deployment approval, compare the API and Radar against Podman guest storage on Corsair and Podman host storage on Carrier.
+- [x] 2.2 Document the graph root estimate and storage layout limits. With deployment approval, compare the API and Radar against Podman guest storage on Corsair and Podman host storage on Carrier.
+
+Corsair Radar and Podman agreed at 52.2 GiB. Carrier Radar, MCP and the Linux Podman graph root agreed at 91.9 GiB. Both deployments used Ghostship commit `9d9f4333`.

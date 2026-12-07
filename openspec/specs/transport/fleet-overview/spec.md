@@ -223,3 +223,11 @@ Radar SHALL omit controls for launching, nuking, dispatching, and steering crews
 - **WHEN** an operator opens Radar and selects a crew
 - **THEN** the UI offers no controls for launch, nuke, dispatch, or steer
 - **AND** an eligible crew can still offer Refresh auth through the documented same-origin POST
+
+### Requirement: Fleet status includes available Podman storage
+
+The MCP crew list and Radar fleet payload SHALL expose the same `podman_disk_available_bytes` value as launch under the same measurement policy. Zero SHALL mean a measured zero. Null SHALL mean no reading is available.
+
+#### Scenario: Fleet has no active crews
+- **WHEN** all crews are stopped and Podman reports available storage
+- **THEN** fleet status still reports the disk reading
