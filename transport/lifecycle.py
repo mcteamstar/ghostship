@@ -478,6 +478,7 @@ def _refresh_cookie_locked(crew, crew_id: str) -> bool:
         deployed = _deployed_agent_names(podman, c.container)
         enrollment_crew = crew if isinstance(crew, dict) else c.to_dict()
         c.member_bindings = _enroll_crew_members(enrollment_crew, crew_id, deployed)
+        c.deployed_agents = enrollment_crew.get("deployed_agents")
         c.enrolled_agents = list(c.member_bindings)
     logger.info("Cookie refreshed for crew %s", crew_id)
     return True
@@ -1458,8 +1459,8 @@ def _patch_crew_config(
 
 
 
-def _deployed_agent_names(podman: PodmanClient, container: str, *, strict: bool = False) -> list[str]:
-    """Return the list of agent JSON filenames deployed in this crew container."""
+def _deployed_agent_names(podman: PodmanClient, container: str, *, strict: bool = False) -> list[str] | None:
+    """List deployed agent JSON filenames, or return None if inventory is unavailable."""
     try:
         out = podman.container_exec(container, ["ls", KIRO_AGENTS_DIR])
         return [n.strip() for n in out.splitlines() if n.strip().endswith(".json")]
@@ -1467,10 +1468,10 @@ def _deployed_agent_names(podman: PodmanClient, container: str, *, strict: bool 
         if strict:
             raise RuntimeError("Could not verify the deployed member roster") from e
         logger.warning("Could not list deployed agents for %s: %s", container, e)
-        return []
+        return None
 
 
-def _enroll_crew_members(crew: dict, crew_id: str, agent_names: list[str]) -> dict[str, dict[str, str]]:
+def _enroll_crew_members(crew: dict, crew_id: str, agent_names: list[str] | None) -> dict[str, dict[str, str]]:
     """Create member DM thread bindings for all agents deployed in this crew.
 
     Calls POST /api/members/{slug}/thread for each agent name (derived from
@@ -1487,7 +1488,7 @@ def _enroll_crew_members(crew: dict, crew_id: str, agent_names: list[str]) -> di
     Failures are logged but non-fatal.
     """
     enrollment_crew = dict(crew)
-    slugs = [n.removesuffix(".json") for n in agent_names if n.endswith(".json")]
+    slugs = [n.removesuffix(".json") for n in (agent_names or ()) if n.endswith(".json")]
     bindings: dict[str, dict[str, str]] = {}
     owners: dict[str, str] = {}
     conflicts: set[str] = set()
@@ -1526,10 +1527,12 @@ def _enroll_crew_members(crew: dict, crew_id: str, agent_names: list[str]) -> di
             raise CrewUnresponsiveError(
                 f"Crew {crew_id}: gateway changed during member enrollment. Retry after recovery."
             )
-        entry["member_bindings"] = bindings
-        entry["enrolled_agents"] = list(bindings)
-    crew["member_bindings"] = bindings
-    crew["enrolled_agents"] = list(bindings)
+        entry.update(member_bindings=bindings, enrolled_agents=list(bindings))
+        if agent_names is not None:
+            entry["deployed_agents"] = slugs
+    crew.update(member_bindings=bindings, enrolled_agents=list(bindings))
+    if agent_names is not None:
+        crew["deployed_agents"] = slugs
     return bindings
 
 

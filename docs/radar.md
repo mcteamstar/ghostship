@@ -76,6 +76,12 @@ Response shape:
 
 `captain` is `null` when no Captain schedule exists for that crew.
 
+## Bots in the crew overview
+
+The **Bots** section lists saved Academy enrollment, including verified Bots that have never received a task. For a sleeping crew, Radar labels the saved binding as last verified. Reading the roster never opens a thread or wakes the crew. An unverified role or a crew without a dashboard has no Bot link.
+
+**Open** checks the current crew and dashboard allocation before opening the Bot's existing thread. If the same crew went to sleep, the Portal can wake it on navigation. If the dashboard was removed or reassigned, return to Radar and reopen the Bot from the refreshed roster.
+
 ## Fleet mail activity
 
 Radar refreshes `GET /api/crews/mail-activity` independently every 60 seconds. The route is behind the same Portal `gs_session` as the rest of the browser API; Radar forwards it to Transport's `GET /internal/crews/mail-activity` using `X-Transport-Token`. Neither endpoint returns message identifiers, sender addresses, subjects, or bodies.

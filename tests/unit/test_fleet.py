@@ -557,3 +557,40 @@ class TestHandleInternalCrewAgentsGet(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestHandleInternalCrewBotsGet(unittest.TestCase):
+    def test_projects_only_saved_enrollment_for_the_selected_crew(self):
+        from starlette.requests import Request
+
+        server = _import_server()
+        info = {
+            "status": "stopped",
+            "created_at": "2026-12-07T00:00:00+00:00",
+            "dashboard_port": 64058,
+            "dashboard_route_pending": True,
+            "cookie": "private",
+            "deployed_agents": ["ghost", "banshee"],
+            "enrolled_agents": ["legacy"],
+            "member_bindings": {"banshee": {"slug": "reviewer", "slot_key": "internal"}},
+        }
+        scope = _make_scope("GET", "/internal/crews/alpha/bots")
+        with (
+            patch.object(server, "_get_crew", return_value=info) as get_crew,
+            patch.object(server, "_ensure_crew_running") as wake,
+            patch.object(server, "_refresh_cookie") as refresh,
+        ):
+            response = _run(server._handle_internal_crew_bots_get(Request(scope, _receive)))
+        get_crew.assert_called_once_with("alpha")
+        wake.assert_not_called()
+        refresh.assert_not_called()
+        self.assertEqual(json.loads(response.body), {
+            "bots": [
+                {"role": "banshee", "slug": "reviewer", "enrollment": "verified"},
+                {"role": "ghost", "slug": None, "enrollment": "unverified"},
+                {"role": "legacy", "slug": None, "enrollment": "unverified"},
+            ],
+            "inventory_known": True,
+            "crew_instance": info["created_at"],
+            "dashboard_port": None,
+        })

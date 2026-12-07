@@ -81,6 +81,7 @@ class Crew:
     last_used: float = 0.0
     # In-memory only — the ACP prewarm marker. Excluded from to_dict (D2).
     warm_until: float = 0.0
+    deployed_agents: list[str] | None = None
     enrolled_agents: list[str] = field(default_factory=list)
     member_bindings: dict[str, dict[str, str]] = field(default_factory=dict)
     admiral_secret_id: str = ""
@@ -139,6 +140,8 @@ class Crew:
             **({"inference_route": self.inference_route} if self.inference_route is not None else {}),
             "enrolled_agents": list(self.enrolled_agents),
         }
+        if self.deployed_agents is not None:
+            d["deployed_agents"] = list(self.deployed_agents)
         if self.member_bindings:
             d["member_bindings"] = self.member_bindings
         if self.internal_cookie:
@@ -179,6 +182,7 @@ class Crew:
             created_at=d.get("created_at", ""),
             last_used=d.get("last_used", 0.0),
             warm_until=0.0,
+            deployed_agents=d.get("deployed_agents"),
             enrolled_agents=list(d.get("enrolled_agents", [])),
             member_bindings=d.get("member_bindings") or {},
             admiral_secret_id=d.get("admiral_secret_id", ""),

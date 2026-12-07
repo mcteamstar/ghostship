@@ -663,19 +663,18 @@ class BearerAuthMiddleware(AsyncMiddlewareBase):
                 await response(scope, receive, send)
                 return True
 
-        # Pattern match for /internal/crews/{id}/mail-subjects (TRN-370) — transport-secret-only,
-        # no bearer key required. Consumed by ga-radar.
+        # Per-crew Radar reads — transport-secret-only, with no bearer key required.
         if (
             scope["method"] == "GET"
             and len(_parts) == 4
             and _parts[0] == "internal"
             and _parts[1] == "crews"
-            and _parts[3] in ("mail-subjects", "mail-history")
+            and _parts[3] in ("mail-subjects", "mail-history", "bots")
         ):
-            subjects_handler = self._public_routes.get(("GET", f"/internal/crews/*/{_parts[3]}"))
-            if subjects_handler is not None:
+            radar_handler = self._public_routes.get(("GET", f"/internal/crews/*/{_parts[3]}"))
+            if radar_handler is not None:
                 request = Request(scope, receive)
-                response = await subjects_handler(request)
+                response = await radar_handler(request)
                 await response(scope, receive, send)
                 return True
 

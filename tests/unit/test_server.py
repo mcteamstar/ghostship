@@ -1171,3 +1171,35 @@ def test_dashboard_enable_retains_pending_port_and_retries(monkeypatch):
     assert "dashboard_route_pending" not in record
     portal.allocate_port.assert_called_once()
     gate.register_port.assert_called_once_with(crew_id, 64058)
+
+
+class TestGuardedBotNavigation(unittest.TestCase):
+    def test_reassigned_dashboard_is_rejected_before_wake(self):
+        from transport import server
+
+        actual = {"created_at": "new-instance", "dashboard_port": 64058}
+        with (
+            patch.object(server, "_require_crew", return_value=actual),
+            patch.object(server, "_ensure_crew_running") as wake,
+        ):
+            response = _run(server._resolve_crew_for_proxy(
+                "/crews/other/ui/members", expected_dashboard=("original", "old-instance", "64058"),
+            ))
+        self.assertEqual(response.status_code, 409)
+        wake.assert_not_called()
+
+    def test_guarded_navigation_can_wake_the_original_crew(self):
+        from transport import server
+
+        crew = {"created_at": "instance", "dashboard_port": 64058, "status": "stopped"}
+        running = {**crew, "status": "running"}
+        with (
+            patch.object(server, "_require_crew", return_value=crew),
+            patch.object(server, "_get_crew", return_value=running),
+            patch.object(server, "_ensure_crew_running", return_value=running) as wake,
+        ):
+            result = _run(server._resolve_crew_for_proxy(
+                "/crews/alpha/ui/members", expected_dashboard=("alpha", "instance", "64058"),
+            ))
+        self.assertEqual(result, ("alpha", "members", running))
+        wake.assert_called_once_with(crew, "alpha")

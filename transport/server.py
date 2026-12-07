@@ -91,6 +91,7 @@ from urllib.parse import quote
 import httpx2 as httpx
 from mcp.server.mcpserver.server import MCPServer
 from starlette.applications import Starlette
+from starlette.datastructures import QueryParams
 from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse, PlainTextResponse, JSONResponse, HTMLResponse
 from starlette.routing import Route, Mount
@@ -1089,7 +1090,7 @@ def _cookie_near_expiry(cookie: str) -> bool:
 
 
 async def _resolve_crew_for_proxy(
-    path: str, auto_wake: bool = True
+    path: str, auto_wake: bool = True, *, expected_dashboard: tuple[str, str, str] | None = None
 ) -> tuple[str, str, dict] | Response:
     """Resolve the crew targeted by a proxy request path.
 
@@ -1115,6 +1116,16 @@ async def _resolve_crew_for_proxy(
     except (KeyError, ValueError) as e:
         return PlainTextResponse(str(e), status_code=404)
 
+    def matches_dashboard(record: dict) -> bool:
+        return expected_dashboard is None or (
+            not record.get("dashboard_route_pending")
+            and bool(record.get("dashboard_port"))
+            and expected_dashboard == (crew_id, record.get("created_at"), str(record["dashboard_port"]))
+        )
+
+    if not matches_dashboard(crew):
+        return PlainTextResponse("Crew dashboard changed. Return to Radar and reopen the Bot.", status_code=409)
+
     if auto_wake:
         try:
             async with _get_ensure_running_lock(crew_id):
@@ -1130,6 +1141,14 @@ async def _resolve_crew_for_proxy(
                 f"Crew '{crew_id}' was removed while being started",
                 status_code=410,
             )
+
+    if expected_dashboard is not None:
+        try:
+            current = _get_crew(crew_id)
+        except KeyError:
+            current = {}
+        if not matches_dashboard(current) or crew.get("created_at") != current.get("created_at"):
+            return PlainTextResponse("Crew dashboard changed. Return to Radar and reopen the Bot.", status_code=409)
 
     return crew_id, sub_path, crew
 
@@ -1181,7 +1200,12 @@ async def _handle_crew_ui_proxy(request: Request) -> Response:
     if not _dashboard_gate.has_valid_session(request.scope):
         return PlainTextResponse("Unauthorized", status_code=401)
 
-    resolved = await _resolve_crew_for_proxy(request.scope["path"])
+    params = QueryParams(request.scope.get("query_string", b""))
+    if "gs_bot_crew" in params:
+        expected = (params["gs_bot_crew"], params.get("gs_bot_instance", ""), params.get("gs_bot_port", ""))
+        resolved = await _resolve_crew_for_proxy(request.scope["path"], expected_dashboard=expected)
+    else:
+        resolved = await _resolve_crew_for_proxy(request.scope["path"])
     if isinstance(resolved, Response):
         return resolved
     crew_id, sub_path, crew = resolved
@@ -1741,6 +1765,33 @@ async def _handle_internal_crew_mail_activity_get(request: Request) -> Response:
     })
 
 
+async def _handle_internal_crew_bots_get(request: Request) -> Response:
+    """Project saved member enrollment without connecting to the crew."""
+    crew_id = request.url.path.split("/")[3]
+    try:
+        crew = _get_crew(crew_id)
+    except KeyError:
+        return JSONResponse({"error": "crew not found"}, status_code=404)
+
+    bindings = crew.get("member_bindings") or {}
+    deployed = crew.get("deployed_agents")
+    roles = set(deployed or ()) | set(crew.get("enrolled_agents") or ()) | bindings.keys()
+    bots = [
+        {
+            "role": role,
+            "slug": bindings.get(role, {}).get("slug"),
+            "enrollment": "verified" if role in bindings else "unverified",
+        }
+        for role in sorted(roles)
+    ]
+    return JSONResponse({
+        "bots": bots,
+        "inventory_known": deployed is not None,
+        "crew_instance": crew.get("created_at"),
+        "dashboard_port": None if crew.get("dashboard_route_pending") else crew.get("dashboard_port"),
+    }, headers={"Cache-Control": "no-store"})
+
+
 async def _handle_internal_crew_agents_get(request: Request) -> Response:
     """GET /internal/crews/{crew_id}/agents — on-demand task list for one crew (TRN-304).
 
@@ -2147,6 +2198,7 @@ if __name__ == "__main__":
         ("GET",  "/internal/crews/mail-activity"): _handle_internal_crew_mail_activity_get,
         # Per-crew on-demand agents endpoint (TRN-304) — transport-secret-only.
         ("GET",  "/internal/crews/*/agents"): _handle_internal_crew_agents_get,
+        ("GET",  "/internal/crews/*/bots"): _handle_internal_crew_bots_get,
         # Per-crew mailbox subjects for Radar (TRN-370) — transport-secret-only.
         ("GET",  "/internal/crews/*/mail-subjects"): _handle_internal_crew_mail_subjects_get,
         ("GET",  "/internal/crews/*/mail-history"): _handle_internal_crew_mail_history_get,
@@ -2216,6 +2268,7 @@ if __name__ == "__main__":
             ("GET",  "/internal/crews/mail-activity"): _handle_internal_crew_mail_activity_get,
             # Per-crew on-demand agents endpoint (TRN-304) — transport-secret-only.
             ("GET",  "/internal/crews/*/agents"): _handle_internal_crew_agents_get,
+            ("GET",  "/internal/crews/*/bots"): _handle_internal_crew_bots_get,
             # Per-crew mailbox subjects for Radar (TRN-370) — transport-secret-only.
             ("GET",  "/internal/crews/*/mail-subjects"): _handle_internal_crew_mail_subjects_get,
             ("GET",  "/internal/crews/*/mail-history"): _handle_internal_crew_mail_history_get,
