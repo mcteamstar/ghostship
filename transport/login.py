@@ -1620,6 +1620,7 @@ async def _handle_login_claude_get_new(request: Request) -> Response:
             "method": st.get("method"),
             "stored_at": st.get("stored_at"),
             "pending_flow": None,
+            **({"base_url": st["base_url"]} if st.get("base_url") else {}),
         })
     # Flow in progress — delegate to the existing claude poll handler
     return await _handle_claude_login_get(request)
@@ -1642,6 +1643,7 @@ async def _handle_login_codex_get_new(request: Request) -> Response:
             "method": st.get("method"),
             "stored_at": st.get("stored_at"),
             "pending_flow": None,
+            **({"base_url": st["base_url"]} if st.get("base_url") else {}),
         })
     return await _handle_codex_login_get(request)
 
