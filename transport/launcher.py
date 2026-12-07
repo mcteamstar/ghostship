@@ -788,6 +788,8 @@ class CrewLauncher:
                     with registry:
                         if crew_id in registry._reg["crews"]:
                             registry._reg["crews"][crew_id]["cookie"] = new_cookie
+                            registry._reg["crews"][crew_id]["member_bindings"] = {}
+                            registry._reg["crews"][crew_id]["enrolled_agents"] = []
                             registry._reg["crews"][crew_id]["status"] = "running"
                             registry._reg["crews"][crew_id]["last_used"] = time.time()
                 except Exception as reg_exc:
@@ -1078,17 +1080,18 @@ class CrewLauncher:
             crew_obj.policy_version = policy_version
             crew_obj.policy_signing_key_id = _secret_identifier(policy_signing_key)
 
-        with registry:
-            registry.put(crew_obj)
+        with _get_crew_lifecycle_lock(crew_id):
+            with registry:
+                registry.put(crew_obj)
 
-        # Also build the crew_entry dict for callers that expect it
-        crew_entry = crew_obj.to_dict()
-        _prepare_internal_session(container, crew_id, podman=podman)
-        if policy_version is not None:
-            crew_entry["policy_version"] = policy_version
-            crew_entry["policy_signing_key_id"] = _secret_identifier(policy_signing_key)
+            # Also build the crew_entry dict for callers that expect it
+            crew_entry = crew_obj.to_dict()
+            _prepare_internal_session(container, crew_id, podman=podman)
+            if policy_version is not None:
+                crew_entry["policy_version"] = policy_version
+                crew_entry["policy_signing_key_id"] = _secret_identifier(policy_signing_key)
 
-        _enroll_crew_members(crew_entry, crew_id, copied_agents)
+            _enroll_crew_members(crew_entry, crew_id, copied_agents)
         logger.info("Crew %s ready", crew_id)
         result = {
             "crew_id": crew_id,

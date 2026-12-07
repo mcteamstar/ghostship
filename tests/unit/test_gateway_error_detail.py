@@ -96,9 +96,13 @@ def test_transport_spawn_names_backend_even_on_refusal(backend):
     crew = _crew()
     if backend is not None:
         crew["acp_backend"] = backend
-    body = {"task": "hello", "parent_session": "dashboard:member-raven"}
+    crew["member_bindings"] = {"raven": {"slot_key": "member-raven"}}
+    body = {"task": "hello", "agent": "raven", "parent_session": "dashboard:member-raven"}
     refusal = _status_error(422, "Backend unavailable")
-    with patch.object(lc._gateway_client, "request", side_effect=refusal) as gateway:
+    with (
+        patch.object(lc, "_get_crew", return_value=crew),
+        patch.object(lc._gateway_client, "request", side_effect=refusal) as gateway,
+    ):
         with pytest.raises(httpx.HTTPStatusError) as raised:
             lc._crew_api_with_recovery(crew, "x", "POST", "/api/spawn", json=body)
 

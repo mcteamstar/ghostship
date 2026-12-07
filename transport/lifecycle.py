@@ -96,6 +96,7 @@ try:
         _get_crew_schedules,
         _advance_next_fire_at,
         _get_crew,
+        _get_crew_lifecycle_lock,
         _touch_crew,
         _write_secret_file,
         registry,
@@ -109,6 +110,7 @@ except ModuleNotFoundError:
         _get_crew_schedules,
         _advance_next_fire_at,
         _get_crew,
+        _get_crew_lifecycle_lock,
         _touch_crew,
         _write_secret_file,
         registry,
@@ -441,6 +443,11 @@ def _refresh_cookie(crew, crew_id: str) -> bool:
 
     Also reconciles the separate crew-local session before the next check-in.
     """
+    with _get_crew_lifecycle_lock(crew_id):
+        return _refresh_cookie_locked(crew, crew_id)
+
+
+def _refresh_cookie_locked(crew, crew_id: str) -> bool:
     try:
         podman = _get_podman()
     except (FileNotFoundError, RuntimeError, OSError):
@@ -452,8 +459,12 @@ def _refresh_cookie(crew, crew_id: str) -> bool:
         return False
 
     with registry:
-        if crew_id in registry._reg["crews"]:
-            registry._reg["crews"][crew_id]["cookie"] = new_cookie
+        entry = registry._reg["crews"].get(crew_id)
+        if entry is None or entry.get("cookie") != c.cookie:
+            return False
+        entry["cookie"] = new_cookie
+        entry["member_bindings"] = {}
+        entry["enrolled_agents"] = []
         # H-1 fix: update the in-memory crew dict inside the lock so the
         # registry write and the local reference are both updated atomically.
         # This eliminates the stale-cookie window where the registry is already
@@ -480,6 +491,7 @@ _gateway_client = CrewGatewayClient(
     restore_crew=lambda crew, crew_id: _ensure_crew_running(crew, crew_id),
     removed_crew=_NUKED_DURING_RESTART,
     current_crew=lambda crew_id: _get_crew(crew_id),
+    member_lifecycle_lock=_get_crew_lifecycle_lock,
 )
 
 
@@ -1474,13 +1486,14 @@ def _enroll_crew_members(crew: dict, crew_id: str, agent_names: list[str]) -> di
     Must be called after _patch_crew_config and after gateway-ready.
     Failures are logged but non-fatal.
     """
+    enrollment_crew = dict(crew)
     slugs = [n.removesuffix(".json") for n in agent_names if n.endswith(".json")]
     bindings: dict[str, dict[str, str]] = {}
     owners: dict[str, str] = {}
     conflicts: set[str] = set()
     for slug in slugs:
         try:
-            result = _crew_api(crew, "POST", f"/api/members/{slug}/thread")
+            result = _crew_api(enrollment_crew, "POST", f"/api/members/{slug}/thread")
             key = result.get("slot_key") if isinstance(result, dict) else None
             if (
                 not isinstance(key, str) or not key or len(key) > 512
@@ -1505,9 +1518,16 @@ def _enroll_crew_members(crew: dict, crew_id: str, agent_names: list[str]) -> di
 
     with registry:
         entry = registry._reg["crews"].get(crew_id)
-        if entry is not None and entry.get("cookie") == crew.get("cookie"):
-            entry["member_bindings"] = bindings
-            entry["enrolled_agents"] = list(bindings)
+        if (
+            entry is None
+            or entry.get("container") != enrollment_crew.get("container")
+            or entry.get("cookie") != enrollment_crew.get("cookie")
+        ):
+            raise CrewUnresponsiveError(
+                f"Crew {crew_id}: gateway changed during member enrollment. Retry after recovery."
+            )
+        entry["member_bindings"] = bindings
+        entry["enrolled_agents"] = list(bindings)
     crew["member_bindings"] = bindings
     crew["enrolled_agents"] = list(bindings)
     return bindings
@@ -1515,10 +1535,7 @@ def _enroll_crew_members(crew: dict, crew_id: str, agent_names: list[str]) -> di
 
 def _verify_member_route(crew: dict, crew_id: str, agent: str) -> str | None:
     """Resolve a deployed role against the authenticated gateway roster."""
-    binding = (crew.get("member_bindings") or {}).get(agent)
-    if binding:
-        return member_parent_session(binding["slot_key"])
-    with _get_recovery_lock(crew_id):
+    with _get_recovery_lock(crew_id), _get_crew_lifecycle_lock(crew_id):
         current = _get_crew(crew_id)
         bindings = current.get("member_bindings") or {}
         if agent not in bindings:
