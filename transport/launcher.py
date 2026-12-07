@@ -94,19 +94,18 @@ _BACKEND_STATIC_VARIABLES = {
 }
 
 
-def _seed_claude_settings(podman, container: str, model: str) -> None:
-    """Write ~/.claude/settings.json with a model override for supply crews (TRN-415).
+def _seed_claude_settings(podman, container: str, base_url: str) -> None:
+    """Write ~/.claude/settings.json with ANTHROPIC_BASE_URL for supply crews.
 
-    Mirrors _seed_codex_api_key's pattern: write the model directly into
-    Claude Code's own settings so KiroCrew does not need to pin it via
-    agent.model (which goes through the Claude model registry validator).
-    agent.model is set to "auto" for the claude backend when this is used,
-    leaving model selection to Claude Code's settings.
+    Claude Code reads the env block in settings.json directly, regardless of
+    how it was launched — this reaches it even when KiroCrew does not forward
+    ANTHROPIC_* env vars to the harness child process (TRN-415).
     """
     import json as _json
     import io as _io
     import tarfile as _tarfile
-    settings = _json.dumps({"model": model}, ensure_ascii=False).encode("utf-8")
+    settings = _json.dumps({"env": {"ANTHROPIC_BASE_URL": base_url}},
+                           ensure_ascii=False).encode("utf-8")
     buf = _io.BytesIO()
     with _tarfile.open(fileobj=buf, mode="w:") as tf:
         info = _tarfile.TarInfo(name="settings.json")
@@ -115,7 +114,7 @@ def _seed_claude_settings(podman, container: str, model: str) -> None:
         tf.addfile(info, _io.BytesIO(settings))
     podman.container_exec(container, ["mkdir", "-p", "/home/kirocrew/.claude"])
     podman.container_archive_put(container, "/home/kirocrew/.claude/", buf.getvalue())
-    logger.info("Seeded Claude Code settings (model=%s) for crew container %s", model, container)
+    logger.info("Seeded Claude Code settings (ANTHROPIC_BASE_URL=%s) for %s", base_url, container)
 
 
 def _seed_codex_api_key(podman, container: str, payload: str | bytes, route) -> None:
@@ -1007,6 +1006,15 @@ class CrewLauncher:
             if _cred and _cred["method"] == "oauth":
                 payload = _oauth_archive(_cred)
                 _inject_claude_auth(podman, container, payload)
+            # api-key with a custom base_url: write ANTHROPIC_BASE_URL into
+            # ~/.claude/settings.json. Claude Code reads the env block in
+            # settings.json directly regardless of how it was launched, reaching
+            # it even when KiroCrew does not forward env vars to the harness
+            # child process (TRN-415). Model routing is handled by the endpoint
+            # (LiteLLM); we do not pin the model here.
+            if (_cred and _cred["method"] in ("api-key", "setup-token")
+                    and inference_route and inference_route.base_url):
+                _seed_claude_settings(podman, container, inference_route.base_url)
         elif backend == "codex":
             _effective_endpoint = (inference_route.base_url if inference_route else OPENAI_BASE_URL) or "api.openai.com"
             logger.warning(
@@ -1031,8 +1039,14 @@ class CrewLauncher:
 
         _patch_crew_config(
             podman, container, comp_entry, backend=backend,
+            # Don't pass model_default for claude backend: we want KiroCrew to
+            # pick its own Claude model name (e.g. claude-haiku-5-5), which
+            # LiteLLM then routes to the actual model on the custom endpoint.
+            # Pinning qwen4 would go through the ACP bridge's model validator
+            # and get rejected (TRN-415).
             **({"model_default": inference_route.model_default}
-               if inference_route and inference_route.model_default else {}),
+               if inference_route and inference_route.model_default
+               and backend != "claude" else {}),
         )
 
         podman.container_stop(container)
