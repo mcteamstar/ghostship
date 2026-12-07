@@ -84,6 +84,10 @@ class Crew:
     deployed_agents: list[str] | None = None
     enrolled_agents: list[str] = field(default_factory=list)
     member_bindings: dict[str, dict[str, str]] = field(default_factory=dict)
+    # Per-role report read grants (TRN-413). Each entry:
+    # {bot_id, slug, crew_instance, approved_at, expires_at (ISO-8601 UTC or null)}.
+    # Keyed by role name (e.g. "banshee"). Discarded when crew_instance changes.
+    report_grants: dict[str, dict] = field(default_factory=dict)
     admiral_secret_id: str = ""
     policy_version: str = ""
     policy_signing_key_id: str = ""
@@ -144,6 +148,8 @@ class Crew:
             d["deployed_agents"] = list(self.deployed_agents)
         if self.member_bindings:
             d["member_bindings"] = self.member_bindings
+        if self.report_grants:
+            d["report_grants"] = self.report_grants
         if self.internal_cookie:
             d["internal_cookie"] = self.internal_cookie
         if self.policy_version:
@@ -185,6 +191,7 @@ class Crew:
             deployed_agents=d.get("deployed_agents"),
             enrolled_agents=list(d.get("enrolled_agents", [])),
             member_bindings=d.get("member_bindings") or {},
+            report_grants=d.get("report_grants") or {},
             admiral_secret_id=d.get("admiral_secret_id", ""),
             policy_version=d.get("policy_version", ""),
             policy_signing_key_id=d.get("policy_signing_key_id", ""),
