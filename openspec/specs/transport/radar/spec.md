@@ -287,3 +287,17 @@ Radar SHALL expose a browser-facing fleet mail activity endpoint and proxy it to
 #### Scenario: Activity route remains private to Portal sessions
 - **WHEN** an unauthenticated browser requests `GET /api/crews/mail-activity` on a keyed install
 - **THEN** the existing Caddy session gate prevents the request from reaching Radar
+
+### Requirement: Radar reads crew Bot enrollment
+
+Radar SHALL expose a per-crew Bot roster through the existing authenticated proxy and SHALL read it without waking crews, repairing enrollment or refreshing gateway credentials.
+
+#### Scenario: Crew gateway is unavailable
+
+- **WHEN** an operator opens the roster for a stopped or unreachable crew
+- **THEN** the roster returns available saved enrollment with live status unavailable
+
+#### Scenario: No Portal session
+
+- **WHEN** an unauthenticated client requests the roster on a keyed installation
+- **THEN** Portal denies the request

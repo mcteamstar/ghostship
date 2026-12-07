@@ -191,10 +191,10 @@ The `dispatch` tool SHALL accept either `task` for one task or a mutually exclus
 
 #### Scenario: Enrolled batch uses one member slot by default
 - **WHEN** `dispatch` is called with `tasks=[...]` and no `slot` for an enrolled persona
-- **THEN** every `/api/spawn` request uses the same `parent_session="dashboard:member-<slug>"` and the response identifies that member slot
+- **THEN** every `/api/spawn` request uses the same `parent_session=<verified thread key>` and the response identifies that member slot
 
 #### Scenario: Unenrolled batch is headless by default
-- **WHEN** `dispatch` is called with `tasks=[...]` and no `slot` for an unenrolled persona
+- **WHEN** `dispatch` is called with `tasks=[...]` and no `slot` for a permitted persona outside the deployed member roster
 - **THEN** no `/api/spawn` request has a `parent_session` and the response has `slot: null`
 
 #### Scenario: False forces every batch task headless
@@ -211,7 +211,7 @@ The `dispatch` tool SHALL accept either `task` for one task or a mutually exclus
 
 ### Requirement: Dispatch routes member slots by enrollment
 
-The system SHALL dispatch a task to a named persona in a specified crew as a dedicated retained run and return a task ID. `slot=None` routes enrolled personas to their pre-created member DM slot and leaves unenrolled personas headless. `slot=False` forces headless dispatch.
+The system SHALL dispatch a task to a named persona in a specified crew as a dedicated retained run and return a task ID. `slot=None` routes enrolled personas to their pre-created member DM slot and leaves roles outside the deployed member roster headless. `slot=False` forces headless dispatch.
 
 Legacy `True` SHALL emit a warning and use the default enrollment-based resolution. It SHALL never create a legacy session.
 
@@ -229,10 +229,10 @@ Legacy `True` SHALL emit a warning and use the default enrollment-based resoluti
 
 #### Scenario: Enrolled persona uses its member slot by default
 - **WHEN** dispatch is called without `slot` for an enrolled persona
-- **THEN** `/api/spawn` uses `parent_session="dashboard:member-<slug>"` and the response identifies that member slot
+- **THEN** `/api/spawn` uses `parent_session=<verified thread key>` and the response identifies that member slot
 
 #### Scenario: Unenrolled persona is headless by default
-- **WHEN** dispatch is called without `slot` for an unenrolled persona
+- **WHEN** dispatch is called without `slot` for a permitted persona outside the deployed member roster
 - **THEN** `/api/spawn` has no `parent_session` and the response has `slot: null`
 
 #### Scenario: Explicit false forces headless dispatch
@@ -241,7 +241,7 @@ Legacy `True` SHALL emit a warning and use the default enrollment-based resoluti
 
 #### Scenario: Dashboard allocation does not choose a bridge slot
 - **WHEN** a crew has a dashboard port and an enrolled persona is dispatched without a `slot` argument
-- **THEN** the task uses the persona's member DM slot, not a shared bridge slot
+- **THEN** the task uses the persona's verified member DM slot
 
 #### Scenario: No dashboard port does not change enrollment-based routing
 - **WHEN** a crew has no dashboard port and an enrolled persona is dispatched without a `slot` argument
@@ -259,6 +259,16 @@ Legacy `True` SHALL emit a warning and use the default enrollment-based resoluti
 - **WHEN** `dispatch()` is called with `slot=True`
 - **THEN** the transport logs a WARNING indicating `slot=True` is not a valid value
 - **THEN** the dispatch proceeds as if `slot=None` was passed
+
+#### Scenario: Deployed persona has an unverified binding
+- **WHEN** a single or batch dispatch uses default slot selection for a deployed role whose binding cannot be verified
+- **THEN** dispatch returns a retryable enrollment error before spawning any task
+
+#### Scenario: Member route changes before spawn
+
+- **WHEN** single dispatch, batch dispatch, or Captain has resolved a member route and the gateway context changes before a task is admitted
+- **THEN** each subsequent spawn uses the binding verified for the current context or defers with a retryable enrollment error
+- **AND** any already accepted task IDs remain valid
 
 ### Requirement: Crew-local gateway sessions use a consistent loopback address
 
