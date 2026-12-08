@@ -379,6 +379,30 @@ class TestLaunchInferenceProfiles(_LaunchHarness):
                             self.assertIsNone(route.model_default)
 
 
+    def test_credential_stored_base_url_recorded_in_inference_route(self):
+        """Credential-stored base_url must appear in the recorded inference_route.
+
+        Regression: TRN-415 added credential.base_url to resolve_route but the
+        launch call site in tools.py forgot to pass credential=, so the route
+        was recorded with base_url="" and dispatch was blocked by check_route.
+        """
+        config = Config(
+            ga_codex_profiles={"supply": {"model": {"default": "qwen4"}}},
+        )
+        with patch.object(self.tools, "cfg", config):
+            self.store.put("codex", "api-key", "sk-test", profile="supply",
+                           base_url="http://supply.example/v1")
+            result = self.tools.launch(
+                "codex-cred-url", backend="codex", profile="supply", dashboard=False,
+            )
+            self.assertNotIn("error", result, result)
+            route = self.finish_calls[-1]["inference_route"]
+            self.assertEqual(route.base_url, "http://supply.example/v1",
+                             "Credential base_url must be recorded in inference_route at launch")
+            env = self.podman.created_envs[-1]
+            self.assertEqual(env["OPENAI_BASE_URL"], "http://supply.example/v1")
+
+
 class TestLaunchHostCapabilities(_LaunchHarness):
     def test_unavailable_controllers_abort_and_roll_back(self):
         from unittest.mock import Mock

@@ -1081,7 +1081,7 @@ def launch(
                 })
 
     try:
-        inference_route = resolve_route(cfg, backend, resolved_profile, _cred["method"] if _cred else None)
+        inference_route = resolve_route(cfg, backend, resolved_profile, _cred["method"] if _cred else None, credential=_cred)
     except ValueError as exc:
         return report_disk({"error": str(exc)})
 
