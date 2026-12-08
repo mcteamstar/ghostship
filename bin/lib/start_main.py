@@ -168,7 +168,10 @@ def main() -> None:
 
     # ── 4. Health check ───────────────────────────────────────────────────────
     scheme = "https" if tls_mode and tls_mode != "off" else "http"
-    probe_url = _probe_base(host, port, scheme) + "/health"
+    domain = cfg.get("GA_PORTAL_DOMAIN", "")
+    # For tailscale TLS, the cert is issued for the domain — probe via FQDN.
+    probe_host = domain if tls_mode == "tailscale" and domain else host
+    probe_url = _probe_base(probe_host, port, scheme) + "/health"
     _health_check(probe_url)
 
 
