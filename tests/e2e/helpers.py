@@ -14,6 +14,9 @@ GHOSTSHIP_E2E_KIRO_AUTH = os.environ.get("GHOSTSHIP_E2E_KIRO_AUTH", "") not in (
 # Optional agent backend ("kiro", "claude", "codex") for every crew the suite
 # launches. Unset means the transport default (backends.default).
 GHOSTSHIP_E2E_BACKEND = os.environ.get("GHOSTSHIP_E2E_BACKEND", "").strip() or None
+# Optional agent backend profile (e.g. "supply") for every crew the suite
+# launches. Pairs with GHOSTSHIP_E2E_BACKEND.
+GHOSTSHIP_E2E_BACKEND_PROFILE = os.environ.get("GHOSTSHIP_E2E_BACKEND_PROFILE", "").strip() or None
 
 # Podman socket used by the transport — needed for tests that must stop a
 # container directly (no transport MCP tool exposes a stop-without-nuke path).
@@ -74,6 +77,8 @@ def mcp_call(tool: str, *, api_key: str = GHOSTSHIP_API_KEY, **kwargs) -> dict:
     """
     if tool == "launch" and GHOSTSHIP_E2E_BACKEND and "backend" not in kwargs:
         kwargs["backend"] = GHOSTSHIP_E2E_BACKEND
+    if tool == "launch" and GHOSTSHIP_E2E_BACKEND_PROFILE and "profile" not in kwargs:
+        kwargs["profile"] = GHOSTSHIP_E2E_BACKEND_PROFILE
 
     headers = {"Content-Type": "application/json"}
     if api_key:
