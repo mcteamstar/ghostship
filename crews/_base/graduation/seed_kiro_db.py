@@ -1,7 +1,7 @@
 """Pre-seed the kiro-cli SQLite DB with schema and migrations.
 
 Verified 2026-12-07 against the KiroCrew v0.14.3 GHCR index
-sha256:60ac0933c38fd73a0225f21f6972a9e53c37777d24f50502aa32950ed706f6f4,
+sha256:81581a6f110985a12a0435090f2cdb1f5bca9f2f9ec001067cbd9a6bd3ab3947,
 amd64 manifest sha256:8fbde8bbfc8510e2e409d658110eaeaac66a4a239630063eb9f70a2b5b8fb7ee,
 and arm64 manifest sha256:60ac0933c38fd73a0225f21f6972a9e53c37777d24f50502aa32950ed706f6f4.
 Both images label the bundled Kiro CLI as 2.37.1. Running

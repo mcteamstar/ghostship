@@ -354,7 +354,7 @@ class Config:
     # 2026-12-06: pinned KiroCrew v0.14.2 stable (TRN-396), Kiro CLI 2.37.1.
     # Verified multi-arch index; amd64 and arm64 manifests share the seeded DB schema.
     # Native path-based scratch sealing still fails under rootless SELinux; keep patch.
-    kc_base_image: str = "ghcr.io/kirodotdev/kirocrew@sha256:60ac0933c38fd73a0225f21f6972a9e53c37777d24f50502aa32950ed706f6f4"
+    kc_base_image: str = "ghcr.io/kirodotdev/kirocrew@sha256:81581a6f110985a12a0435090f2cdb1f5bca9f2f9ec001067cbd9a6bd3ab3947"
 
     # ── Crew lifecycle ───────────────────────────────────────────────────────
     ga_max_crews: int = 100
