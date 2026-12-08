@@ -544,7 +544,8 @@ def main() -> None:
     caddy_scheme = "https" if ga_portal_tls_mode != "off" else "http"
     # For tailscale TLS, the cert is issued for the domain — probe via FQDN,
     # not 127.0.0.1 (which has a name mismatch and would fail TLS).
-    probe_host = ga_portal_domain if ga_portal_tls_mode == "tailscale" and ga_portal_domain else host
+    _ga_portal_domain = _g("GA_PORTAL_DOMAIN")
+    probe_host = _ga_portal_domain if ga_portal_tls_mode == "tailscale" and _ga_portal_domain else host
     probe_url = _probe_base(probe_host, port, caddy_scheme) + "/health"
     _health_check(_podman_cmd, probe_url, max_wait=90, interval=3)
 
