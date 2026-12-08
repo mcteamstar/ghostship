@@ -1080,6 +1080,62 @@ class TestBearerAuthRouteDispatch(unittest.TestCase):
         self.assertTrue(called["flag"])
         self.assertFalse(app.called)
 
+    def test_bot_report_grant_post_dispatched_without_bearer(self):
+        """POST /internal/crews/{id}/bots/{role}/report-grant reaches its handler (security F1)."""
+        from starlette.responses import PlainTextResponse
+        called = {"flag": False}
+
+        async def handler(request):
+            called["flag"] = True
+            return PlainTextResponse("ok")
+
+        mw, app = self._make_mw(
+            "thekey123",
+            public_routes={("POST", "/internal/crews/*/bots/*/report-grant"): handler},
+        )
+        scope = _make_scope("POST", "/internal/crews/my-crew/bots/banshee/report-grant")
+        messages, send = _collect_send()
+        _run(mw(scope, _receive, send))
+        self.assertTrue(called["flag"], "handler must be reached without bearer key")
+        self.assertFalse(app.called)
+
+    def test_bot_reports_get_dispatched_without_bearer(self):
+        """GET /internal/crews/{id}/bots/{role}/reports reaches its handler (security F1)."""
+        from starlette.responses import PlainTextResponse
+        called = {"flag": False}
+
+        async def handler(request):
+            called["flag"] = True
+            return PlainTextResponse("[]")
+
+        mw, app = self._make_mw(
+            "thekey123",
+            public_routes={("GET", "/internal/crews/*/bots/*/reports"): handler},
+        )
+        scope = _make_scope("GET", "/internal/crews/my-crew/bots/banshee/reports")
+        messages, send = _collect_send()
+        _run(mw(scope, _receive, send))
+        self.assertTrue(called["flag"], "handler must be reached without bearer key")
+        self.assertFalse(app.called)
+
+    def test_bot_report_grant_wrong_method_does_not_dispatch(self):
+        """GET on the report-grant path does not reach the POST handler."""
+        from starlette.responses import PlainTextResponse
+
+        async def handler(request):
+            return PlainTextResponse("should not reach")
+
+        mw, app = self._make_mw(
+            "thekey123",
+            public_routes={("POST", "/internal/crews/*/bots/*/report-grant"): handler},
+        )
+        scope = _make_scope("GET", "/internal/crews/my-crew/bots/banshee/report-grant",
+                            headers={"authorization": "Bearer thekey123"})
+        messages, send = _collect_send()
+        _run(mw(scope, _receive, send))
+        # Falls through to the authenticated app — the POST handler is not called
+        self.assertTrue(app.called)
+
 
 # ── SecurityHeadersMiddleware ─────────────────────────────────────────────────
 

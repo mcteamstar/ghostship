@@ -695,6 +695,35 @@ class BearerAuthMiddleware(AsyncMiddlewareBase):
                 await response(scope, receive, send)
                 return True
 
+        # Pattern match for TRN-413 bot report-grant routes — 6-segment
+        # /internal/crews/{id}/bots/{role}/report-grant  (POST)
+        # /internal/crews/{id}/bots/{role}/reports        (GET)
+        # Both are transport-secret-only, no bearer key required. Consumed by ga-radar.
+        if (
+            len(_parts) == 6
+            and _parts[0] == "internal"
+            and _parts[1] == "crews"
+            and _parts[3] == "bots"
+        ):
+            if scope["method"] == "POST" and _parts[5] == "report-grant":
+                grant_handler = self._public_routes.get(
+                    ("POST", "/internal/crews/*/bots/*/report-grant")
+                )
+                if grant_handler is not None:
+                    request = Request(scope, receive)
+                    response = await grant_handler(request)
+                    await response(scope, receive, send)
+                    return True
+            if scope["method"] == "GET" and _parts[5] == "reports":
+                reports_handler = self._public_routes.get(
+                    ("GET", "/internal/crews/*/bots/*/reports")
+                )
+                if reports_handler is not None:
+                    request = Request(scope, receive)
+                    response = await reports_handler(request)
+                    await response(scope, receive, send)
+                    return True
+
         return False
 
     async def _dispatch_crew_auth_refresh(self, scope, receive, send) -> bool:

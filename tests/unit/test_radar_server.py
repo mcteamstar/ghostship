@@ -805,5 +805,64 @@ class TestRadarApiCrewAuthRefresh(unittest.TestCase):
             self.assertNotIn("POST", routes[path])
 
 
+# ── security F2 — same-origin guard on report-grant (TRN-413) ─────────────────
+
+
+class TestReportGrantSameOriginGuard(unittest.TestCase):
+    """security F2 — api_crew_bot_report_grant must enforce same-origin (TRN-413)."""
+
+    def _call(self, headers: dict, body: bytes = b'{"bot_id":"b1","slug":"s1"}'):
+        import asyncio
+        from radar import server as _s
+        from starlette.requests import Request as _Request
+        scope = _make_scope("POST", "/api/crews/my-crew/bots/banshee/report-grant")
+        scope["headers"] = [(k.lower().encode(), v.encode()) for k, v in headers.items()]
+        scope["path_params"] = {"crew_id": "my-crew", "role": "banshee"}
+
+        async def _recv():
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        req = _Request(scope, _recv)
+        return asyncio.get_event_loop().run_until_complete(_s.api_crew_bot_report_grant(req))
+
+    def test_same_origin_request_is_proxied(self):
+        """A same-origin POST is forwarded — not rejected with 403."""
+        import asyncio
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.content = b'{"ok":true}'
+        mock_client = AsyncMock()
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+        mock_client.post = AsyncMock(return_value=mock_resp)
+
+        from radar import server as _s
+        with patch.object(_s, "httpx", new=MagicMock(AsyncClient=MagicMock(return_value=mock_client))):
+            resp = self._call({"host": "localhost:8080", "origin": "http://localhost:8080",
+                               "content-type": "application/json"})
+
+        self.assertNotEqual(resp.status_code, 403)
+        self.assertEqual(resp.status_code, 200)
+
+    def test_cross_origin_request_is_rejected_403(self):
+        """A cross-origin POST is rejected before reaching the transport."""
+        import json
+        resp = self._call({"host": "localhost:8080", "origin": "http://evil.example.com",
+                           "content-type": "application/json"})
+        self.assertEqual(resp.status_code, 403)
+        body = json.loads(resp.body)
+        self.assertEqual(body.get("error"), "forbidden")
+
+    def test_missing_origin_header_is_rejected_403(self):
+        """A request with no Origin header is rejected."""
+        import json
+        resp = self._call({"host": "localhost:8080", "content-type": "application/json"})
+        self.assertEqual(resp.status_code, 403)
+        body = json.loads(resp.body)
+        self.assertEqual(body.get("error"), "forbidden")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -246,6 +246,8 @@ async def api_crew_bot_report_grant(request: Request) -> Response:
     role = request.path_params["role"]
     if not _CREW_ID_RE.fullmatch(crew_id) or not _ROLE_RE.fullmatch(role):
         return JSONResponse({"error": "not found"}, status_code=404)
+    if not _is_same_origin(request):
+        return JSONResponse({"error": "forbidden"}, status_code=403)
     try:
         body = await request.body()
     except Exception:
