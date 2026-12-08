@@ -67,8 +67,10 @@ class CaddyConfig:
     """All fields needed to render initial-config.json."""
 
     port: str = "64057"
-    tls_mode: str = "off"        # off | internal | tailscale | acme
+    tls_mode: str = "off"        # off | internal | file | acme
     acme_domain: str = ""        # required when tls_mode == "acme"
+    certfile: str = ""           # host path to cert, required when tls_mode == "file"
+    keyfile: str = ""            # host path to key, required when tls_mode == "file"
     ga_api_key: str = ""         # non-empty → gated routes + 401 handler
     trusted_proxy_cidrs: list[str] = field(default_factory=list)
 
@@ -164,10 +166,26 @@ def generate_caddy_config(config: CaddyConfig) -> dict:
         tls_stanza = {}
         auto_https = {"disable": True}
     elif tls_mode == "tailscale":
+        # NOTE: Does not work on rootless Podman — Tailscale daemon uses
+        # SO_PEERCRED and denies non-root container processes.
+        # Use tls_mode: "file" instead (pre-provision with sudo tailscale cert).
         tls_stanza = {
             "automation": {
                 "policies": [
                     {"get_certificate": [{"via": "tailscale"}]}
+                ]
+            }
+        }
+    elif tls_mode == "file":
+        # Use pre-provisioned cert files mounted into the container at /run/certs/.
+        # Provision on the host with: sudo tailscale cert <domain>
+        tls_stanza = {
+            "certificates": {
+                "load_files": [
+                    {
+                        "certificate": "/run/certs/cert.crt",
+                        "key": "/run/certs/cert.key",
+                    }
                 ]
             }
         }

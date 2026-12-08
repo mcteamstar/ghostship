@@ -286,8 +286,8 @@ def main() -> None:
     _reject_retired(dict(os.environ))
 
     # ── TLS mode validation (before client-only exit so --client-only rejects bad TLS too) ──
-    if ga_portal_tls_mode and ga_portal_tls_mode not in ("off", "internal", "tailscale", "acme"):
-        _die(f"GA_PORTAL_TLS_MODE='{ga_portal_tls_mode}' is not one of: off, internal, tailscale, acme")
+    if ga_portal_tls_mode and ga_portal_tls_mode not in ("off", "internal", "tailscale", "file", "acme"):
+        _die(f"GA_PORTAL_TLS_MODE='{ga_portal_tls_mode}' is not one of: off, internal, tailscale, file, acme")
 
     # ── Client-only early exit ────────────────────────────────────────────────
     if client_only:
@@ -487,6 +487,8 @@ def main() -> None:
         ga_dashboard_port_range_size=dashboard_size,
         ga_portal_tls_mode=ga_portal_tls_mode,
         ga_portal_domain=_g("GA_PORTAL_DOMAIN"),
+        ga_portal_certfile=_g("GA_PORTAL_CERTFILE"),
+        ga_portal_keyfile=_g("GA_PORTAL_KEYFILE"),
         ga_portal_session_ttl_secs=_g("GA_PORTAL_SESSION_TTL_SECS", "86400"),
         ga_api_key_disabled=ga_api_key_disabled,
         ga_require_secret_on_external_bind=_g(
@@ -513,6 +515,8 @@ def main() -> None:
         port=port,
         tls_mode=ga_portal_tls_mode,
         acme_domain=_g("GA_PORTAL_DOMAIN"),
+        certfile=_g("GA_PORTAL_CERTFILE"),
+        keyfile=_g("GA_PORTAL_KEYFILE"),
         ga_api_key=ga_api_key,
         trusted_proxy_cidrs=_normalise_trusted_proxy_cidrs(
             _g("GA_TRUSTED_PROXY_CIDR")
@@ -545,7 +549,7 @@ def main() -> None:
     # For tailscale TLS, the cert is issued for the domain — probe via FQDN,
     # not 127.0.0.1 (which has a name mismatch and would fail TLS).
     _ga_portal_domain = _g("GA_PORTAL_DOMAIN")
-    probe_host = _ga_portal_domain if ga_portal_tls_mode == "tailscale" and _ga_portal_domain else host
+    probe_host = _ga_portal_domain if ga_portal_tls_mode in ("tailscale", "file") and _ga_portal_domain else host
     probe_url = _probe_base(probe_host, port, caddy_scheme) + "/health"
     _health_check(_podman_cmd, probe_url, max_wait=90, interval=3)
 

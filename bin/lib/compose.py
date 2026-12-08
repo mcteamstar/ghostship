@@ -100,6 +100,8 @@ class ComposeConfig:
     ga_dashboard_port_range_size: str = "64"
     ga_portal_tls_mode: str = "off"
     ga_portal_domain: str = ""
+    ga_portal_certfile: str = ""   # non-empty when tls_mode == "file": host cert path
+    ga_portal_keyfile: str = ""    # non-empty when tls_mode == "file": host key path
     ga_portal_session_ttl_secs: str = "86400"
     ga_api_key_disabled: str = ""
     ga_require_secret_on_external_bind: str = "false"
@@ -303,6 +305,11 @@ def generate_compose(config: ComposeConfig) -> str:
                     f"{resource('portal-admin')}:/run/ga-portal-admin:rw",
                     *(["/var/run/tailscale/tailscaled.sock:/var/run/tailscale/tailscaled.sock"]
                       if config.ga_portal_tls_mode == "tailscale" else []),
+                    *(
+                        [f"{str(Path(config.ga_portal_certfile).parent)}:/run/certs:ro"]
+                        if config.ga_portal_tls_mode == "file" and config.ga_portal_certfile
+                        else []
+                    ),
                 ],
                 "command": [
                     "caddy",

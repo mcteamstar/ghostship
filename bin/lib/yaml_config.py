@@ -147,6 +147,8 @@ DEFAULTS: dict[str, str] = {
     # ── portal / caddy ──
     "GA_PORTAL_TLS_MODE": "off",
     "GA_PORTAL_DOMAIN": "",
+    "GA_PORTAL_CERTFILE": "",
+    "GA_PORTAL_KEYFILE": "",
     "GA_PORTAL_SESSION_TTL_SECS": "86400",
     # ── dashboard port allocation ──
     "GA_DASHBOARD_PORT_RANGE_START": "64058",
@@ -232,6 +234,8 @@ _KEY_MAP: dict[tuple[str, ...], str] = {
     # portal
     ("portal", "tls_mode"): "GA_PORTAL_TLS_MODE",
     ("portal", "domain"): "GA_PORTAL_DOMAIN",
+    ("portal", "certfile"): "GA_PORTAL_CERTFILE",
+    ("portal", "keyfile"): "GA_PORTAL_KEYFILE",
     ("portal", "session_ttl_secs"): "GA_PORTAL_SESSION_TTL_SECS",
     ("portal", "dashboard", "port_range", "start"): "GA_DASHBOARD_PORT_RANGE_START",
     ("portal", "dashboard", "port_range", "size"): "GA_DASHBOARD_PORT_RANGE_SIZE",
