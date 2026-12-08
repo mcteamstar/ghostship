@@ -301,6 +301,8 @@ def generate_compose(config: ComposeConfig) -> str:
                     f"{config.data_dir}/caddy/initial-config.json:/config/initial-config.json:ro",
                     f"{resource('portal-data')}:/data",
                     f"{resource('portal-admin')}:/run/ga-portal-admin:rw",
+                    *(["/var/run/tailscale/tailscaled.sock:/var/run/tailscale/tailscaled.sock"]
+                      if config.ga_portal_tls_mode == "tailscale" else []),
                 ],
                 "command": [
                     "caddy",
