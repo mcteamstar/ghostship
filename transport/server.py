@@ -1798,6 +1798,7 @@ async def _handle_internal_crew_bots_get(request: Request) -> Response:
 # Both are transport-secret-only (no bearer key). Radar is the sole consumer.
 
 _REPORT_GRANT_ROLE_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+_REPORT_GRANT_SLUG_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 
 # KiroCrew report API path.  Returns 404/405 on older gateways — handled as
 # "unsupported" rather than an error (design decision 2, TRN-413).
@@ -1844,6 +1845,9 @@ async def _handle_internal_crew_bots_report_grant_post(request: Request) -> Resp
     slug = body.get("slug", "").strip()
     if not bot_id or not slug:
         return JSONResponse({"error": "bot_id and slug are required"}, status_code=400)
+    if not _REPORT_GRANT_SLUG_RE.fullmatch(slug):
+        return JSONResponse({"error": "slug must be 1-64 alphanumeric/hyphen/underscore characters"},
+                            status_code=400)
     expires_at = body.get("expires_at")  # ISO-8601 string or null
 
     try:

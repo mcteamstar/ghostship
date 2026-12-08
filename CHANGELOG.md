@@ -1,5 +1,40 @@
 # Changelog
 
+## v0.15.0
+
+- Advance new-crew base image to KiroCrew 0.14.3 at multi-arch index digest
+  `sha256:81581a6f110985a12a0435090f2cdb1f5bca9f2f9ec001067cbd9a6bd3ab3947`
+  (bundled Kiro CLI 2.37.1). Includes MCP configuration reload and retry fixes,
+  gateway restart and session-recovery fixes from 0.14.2, and further stability
+  improvements.
+- Add Claude supply model routing and credential inference endpoint (TRN-415).
+  `ghostship auth login claude` stores an inference endpoint in the credential
+  profile; `install.sh` seeds each Claude crew's `settings.json` so the supply
+  model is routed through the configured endpoint without additional operator
+  steps.
+- Add native Bot review reports with Radar integration (TRN-413). The transport
+  exposes a report-grant endpoint (`POST /internal/crews/{id}/bots/{role}/report-grant`)
+  and a paginated metadata proxy (`GET /internal/crews/{id}/bots/{role}/reports`).
+  Radar's Bot section shows each verified Bot's report history with verdict,
+  date, and an authorised dashboard link.
+- Show enrolled Bots in Radar. The Bot roster is visible in the crew Overview
+  with live enrollment status and an Open Bot navigation shortcut (TRN-411).
+- Add `tls_mode: file` for pre-provisioned TLS certificate files in `ga-portal`
+  (TRN-416). Operators can pass cert and key paths via `GA_PORTAL_CERTFILE` and
+  `GA_PORTAL_KEYFILE`; the cert directory is bind-mounted read-only at
+  `/run/certs` inside the Caddy container.
+- Mount the Tailscale socket into `ga-portal` for `tls_mode: tailscale`.
+- Implement local Ghostship release waves for staged fleet upgrades.
+- Add dual-stack crew loopback so the transport resolves crew containers on
+  both IPv4 and IPv6 networks.
+- Route inference by credential profile. Each crew backend can carry a named
+  profile; the transport selects the matching credential at launch and
+  propagates it through the dispatch path (TRN-401 through TRN-409).
+- Harden installer inputs: bound mailbox reads, validate TLS paths, and
+  improve dispatch, authentication, and repository guidance.
+- Add Banshee parity improvements: Academy enrollment now produces fully-
+  featured Bots with attested member slots (TRN-411).
+
 ## v0.14.0
 
 - The 0.14.0 release upgraded new crews to stable KiroCrew 0.14.1 at multi-arch index digest

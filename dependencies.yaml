@@ -13,9 +13,9 @@ components:
     source: {type: github_release, repository: kirodotdev/KiroCrew}
     version_policy: Immutable GHCR digest pin. GitHub release tags are candidates only; correlate each release with the published image digest before an upgrade.
     compatibility: {status: unknown, evidence: TRN-396}
-    review: {owner: Ghostship maintainers, last_reviewed: 2026-12-06, outcome: v0-14-2-image-schema-and-patched-codex-corsair-smoke-verified, next_review: 2027-01-05, evidence: TRN-396}
+    review: {owner: Ghostship maintainers, last_reviewed: 2026-12-06, outcome: v0-14-3-image-schema-and-patched-codex-corsair-smoke-verified, next_review: 2027-01-05, evidence: TRN-396}
     notes: >-
-      Stable KiroCrew v0.14.2 pinned to index sha256:7ba965385c0d7b060b3d9342ca3265911a9f9f9a24d5e71361122bfeb7ccdc6a (amd64 sha256:a43d6002d820e5386ed8362bdd0887033d227f8d4eacfeb57503df4591ce3de8; arm64 sha256:8a188cdfdef8e490257cb371456e345cf92af82fa4008810a9fd93d35c94a78f). Revision 1fc2f30; bundled Kiro CLI 2.37.1. Both architecture databases initialize with migrations 0-10, eight tables, and two indexes matching the seed. Relevant 0.14.2 fixes include reloading ACP MCP configuration when prompts are sent, retrying failed MCP server starts, gateway restart/session continuity, shared-crew task limits, and a DOMPurify security update. The upstream scratch-root path seal is byte-for-byte unchanged from 0.14.1 and fails with EACCES under rootless Podman with SELinux enforcing; retain Ghostship's descriptor-based scratch and signing-key seals. The candidate image and patched sandbox integration pass; the disposable candidate home database is readable by the 0.14.1 CLI. Corsair transport health and a fresh authenticated Codex shell/write smoke passed on 2026-12-06. Carrier was not deployed; broader fleet compatibility remains unverified. Ghostship explicitly disables MCP backend sharing and keeps Playwright direct; Academy agent MCP declarations remain selected per persona. Ghostship provisions no KiroCrew apps; operators who install apps must trust their local owner-token capability.
+      Stable KiroCrew v0.14.3 pinned to index sha256:81581a6f110985a12a0435090f2cdb1f5bca9f2f9ec001067cbd9a6bd3ab3947. Revision bundled Kiro CLI 2.37.1. Both architecture databases initialize with migrations 0-10, eight tables, and two indexes matching the seed. The upstream scratch-root path seal fails with EACCES under rootless Podman with SELinux enforcing; retain Ghostship's descriptor-based scratch and signing-key seals. Ghostship explicitly disables MCP backend sharing and keeps Playwright direct; Academy agent MCP declarations remain selected per persona. Ghostship provisions no KiroCrew apps; operators who install apps must trust their local owner-token capability.
   - id: kiro-cli
     name: Kiro CLI bundled in KiroCrew
     category: derived component
@@ -23,8 +23,8 @@ components:
     source: {type: derived, parent: kirocrew-image}
     version_policy: Inherited from the pinned KiroCrew image; verify the installed label and migration schema at each image upgrade.
     compatibility: {status: unknown, evidence: TRN-396}
-    review: {owner: Ghostship maintainers, last_reviewed: 2026-12-06, outcome: v0-14-2-cli-schema-and-auth-injection-verified-corsair-runtime-pending, next_review: 2027-01-05, evidence: TRN-396}
-    notes: KiroCrew v0.14.2 image labels on amd64 and arm64 report Kiro CLI 2.37.1. Both initialized databases match the existing seed (migrations 0-10, eight tables, two indexes). Auth-injection unit checks pass; fresh authenticated crew dispatch remains pending.
+    review: {owner: Ghostship maintainers, last_reviewed: 2026-12-06, outcome: v0-14-3-cli-schema-and-auth-injection-verified-corsair-runtime-pending, next_review: 2027-01-05, evidence: TRN-396}
+    notes: KiroCrew v0.14.3 image labels on amd64 and arm64 report Kiro CLI 2.37.1. Both initialized databases match the existing seed (migrations 0-10, eight tables, two indexes). Auth-injection unit checks pass; fresh authenticated crew dispatch remains pending.
   - id: codex-acp
     name: Codex ACP adapter
     category: agent adapter

@@ -174,6 +174,20 @@ class TestReportGrantPost(unittest.TestCase):
         )
         self.assertEqual(resp.status_code, 404)
 
+    def test_invalid_slug_returns_400(self):
+        resp = self._call(
+            "/internal/crews/test-crew/bots/banshee/report-grant",
+            {"bot_id": "b1", "slug": "../../etc/passwd"},
+        )
+        self.assertEqual(resp.status_code, 400)
+
+    def test_slug_with_space_returns_400(self):
+        resp = self._call(
+            "/internal/crews/test-crew/bots/banshee/report-grant",
+            {"bot_id": "b1", "slug": "valid slug with space"},
+        )
+        self.assertEqual(resp.status_code, 400)
+
 
 # ── Reports GET ───────────────────────────────────────────────────────────────
 

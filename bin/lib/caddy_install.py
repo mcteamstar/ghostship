@@ -179,12 +179,17 @@ def generate_caddy_config(config: CaddyConfig) -> dict:
     elif tls_mode == "file":
         # Use pre-provisioned cert files mounted into the container at /run/certs/.
         # Provision on the host with: sudo tailscale cert <domain>
+        # The mount uses the certfile's parent directory; Caddy must reference
+        # the actual filenames, not hardcoded names.
+        from pathlib import Path as _Path
+        _cert_name = _Path(config.certfile).name if config.certfile else "cert.crt"
+        _key_name = _Path(config.keyfile).name if config.keyfile else "cert.key"
         tls_stanza = {
             "certificates": {
                 "load_files": [
                     {
-                        "certificate": "/run/certs/cert.crt",
-                        "key": "/run/certs/cert.key",
+                        "certificate": f"/run/certs/{_cert_name}",
+                        "key": f"/run/certs/{_key_name}",
                     }
                 ]
             }

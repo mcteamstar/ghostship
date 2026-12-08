@@ -1,9 +1,67 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { getJson } from "../../api/request";
 import type { Crew } from "../../api/types";
 import { useSnapshot } from "../../detail/useSnapshot";
 import { SnapshotControls } from "./SnapshotControls";
 import { FailedSection } from "./states";
+
+interface ReportMeta {
+  report_id: string;
+  verdict: string;
+  created_at: string;
+  type: string;
+  dashboard_url: string;
+}
+
+interface ReportsPayload {
+  reports: ReportMeta[];
+  supported: boolean;
+  denied?: boolean;
+  has_more: boolean;
+}
+
+function BotReports({ crewId, role }: { crewId: string; role: string }) {
+  const [payload, setPayload] = useState<ReportsPayload | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(false);
+    getJson<ReportsPayload>(
+      `/api/crews/${encodeURIComponent(crewId)}/bots/${encodeURIComponent(role)}/reports`,
+    )
+      .then((data) => { if (!cancelled) setPayload(data); })
+      .catch(() => { if (!cancelled) setError(true); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [crewId, role]);
+
+  if (loading) return <p className="state">Loading reports…</p>;
+  if (error) return <p className="state">Could not fetch reports.</p>;
+  if (!payload) return null;
+  if (!payload.supported) return <p className="state">Report history not supported by this gateway.</p>;
+  if (payload.denied) return <p className="state">Report access denied or unavailable.</p>;
+  if (payload.reports.length === 0) return <p className="state">No reports published.</p>;
+
+  return (
+    <ul className="report-list">
+      {payload.reports.map((r) => (
+        <li key={r.report_id}>
+          <span className="report-verdict">{r.verdict}</span>
+          {" · "}
+          <span className="report-date">{new Date(r.created_at).toLocaleString()}</span>
+          {" · "}
+          <a href={r.dashboard_url} target="_blank" rel="noopener noreferrer">
+            View in dashboard
+          </a>
+        </li>
+      ))}
+      {payload.has_more && <li className="state">More reports available in the dashboard.</li>}
+    </ul>
+  );
+}
 
 interface Bot {
   role: string;
@@ -82,6 +140,12 @@ export function BotsSection({ crew }: { crew: Crew }) {
         {canOpen && bot.enrollment === "verified" && bot.slug &&
           <button type="button" className="radar-action" disabled={opening}
             onClick={() => void openBot(bot)}>Open {bot.role}</button>}
+        {running && bot.enrollment === "verified" && bot.slug && (
+          <details className="bot-reports">
+            <summary>Reports</summary>
+            <BotReports crewId={crew.crew_id} role={bot.role} />
+          </details>
+        )}
       </li>)}
     </ul>}
   </section>;
