@@ -13,7 +13,7 @@ components:
     source: {type: github_release, repository: kirodotdev/KiroCrew}
     version_policy: Immutable GHCR digest pin. GitHub release tags are candidates only; correlate each release with the published image digest before an upgrade.
     compatibility: {status: unknown, evidence: TRN-396}
-    review: {owner: Ghostship maintainers, last_reviewed: 2026-12-06, outcome: v0-14-3-image-schema-and-patched-codex-corsair-smoke-verified, next_review: 2027-01-05, evidence: TRN-396}
+    review: {owner: Ghostship maintainers, last_reviewed: 2026-12-06, outcome: v0-14-3-image-schema-and-patched-codex-local-smoke-verified, next_review: 2027-01-05, evidence: TRN-396}
     notes: >-
       Stable KiroCrew v0.14.3 pinned to index sha256:81581a6f110985a12a0435090f2cdb1f5bca9f2f9ec001067cbd9a6bd3ab3947. Revision bundled Kiro CLI 2.37.1. Both architecture databases initialize with migrations 0-10, eight tables, and two indexes matching the seed. The upstream scratch-root path seal fails with EACCES under rootless Podman with SELinux enforcing; retain Ghostship's descriptor-based scratch and signing-key seals. Ghostship explicitly disables MCP backend sharing and keeps Playwright direct; Academy agent MCP declarations remain selected per persona. Ghostship provisions no KiroCrew apps; operators who install apps must trust their local owner-token capability.
   - id: kiro-cli
@@ -23,7 +23,7 @@ components:
     source: {type: derived, parent: kirocrew-image}
     version_policy: Inherited from the pinned KiroCrew image; verify the installed label and migration schema at each image upgrade.
     compatibility: {status: unknown, evidence: TRN-396}
-    review: {owner: Ghostship maintainers, last_reviewed: 2026-12-06, outcome: v0-14-3-cli-schema-and-auth-injection-verified-corsair-runtime-pending, next_review: 2027-01-05, evidence: TRN-396}
+    review: {owner: Ghostship maintainers, last_reviewed: 2026-12-06, outcome: v0-14-3-cli-schema-and-auth-injection-verified-local-runtime-pending, next_review: 2027-01-05, evidence: TRN-396}
     notes: KiroCrew v0.14.3 image labels on amd64 and arm64 report Kiro CLI 2.37.1. Both initialized databases match the existing seed (migrations 0-10, eight tables, two indexes). Auth-injection unit checks pass; fresh authenticated crew dispatch remains pending.
   - id: codex-acp
     name: Codex ACP adapter
@@ -32,7 +32,7 @@ components:
     source: {type: npm, package: '@agentclientprotocol/codex-acp'}
     version_policy: Exact npm pin; upgrade with its bundled Codex CLI.
     compatibility: {status: unknown, evidence: 'Codex ACP 2.13.0 passed an authenticated Corsair task with five tool calls. Full model catalogue coverage remains unverified.'}
-    review: {owner: Ghostship maintainers, last_reviewed: 2026-12-04, outcome: 2.13.0-corsair-smoke-passed, next_review: 2027-01-03, evidence: openspec/changes/archive/2026-12-04-trn-388-codex-scratch-sandbox/design.md}
+    review: {owner: Ghostship maintainers, last_reviewed: 2026-12-04, outcome: 2.13.0-local-smoke-passed, next_review: 2027-01-03, evidence: openspec/changes/archive/2026-12-04-trn-388-codex-scratch-sandbox/design.md}
   - id: codex-cli
     name: Codex CLI supplied by Codex ACP
     category: derived component

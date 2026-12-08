@@ -42,7 +42,7 @@
 - [x] 7.3 Both routes respect `GA_API_KEY` auth and `GA_DASHBOARD_PORT_ENABLED`
 - [x] 7.4 Unit tests for both endpoints
 
-## 8. ohnomer/servers firewall ✓
+## 8. <deploy-repo> firewall ✓
 
 - [x] 8.1 `ufw allow 64058:64107/tcp` in `my-servers/install.sh`
 

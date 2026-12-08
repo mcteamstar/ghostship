@@ -2,7 +2,7 @@
 
 ## Context
 
-See Wraith investigation report (carrier task `b87079e565bc33d2`, evac'd to `/tmp/trn-230-report.md`).
+See Wraith investigation report (evac'd to a local report).
 
 Three functions involved:
 - `lifecycle.py:_crew_api_with_recovery` — routes 400 to stale-cookie recovery indiscriminately

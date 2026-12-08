@@ -111,7 +111,7 @@ change + redeploy.
 2. **CHANGELOG diff** — document findings in `research/trn-188-kirocrew-080-changelog.md`
 3. **Container validation** — build from 0.8.0 base, run tasks 2.1–2.4 checks
 4. **Config bump** — tasks 3.1–3.5 (mostly complete); apply any migration count corrections
-5. **Academy deploy** — update `terran/hyperv/academy/ghostship.conf`, run `./deploy.sh academy`
+5. **Academy deploy** — update `<deploy-host>/hyperv/academy/ghostship.conf`, run `./deploy.sh academy`
 6. **Full validation on academy** — enrollment, attestation, dispatch, dashboard UI, unit tests
 7. **Release** — commit version bump, tag `v0.6.0`, update TRN-185/186/187 in Plane
 

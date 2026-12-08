@@ -2,7 +2,7 @@
 
 ## Why
 
-`portal.tls_mode: "tailscale"` is a supported ghostship config option that generates Caddy's `get_certificate: via: tailscale` config. However, the ga-portal compose block (`compose.py`) does not mount the host Tailscale daemon socket into the container. Without the socket, Caddy cannot call the Tailscale daemon to request or renew certificates. The portal starts, waits for HTTPS, and the health check times out. This was confirmed when attempting to enable carrier MCP HTTPS for kiro v3 (PRO-37).
+`portal.tls_mode: "tailscale"` is a supported ghostship config option that generates Caddy's `get_certificate: via: tailscale` config. However, the ga-portal compose block (`compose.py`) does not mount the host Tailscale daemon socket into the container. Without the socket, Caddy cannot call the Tailscale daemon to request or renew certificates. The portal starts, waits for HTTPS, and the health check times out. This was confirmed when attempting to enable carrier MCP HTTPS.
 
 ## What Changes
 

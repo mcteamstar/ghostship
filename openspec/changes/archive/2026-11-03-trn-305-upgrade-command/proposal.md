@@ -4,7 +4,7 @@
 
 `ghostship upgrade` currently rebuilds images from whatever is checked out locally. Users who haven't run `git pull` silently rebuild stale code. `upgrade` should mean "get to the latest release" — fetch, show the version diff, confirm, checkout, install.
 
-For dev checkouts (HEAD not on a release tag), skip the pull entirely — just rebuild. This means `upgrade` is tag-to-tag only and never interferes with active development or the adjutant submodule pin.
+For dev checkouts (HEAD not on a release tag), skip the pull entirely — just rebuild. This means `upgrade` is tag-to-tag only and never interferes with active development or the deploy repo submodule pin.
 
 ## What Changes
 

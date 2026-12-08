@@ -40,7 +40,7 @@ Key constraints:
 ### D2a: install.sh shim at root; start.sh and uninstall.sh move
 **Decision:** `start.sh` and `uninstall.sh` move to `scripts/` with no root presence. `install.sh` stays at the root as a one-line shim (`exec "$(dirname "$0")/scripts/install.sh" "$@"`) — the real implementation moves to `scripts/install.sh`.
 
-**Rationale:** `install.sh` at the root has deep reach — external docs, README, tutorials, the ghostship-admin skill, operator muscle memory. Breaking that unnecessarily creates friction for no benefit. `start.sh` and `uninstall.sh` are lower-traffic and less externally referenced. The deploy path in `ohnomer/servers` already calls `bash "$GHOSTSHIP_DIR/install.sh"` — updating it to `"$GHOSTSHIP_DIR/ghostship" install` is the right migration, and the shim means it continues to work even if that change lags.
+**Rationale:** `install.sh` at the root has deep reach — external docs, README, tutorials, the ghostship-admin skill, operator muscle memory. Breaking that unnecessarily creates friction for no benefit. `start.sh` and `uninstall.sh` are lower-traffic and less externally referenced. The deploy path in `<deploy-repo>` already calls `bash "$GHOSTSHIP_DIR/install.sh"` — updating it to `"$GHOSTSHIP_DIR/ghostship" install` is the right migration, and the shim means it continues to work even if that change lags.
 
 ### D3: ghostship stop uses podman directly
 **Decision:** `ghostship stop` invokes `podman stop ga-transport` (using the same Podman command resolution logic as `start.sh` — honouring `GA_MACHINE_NAME` / podman-machine on macOS).

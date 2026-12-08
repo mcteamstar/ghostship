@@ -44,4 +44,4 @@ the Ghostship feature surface.
 - `config/ghostship.conf.example` — `KC_BASE_IMAGE`
 - `crews/_base/container_scripts/seed_kiro_db.py` — migration count
 - `tests/unit/test_config_from_env.py` — version assertion
-- `terran/hyperv/academy/ghostship.conf` — `KC_BASE_IMAGE`
+- `<deploy-host>/hyperv/academy/ghostship.conf` — `KC_BASE_IMAGE`

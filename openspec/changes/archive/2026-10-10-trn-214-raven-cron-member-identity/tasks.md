@@ -83,5 +83,5 @@ container. Revised approach: mint internal cookie from inside the container.
 - [ ] 7.3 Ghost dispatched into member slot spawns child Ghost via cookie → success
 - [ ] 7.4 Captain SDD order: Raven dispatches Ghost successfully
 - [ ] 7.5 Commit and push on `release/0.6.0`
-- [ ] 7.6 Bump adjutant submodule, deploy to starport
+- [ ] 7.6 Bump deploy repo submodule, deploy to starport
 - [ ] 7.7 Smoke test: specky SDD order → Raven → Ghost spawned, implementation runs

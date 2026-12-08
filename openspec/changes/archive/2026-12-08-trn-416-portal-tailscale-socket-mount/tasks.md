@@ -10,8 +10,8 @@
 
 ## 3. Test on starport
 
-- [x] 3.1 Set `portal.tls_mode: "tailscale"` in adjutant's `hyperv/starport/ghostship.yaml`, deploy starport (`./deploy.sh starport`), and confirm: (a) ga-portal starts and passes health check, (b) `curl -v https://starport.penguin-piano.ts.net/mcp` returns 401 with a valid Let's Encrypt cert, (c) kiro v3 carrier tools load in the resource catalogue.
+- [x] 3.1 Set `portal.tls_mode: "tailscale"` in the deploy repo's `hyperv/starport/ghostship.yaml`, deploy starport (`./deploy.sh starport`), and confirm: (a) ga-portal starts and passes health check, (b) `curl -v https://starport.your-tailnet.ts.net/mcp` returns 401 with a valid Let's Encrypt cert, (c) kiro v3 carrier tools load in the resource catalogue.
 
 ## Workflow follow-up
 
-- Once merged, update adjutant `hyperv/starport/ghostship.yaml` to `tls_mode: "tailscale"` and deploy to complete PRO-37.
+- Once merged, update the deploy repo `hyperv/starport/ghostship.yaml` to `tls_mode: "tailscale"` and deploy to complete the prerequisite enablement task.
