@@ -54,12 +54,17 @@ class ComposeConfig:
     # Transport env vars
     ga_max_crews: str = "100"
     ga_max_active_crews: str = "3"
+    ga_crew_cpu_millicores: str = ""
+    ga_crew_memory_mb: str = ""
+    ga_crew_pids: str = ""
     ga_idle_timeout_secs: str = "300"
     ga_subagent_timeout_secs: str = "3600"
     ga_batch_max_tasks: str = "20"
     ga_pickup_max_poll_secs: str = "30"
     ga_crew_agent: str = "kiro"
     anthropic_base_url: str = ""
+    ga_codex_profiles: str = ""
+    ga_claude_profiles: str = ""
     openai_base_url: str = ""
     kiro_identity_provider: str = ""
     kiro_region: str = ""
@@ -95,6 +100,8 @@ class ComposeConfig:
     ga_dashboard_port_range_size: str = "64"
     ga_portal_tls_mode: str = "off"
     ga_portal_domain: str = ""
+    ga_portal_certfile: str = ""   # non-empty when tls_mode == "file": host cert path
+    ga_portal_keyfile: str = ""    # non-empty when tls_mode == "file": host key path
     ga_portal_session_ttl_secs: str = "86400"
     ga_api_key_disabled: str = ""
     ga_require_secret_on_external_bind: str = "false"
@@ -175,12 +182,17 @@ def generate_compose(config: ComposeConfig) -> str:
         "GA_HOST_URL": config.ga_host_url,
         "GA_MAX_CREWS": config.ga_max_crews,
         "GA_MAX_ACTIVE_CREWS": config.ga_max_active_crews,
+        "GA_CREW_CPU_MILLICORES": config.ga_crew_cpu_millicores,
+        "GA_CREW_MEMORY_MB": config.ga_crew_memory_mb,
+        "GA_CREW_PIDS": config.ga_crew_pids,
         "GA_IDLE_TIMEOUT_SECS": config.ga_idle_timeout_secs,
         "GA_SUBAGENT_TIMEOUT_SECS": config.ga_subagent_timeout_secs,
         "GA_BATCH_MAX_TASKS": config.ga_batch_max_tasks,
         "GA_PICKUP_MAX_POLL_SECS": config.ga_pickup_max_poll_secs,
         "GA_CREW_AGENT": config.ga_crew_agent,
         "ANTHROPIC_BASE_URL": config.anthropic_base_url,
+        "GA_CODEX_PROFILES": config.ga_codex_profiles,
+        "GA_CLAUDE_PROFILES": config.ga_claude_profiles,
         "OPENAI_BASE_URL": config.openai_base_url,
         "KIRO_IDENTITY_PROVIDER": config.kiro_identity_provider,
         "KIRO_REGION": config.kiro_region,
@@ -291,6 +303,13 @@ def generate_compose(config: ComposeConfig) -> str:
                     f"{config.data_dir}/caddy/initial-config.json:/config/initial-config.json:ro",
                     f"{resource('portal-data')}:/data",
                     f"{resource('portal-admin')}:/run/ga-portal-admin:rw",
+                    *(["/var/run/tailscale/tailscaled.sock:/var/run/tailscale/tailscaled.sock"]
+                      if config.ga_portal_tls_mode == "tailscale" else []),
+                    *(
+                        [f"{str(Path(config.ga_portal_certfile).parent)}:/run/certs:ro"]
+                        if config.ga_portal_tls_mode == "file" and config.ga_portal_certfile
+                        else []
+                    ),
                 ],
                 "command": [
                     "caddy",
@@ -363,12 +382,17 @@ def _config_from_env() -> ComposeConfig:
         ga_host_url=ga_host_url,
         ga_max_crews=env.get("GA_MAX_CREWS", "100"),
         ga_max_active_crews=env.get("GA_MAX_ACTIVE_CREWS", "3"),
+        ga_crew_cpu_millicores=env.get("GA_CREW_CPU_MILLICORES", ""),
+        ga_crew_memory_mb=env.get("GA_CREW_MEMORY_MB", ""),
+        ga_crew_pids=env.get("GA_CREW_PIDS", ""),
         ga_idle_timeout_secs=env.get("GA_IDLE_TIMEOUT_SECS", "300"),
         ga_subagent_timeout_secs=env.get("GA_SUBAGENT_TIMEOUT_SECS", "3600"),
         ga_batch_max_tasks=env.get("GA_BATCH_MAX_TASKS", "20"),
         ga_pickup_max_poll_secs=env.get("GA_PICKUP_MAX_POLL_SECS", "30"),
         ga_crew_agent=env.get("GA_CREW_AGENT", "kiro"),
         anthropic_base_url=env.get("ANTHROPIC_BASE_URL", ""),
+        ga_codex_profiles=env.get("GA_CODEX_PROFILES", ""),
+        ga_claude_profiles=env.get("GA_CLAUDE_PROFILES", ""),
         openai_base_url=env.get("OPENAI_BASE_URL", ""),
         kiro_identity_provider=env.get("KIRO_IDENTITY_PROVIDER", ""),
         kiro_region=env.get("KIRO_REGION", ""),

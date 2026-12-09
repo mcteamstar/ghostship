@@ -6,6 +6,7 @@ one-shot requests but must not recursively enter request_with_recovery.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import logging
 import re
 import threading
@@ -17,11 +18,16 @@ from typing import Any
 import httpx2 as httpx
 
 try:
+    from pickup_budget import PickupTimeout, bounded_timeout
+except ModuleNotFoundError:
+    from .pickup_budget import PickupTimeout, bounded_timeout
+
+try:
     from constants import CREW_GATEWAY_PORT
-    from crew import Crew
+    from crew import Crew, member_parent_session
 except ModuleNotFoundError:
     from .constants import CREW_GATEWAY_PORT
-    from .crew import Crew
+    from .crew import Crew, member_parent_session
 
 logger = logging.getLogger(__name__)
 
@@ -188,11 +194,15 @@ class CrewGatewayClient:
         refresh_cookie: Callable[[Crew | dict, str], bool],
         restore_crew: Callable[[Crew | dict, str], Crew | dict | object],
         removed_crew: object,
+        current_crew: Callable[[str], dict] | None = None,
+        member_lifecycle_lock: Callable | None = None,
     ) -> None:
         self._http = http
         self._refresh_cookie = refresh_cookie
         self._restore_crew = restore_crew
         self._removed_crew = removed_crew
+        self._current_crew = current_crew
+        self._member_lifecycle_lock = member_lifecycle_lock
         self._recovery_locks: dict[str, threading.Lock] = {}
         self._recovery_locks_lock = threading.Lock()
 
@@ -203,6 +213,20 @@ class CrewGatewayClient:
     def forget_crew(self, crew_id: str) -> None:
         with self._recovery_locks_lock:
             self._recovery_locks.pop(crew_id, None)
+
+    @contextmanager
+    def _request_lock(self, crew_id: str):
+        lock = self.recovery_lock(crew_id)
+        waited = not lock.acquire(blocking=False)
+        if waited:
+            timeout = bounded_timeout()
+            acquired = lock.acquire() if timeout is None else lock.acquire(timeout=timeout)
+            if not acquired:
+                raise PickupTimeout()
+        try:
+            yield waited
+        finally:
+            lock.release()
 
     def request(self, crew: dict, method: str, path: str, **kw: Any) -> Any:
         url = _crew_url(crew)
@@ -217,6 +241,9 @@ class CrewGatewayClient:
                         f"TRN-220: {h} must not be sent on the transport cookie path"
                     )
             headers.update(caller_headers)
+        timeout = bounded_timeout(kw.get("timeout"))
+        if timeout is not None:
+            kw["timeout"] = timeout
         r = self._http.request(
             method, f"{url}{path}",
             headers=headers,
@@ -232,7 +259,7 @@ class CrewGatewayClient:
         response, False on non-2xx, connection refused, timeout, or any error.
         """
         try:
-            r = self._http.get(f"{crew_url}/", timeout=5.0)
+            r = self._http.get(f"{crew_url}/", timeout=bounded_timeout(5.0))
             return 200 <= r.status_code < 300
         except (httpx.ConnectError, httpx.ConnectTimeout, ConnectionError, OSError):
             return False
@@ -258,6 +285,8 @@ class CrewGatewayClient:
                     f"crew gateway write acceptance is unknown.{detail}"
                 ) from None
             raise
+        except PickupTimeout:
+            raise
         except _REQUEST_OR_DECODE_ERRORS:
             if method not in _READ_METHODS:
                 raise GatewayAcceptanceUnknown(
@@ -273,6 +302,23 @@ class CrewGatewayClient:
                 )
         return response
 
+    def _admit_member_spawn(self, crew_id: str, *, json: dict, **kw: Any) -> Any:
+        """Resolve the parent and admit the spawn against the same gateway context."""
+        with self._member_lifecycle_lock(crew_id):
+            try:
+                current = self._current_crew(crew_id)
+            except KeyError:
+                raise CrewUnresponsiveError(f"Crew {crew_id} was removed before member dispatch") from None
+            role = json["agent"]
+            binding = (current.get("member_bindings") or {}).get(role)
+            if not binding or current.get("status") in ("cleanup_pending", "cleanup_failed"):
+                raise CrewUnresponsiveError(
+                    f"Crew {crew_id}: member thread for {role} is not verified. Retry after recovery."
+                )
+            body = {**json, "backend": _spawn_backend(current),
+                    "parent_session": member_parent_session(binding["slot_key"])}
+            return self._attempt(current, "POST", "/api/spawn", json=body, **kw)
+
     def request_with_recovery(
         self, crew: dict, crew_id: str, method: str, path: str, **kw: Any,
     ) -> Any:
@@ -285,28 +331,59 @@ class CrewGatewayClient:
         if method == "POST" and path == "/api/spawn":
             kw["json"] = {**kw["json"], "backend": _spawn_backend(crew)}
 
-        with self.recovery_lock(crew_id):
+        member_spawn = (
+            self._member_lifecycle_lock is not None and self._current_crew is not None
+            and method == "POST" and path == "/api/spawn" and bool(kw["json"].get("parent_session"))
+        )
+
+        def attempt():
+            if member_spawn:
+                return self._admit_member_spawn(crew_id, **kw)
+            return self._attempt(crew, method, path, **kw)
+
+        with self._request_lock(crew_id) as waited:
+            if waited and method in _READ_METHODS and self._current_crew is not None:
+                try:
+                    crew = self._current_crew(crew_id)
+                except KeyError:
+                    raise CrewUnresponsiveError(f"crew {crew_id} was removed while waiting for gateway recovery") from None
             try:
-                return self._attempt(crew, method, path, **kw)
+                return attempt()
             except httpx.HTTPStatusError as exc:
                 if classify_gateway_refusal(exc) is GatewayRefusal.STALE_CREDENTIAL:
                     try:
+                        if member_spawn:
+                            crew = self._current_crew(crew_id)
                         if not self._refresh_cookie(crew, crew_id):
                             crew = self._restore(crew, crew_id)
-                    except RuntimeError:
+                    except (KeyError, RuntimeError):
                         raise _unresponsive_error(crew_id, "credential recovery failed", crew, exc) from None
                 elif method != "GET" or exc.response.status_code != 503:
                     raise
                 else:
-                    time.sleep(1)
+                    time.sleep(bounded_timeout(1))
+            except PickupTimeout:
+                raise
             except _NETWORK_ERRORS as exc:
                 try:
                     if not self.probe(_crew_url(crew)):
                         crew = self._restore(crew, crew_id)
+                except PickupTimeout:
+                    raise
                 except _NETWORK_OR_RESTORE_ERRORS:
                     raise _unresponsive_error(crew_id, "gateway restoration failed", crew, exc) from None
 
+            if not member_spawn and method == "POST" and path == "/api/spawn" and kw["json"].get("parent_session"):
+                bindings = crew.member_bindings if isinstance(crew, Crew) else crew.get("member_bindings")
+                if bindings is not None:
+                    role = kw["json"].get("agent")
+                    slot_key = bindings.get(role, {}).get("slot_key")
+                    if not slot_key:
+                        raise CrewUnresponsiveError(f"crew {crew_id}: member thread for {role} could not be verified after recovery")
+                    kw["json"] = {**kw["json"], "parent_session": member_parent_session(slot_key)}
             try:
-                return self._attempt(crew, method, path, **kw)
+                return attempt()
+            except PickupTimeout:
+                raise
             except _NETWORK_ERRORS as exc:
                 raise _unresponsive_error(crew_id, "gateway call failed after recovery", crew, exc) from None

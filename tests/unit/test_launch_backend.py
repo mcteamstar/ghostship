@@ -345,3 +345,76 @@ class TestProfileLaunch(_LaunchHarness):
         self.assertEqual(listed["default-crew"], "default")
         self.assertEqual(listed["corp-crew"], "corp")
         self.assertEqual(listed["legacy-crew"], "default")  # legacy entry defaults to "default"
+
+
+class TestLaunchInferenceProfiles(_LaunchHarness):
+    ENABLED = "claude,codex"
+
+    def test_backend_profiles_use_their_own_route_and_key(self):
+        local = {"base_url": "http://supply.example", "model": {"default": "qwen4"}}
+        hosted = {"base_url": None}
+        config = Config(
+            ga_claude_profiles={"local": local, "default": hosted},
+            ga_codex_profiles={"local": local, "default": hosted},
+        )
+        with patch.object(self.tools, "cfg", config):
+            for backend, env_prefix in (("claude", "ANTHROPIC"), ("codex", "OPENAI")):
+                self.store.put(backend, "api-key", f"{backend}-local", profile="local")
+                self.store.put(backend, "api-key", f"{backend}-hosted")
+                for profile, suffix in (("local", "local"), (None, "hosted")):
+                    with self.subTest(backend=backend, profile=profile):
+                        result = self.tools.launch(
+                            f"{backend}-{suffix}", backend=backend,
+                            profile=profile, dashboard=False,
+                        )
+                        self.assertNotIn("error", result)
+                        env = self.podman.created_envs[-1]
+                        self.assertEqual(env[f"{env_prefix}_API_KEY"], f"{backend}-{suffix}")
+                        route = self.finish_calls[-1]["inference_route"]
+                        if profile:
+                            self.assertEqual(env[f"{env_prefix}_BASE_URL"], "http://supply.example")
+                            self.assertEqual(route.model_default, "qwen4")
+                        else:
+                            self.assertNotIn(f"{env_prefix}_BASE_URL", env)
+                            self.assertIsNone(route.model_default)
+
+
+    def test_credential_stored_base_url_recorded_in_inference_route(self):
+        """Credential-stored base_url must appear in the recorded inference_route.
+
+        Regression: TRN-415 added credential.base_url to resolve_route but the
+        launch call site in tools.py forgot to pass credential=, so the route
+        was recorded with base_url="" and dispatch was blocked by check_route.
+        """
+        config = Config(
+            ga_codex_profiles={"supply": {"model": {"default": "qwen4"}}},
+        )
+        with patch.object(self.tools, "cfg", config):
+            self.store.put("codex", "api-key", "sk-test", profile="supply",
+                           base_url="http://supply.example/v1")
+            result = self.tools.launch(
+                "codex-cred-url", backend="codex", profile="supply", dashboard=False,
+            )
+            self.assertNotIn("error", result, result)
+            route = self.finish_calls[-1]["inference_route"]
+            self.assertEqual(route.base_url, "http://supply.example/v1",
+                             "Credential base_url must be recorded in inference_route at launch")
+            env = self.podman.created_envs[-1]
+            self.assertEqual(env["OPENAI_BASE_URL"], "http://supply.example/v1")
+
+
+class TestLaunchHostCapabilities(_LaunchHarness):
+    def test_unavailable_controllers_abort_and_roll_back(self):
+        from unittest.mock import Mock
+
+        self.store.put("claude", "setup-token", "fixture-credential")
+        self.podman.system_info = Mock(return_value={
+            "host": {"cgroupVersion": "v2", "cgroupControllers": ["cpu", "memory"]},
+            "store": {"graphRootAllocated": 10, "graphRootUsed": 4},
+        })
+        with patch.object(self.tools, "cfg", Config(ga_crew_pids=32)):
+            result = self.launch(backend="claude")
+        self.assertIn("unavailable pids", result["error"])
+        self.assertEqual(result["podman_disk_available_bytes"], 6)
+        self.assertEqual(self.podman.created_envs, [])
+        self.assertNotIn("crew-a", self.crews)

@@ -40,6 +40,8 @@ This module is intentionally dependency-light: only PyYAML and the stdlib.
 from __future__ import annotations
 
 import argparse
+import json
+from urllib.parse import urlsplit
 import ipaddress
 import os
 import re
@@ -92,6 +94,9 @@ DEFAULTS: dict[str, str] = {
     # ── crew lifecycle ──
     "GA_MAX_CREWS": "100",
     "GA_MAX_ACTIVE_CREWS": "3",
+    "GA_CREW_CPU_MILLICORES": "",
+    "GA_CREW_MEMORY_MB": "",
+    "GA_CREW_PIDS": "",
     "GA_IDLE_TIMEOUT_SECS": "300",
     "GA_SUBAGENT_TIMEOUT_SECS": "3600",
     "GA_BATCH_MAX_TASKS": "20",
@@ -119,6 +124,8 @@ DEFAULTS: dict[str, str] = {
     "KIRO_IDENTITY_PROVIDER": "",
     "KIRO_REGION": "",
     "ANTHROPIC_BASE_URL": "",
+    "GA_CLAUDE_PROFILES": {},
+    "GA_CODEX_PROFILES": {},
     "OPENAI_BASE_URL": "",
     # ── per-backend model control (TRN-257) ──
     "KC_MODEL_KIRO_OVERRIDE": "",
@@ -140,6 +147,8 @@ DEFAULTS: dict[str, str] = {
     # ── portal / caddy ──
     "GA_PORTAL_TLS_MODE": "off",
     "GA_PORTAL_DOMAIN": "",
+    "GA_PORTAL_CERTFILE": "",
+    "GA_PORTAL_KEYFILE": "",
     "GA_PORTAL_SESSION_TTL_SECS": "86400",
     # ── dashboard port allocation ──
     "GA_DASHBOARD_PORT_RANGE_START": "64058",
@@ -182,6 +191,9 @@ _KEY_MAP: dict[tuple[str, ...], str] = {
     # crew
     ("crew", "max_crews"): "GA_MAX_CREWS",
     ("crew", "max_active"): "GA_MAX_ACTIVE_CREWS",
+    ("crew", "limits", "cpu_millicores"): "GA_CREW_CPU_MILLICORES",
+    ("crew", "limits", "memory_mb"): "GA_CREW_MEMORY_MB",
+    ("crew", "limits", "pids"): "GA_CREW_PIDS",
     ("crew", "idle_timeout_secs"): "GA_IDLE_TIMEOUT_SECS",
     ("crew", "subagent_timeout_secs"): "GA_SUBAGENT_TIMEOUT_SECS",
     ("crew", "batch_max_tasks"): "GA_BATCH_MAX_TASKS",
@@ -208,6 +220,8 @@ _KEY_MAP: dict[tuple[str, ...], str] = {
     ("backends", "default"): "GA_CREW_AGENT",
     ("backends", "kiro", "identity_center", "url"): "KIRO_IDENTITY_PROVIDER",
     ("backends", "kiro", "identity_center", "region"): "KIRO_REGION",
+    ("backends", "claude", "profiles"): "GA_CLAUDE_PROFILES",
+    ("backends", "codex", "profiles"): "GA_CODEX_PROFILES",
     ("backends", "claude", "base_url"): "ANTHROPIC_BASE_URL",
     ("backends", "codex", "base_url"): "OPENAI_BASE_URL",
     # per-backend model control (TRN-257)
@@ -220,6 +234,8 @@ _KEY_MAP: dict[tuple[str, ...], str] = {
     # portal
     ("portal", "tls_mode"): "GA_PORTAL_TLS_MODE",
     ("portal", "domain"): "GA_PORTAL_DOMAIN",
+    ("portal", "certfile"): "GA_PORTAL_CERTFILE",
+    ("portal", "keyfile"): "GA_PORTAL_KEYFILE",
     ("portal", "session_ttl_secs"): "GA_PORTAL_SESSION_TTL_SECS",
     ("portal", "dashboard", "port_range", "start"): "GA_DASHBOARD_PORT_RANGE_START",
     ("portal", "dashboard", "port_range", "size"): "GA_DASHBOARD_PORT_RANGE_SIZE",
@@ -532,6 +548,30 @@ def _normalise_scalar(value: Any) -> str:
     return str(value)
 
 
+def _profile_config_json(value: Any, path: str) -> str:
+    if not isinstance(value, dict):
+        raise ValueError(f"{path} must be a mapping")
+    for name, route in value.items():
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])?", name):
+            raise ValueError(f"{path} contains an invalid profile name")
+        label = f"{path}.{name}"
+        if not isinstance(route, dict) or route.keys() - {"base_url", "model"}:
+            raise ValueError(f"{label} accepts only base_url and model")
+        url = route.get("base_url")
+        if url is not None:
+            parsed = urlsplit(url) if isinstance(url, str) else None
+            if (not parsed or parsed.scheme not in ("http", "https")
+                    or not parsed.hostname or parsed.username is not None
+                    or parsed.query or parsed.fragment or any(c.isspace() for c in url)):
+                raise ValueError(f"{label}.base_url must be an HTTP(S) URL without credentials, query or fragment")
+        model = route.get("model", {})
+        if not isinstance(model, dict) or model.keys() - {"default"}:
+            raise ValueError(f"{label}.model accepts only default")
+        if "default" in model and (not isinstance(model["default"], str) or not model["default"].strip()):
+            raise ValueError(f"{label}.model.default must be a nonempty string")
+    return json.dumps(value, sort_keys=True)
+
+
 def flatten_to_env(merged: dict[str, Any]) -> dict[str, str]:
     """Flatten a merged config tree into ``{ENV_VAR: value}``.
 
@@ -548,8 +588,16 @@ def flatten_to_env(merged: dict[str, Any]) -> dict[str, str]:
         if path == ("backends", "default"):
             env[var] = _normalise_backends_default(value, merged)
             continue
+        if path[:2] == ("crew", "limits") and value not in ("", None):
+            if type(value) is not int or value <= 0:
+                raise ValueError(f"{'.'.join(path)} must be a positive integer")
+            if path[-1] == "cpu_millicores" and value < 10:
+                raise ValueError("crew.limits.cpu_millicores must be at least 10")
         if path == _API_KEY_PATH:
             continue  # three-state; handled by _api_key_env below
+        if var in ("GA_CLAUDE_PROFILES", "GA_CODEX_PROFILES"):
+            env[var] = _profile_config_json(value, ".".join(path))
+            continue
         env[var] = _normalise_scalar(value)
     env.update(_api_key_env(_lookup_path(merged, _API_KEY_PATH)))
     env.update(_require_api_key_env(_lookup_path(merged, _REQUIRE_API_KEY_PATH)))

@@ -40,6 +40,11 @@ try:
 except ModuleNotFoundError:
     from transport.podman import _get_podman  # local dev
 
+try:
+    from .inference_routes import check_route
+except ImportError:  # container entry point
+    from inference_routes import check_route
+
 logger = logging.getLogger(__name__)
 
 REFRESHED = "refreshed"
@@ -215,6 +220,14 @@ def _refresh_locked(crew_id: str, crew: dict) -> dict:
         )
 
     method = credential.get("method")
+    if backend in ("claude", "codex"):
+        try:
+            check_route(_login.cfg, _get_podman(), crew, method, credential=credential)
+        except ValueError as exc:
+            return outcome(RECREATE_REQUIRED, str(exc))
+        except Exception as exc:
+            _log_failure(crew_id, "inference route comparison", exc)
+            return outcome(REFRESH_FAILED, "Could not read the crew inference route.")
     launcher = _launcher()
     static = launcher.is_static_credential(backend, method)
     if not static and (backend, method) not in _FLOW_METHODS:

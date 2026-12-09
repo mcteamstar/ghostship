@@ -178,10 +178,25 @@ class TestCaddyPortalRegisterCrew(unittest.TestCase):
         mock_put.assert_called_once()
 
     # 4.4
-    def test_put_409_idempotent(self):
+    def test_put_409_requires_matching_route(self):
         portal = self._make_portal()
-        mock_put = self._call_register(portal, status=409)
-        mock_put.assert_called_once()
+        with (
+            patch("transport.caddy._caddy_admin_client.put") as put,
+            patch("transport.caddy._caddy_admin_client.get") as get,
+            patch("transport.caddy.time.sleep"),
+        ):
+            put.return_value.status_code = 409
+            put.return_value.text = ""
+            get.return_value.status_code = 200
+            get.return_value.json.side_effect = lambda: put.call_args.kwargs["json"]
+            self.assertTrue(portal.register_crew("abc", 8765))
+            put.assert_called_once()
+
+            put.reset_mock()
+            get.return_value.json.side_effect = None
+            get.return_value.json.return_value = {"@id": "crew-abc", "listen": [":8766"]}
+            self.assertFalse(portal.register_crew("abc", 8765))
+            self.assertEqual(put.call_count, 3)
 
     # 4.5
     def test_listen_port_in_body(self):

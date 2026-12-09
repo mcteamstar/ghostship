@@ -545,3 +545,49 @@ When a remembered API key exists for the current origin, Radar SHALL show an acc
 #### Scenario: Logout request fails
 - **WHEN** the server cannot confirm logout
 - **THEN** Radar has already removed the saved key, reports that session revocation did not complete, and offers a retry instead of claiming the session was revoked
+
+### Requirement: Radar shows Podman free disk in the fleet summary
+
+Radar SHALL display Free disk alongside available memory in the fleet summary, using the fleet payload's Podman storage reading. It SHALL format byte values in readable units and display Unavailable when the field is null or absent.
+
+#### Scenario: Disk is nearly full
+- **WHEN** fleet status reports less than one GiB of available storage, including a measured zero
+- **THEN** Radar displays the measured value without rounding a positive reading down to zero
+
+#### Scenario: Older transport or missing measurement
+- **WHEN** the fleet response omits the disk field or supplies null
+- **THEN** Radar shows Free disk as Unavailable and the rest of the fleet remains usable
+
+### Requirement: Radar opens verified Bot threads
+
+The crew inspector SHALL show verified roles including unused Bots and offer a thread link when the crew has an active allocated dashboard and verified slug.
+
+#### Scenario: Unused Banshee is verified
+
+- **WHEN** an operator opens the Bots view of a running crew with a dashboard
+- **THEN** Banshee is visible and opens its standing thread
+
+#### Scenario: Crew state changes before navigation
+
+- **WHEN** the operator clicks a Bot link after its crew has stopped or its dashboard route has been removed or reassigned
+- **THEN** an existing route for the expected crew uses the normal Portal wake path
+- **AND** a removed or reassigned route never opens another crew through the stale link
+
+#### Scenario: Thread link is unavailable
+
+- **WHEN** a crew is sleeping, has no dashboard or a role has no verified slug
+- **THEN** Radar shows the reason and leaves the crew dashboard and other inspector actions intact
+
+### Requirement: Radar presents native review report state
+
+Radar SHALL distinguish an empty report list from unsupported or unavailable reads and SHALL direct the operator to the existing Bot dashboard to read a report.
+
+#### Scenario: Operator selects a supported report
+
+- **WHEN** the pilot Bot has published a report
+- **THEN** Radar shows report metadata and an authorized dashboard link, and mail remains available
+
+#### Scenario: Gateway lacks report support
+
+- **WHEN** the operator selects a Bot on an older gateway
+- **THEN** Radar indicates the feature is unavailable without hiding crew mail or the Bot thread

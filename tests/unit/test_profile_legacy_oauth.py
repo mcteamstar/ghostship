@@ -45,7 +45,7 @@ def test_failed_flat_migration_preserves_source_and_named_profile(tmp_path):
     store.put("codex", "api-key", "synthetic-named-key", profile="work")
     flat = tmp_path / "credentials" / "codex.json"
     flat.write_text('{"backend":"codex","method":"chatgpt","payload":"YWJj"}')
-    with patch("transport.credentials.os.replace", side_effect=OSError("synthetic failure")):
+    with patch("transport.credentials.os.link", side_effect=OSError("synthetic failure")):
         with pytest.raises(OSError):
             store.get("codex")
     assert flat.exists()
@@ -77,3 +77,21 @@ def test_legacy_archive_still_serves_default_with_no_envelopes(tmp_path):
     cred = store.get("claude")
     assert cred["method"] == "oauth"
     assert base64.b64decode(cred["payload"]) == b"synthetic-legacy"
+
+
+def test_login_published_during_flat_migration_wins(tmp_path):
+    import os
+
+    store = CredentialStore(tmp_path)
+    flat = tmp_path / "credentials" / "codex.json"
+    flat.parent.mkdir(parents=True)
+    flat.write_text('{"backend":"codex","method":"chatgpt","payload":"YWJj"}')
+    publish = os.link
+
+    def login_then_migrate(source, destination):
+        store.put("codex", "api-key", "new-login")
+        publish(source, destination)
+
+    with patch("transport.credentials.os.link", side_effect=login_then_migrate):
+        assert store.get("codex")["payload"] == b"new-login"
+    assert store.get("codex")["payload"] == b"new-login"

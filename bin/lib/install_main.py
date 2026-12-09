@@ -286,8 +286,8 @@ def main() -> None:
     _reject_retired(dict(os.environ))
 
     # ── TLS mode validation (before client-only exit so --client-only rejects bad TLS too) ──
-    if ga_portal_tls_mode and ga_portal_tls_mode not in ("off", "internal", "tailscale", "acme"):
-        _die(f"GA_PORTAL_TLS_MODE='{ga_portal_tls_mode}' is not one of: off, internal, tailscale, acme")
+    if ga_portal_tls_mode and ga_portal_tls_mode not in ("off", "internal", "tailscale", "file", "acme"):
+        _die(f"GA_PORTAL_TLS_MODE='{ga_portal_tls_mode}' is not one of: off, internal, tailscale, file, acme")
 
     # ── Client-only early exit ────────────────────────────────────────────────
     if client_only:
@@ -441,12 +441,17 @@ def main() -> None:
         ga_host_url=ga_host_url,
         ga_max_crews=_g("GA_MAX_CREWS", "100"),
         ga_max_active_crews=_g("GA_MAX_ACTIVE_CREWS", "3"),
+        ga_crew_cpu_millicores=_g("GA_CREW_CPU_MILLICORES", ""),
+        ga_crew_memory_mb=_g("GA_CREW_MEMORY_MB", ""),
+        ga_crew_pids=_g("GA_CREW_PIDS", ""),
         ga_idle_timeout_secs=_g("GA_IDLE_TIMEOUT_SECS", "300"),
         ga_subagent_timeout_secs=_g("GA_SUBAGENT_TIMEOUT_SECS", "3600"),
         ga_batch_max_tasks=_g("GA_BATCH_MAX_TASKS", "20"),
         ga_pickup_max_poll_secs=_g("GA_PICKUP_MAX_POLL_SECS", "30"),
         ga_crew_agent=ga_crew_agent,
         anthropic_base_url=_g("ANTHROPIC_BASE_URL"),
+        ga_codex_profiles=_g("GA_CODEX_PROFILES"),
+        ga_claude_profiles=_g("GA_CLAUDE_PROFILES"),
         openai_base_url=_g("OPENAI_BASE_URL"),
         kiro_identity_provider=_g("KIRO_IDENTITY_PROVIDER"),
         kiro_region=_g("KIRO_REGION"),
@@ -482,6 +487,8 @@ def main() -> None:
         ga_dashboard_port_range_size=dashboard_size,
         ga_portal_tls_mode=ga_portal_tls_mode,
         ga_portal_domain=_g("GA_PORTAL_DOMAIN"),
+        ga_portal_certfile=_g("GA_PORTAL_CERTFILE"),
+        ga_portal_keyfile=_g("GA_PORTAL_KEYFILE"),
         ga_portal_session_ttl_secs=_g("GA_PORTAL_SESSION_TTL_SECS", "86400"),
         ga_api_key_disabled=ga_api_key_disabled,
         ga_require_secret_on_external_bind=_g(
@@ -508,6 +515,8 @@ def main() -> None:
         port=port,
         tls_mode=ga_portal_tls_mode,
         acme_domain=_g("GA_PORTAL_DOMAIN"),
+        certfile=_g("GA_PORTAL_CERTFILE"),
+        keyfile=_g("GA_PORTAL_KEYFILE"),
         ga_api_key=ga_api_key,
         trusted_proxy_cidrs=_normalise_trusted_proxy_cidrs(
             _g("GA_TRUSTED_PROXY_CIDR")
@@ -537,7 +546,11 @@ def main() -> None:
 
     # ── Health check ──────────────────────────────────────────────────────────
     caddy_scheme = "https" if ga_portal_tls_mode != "off" else "http"
-    probe_url = _probe_base(host, port, caddy_scheme) + "/health"
+    # For tailscale TLS, the cert is issued for the domain — probe via FQDN,
+    # not 127.0.0.1 (which has a name mismatch and would fail TLS).
+    _ga_portal_domain = _g("GA_PORTAL_DOMAIN")
+    probe_host = _ga_portal_domain if ga_portal_tls_mode in ("tailscale", "file") and _ga_portal_domain else host
+    probe_url = _probe_base(probe_host, port, caddy_scheme) + "/health"
     _health_check(_podman_cmd, probe_url, max_wait=90, interval=3)
 
     # ── ga-net cleanup ────────────────────────────────────────────────────────
@@ -703,10 +716,10 @@ def _build_images(
     if result.returncode == 0:
         baked_agents = subprocess.run(
             [*podman_cmd, "inspect", "localhost/spec-ops:latest",
-             "--format", "{{ index .Labels \"org.ghostship.agent-toolchains\" }}"],
+             "--format", "{{ index .Labels \"org.ghostship.toolchains\" }}"],
             capture_output=True, text=True,
         ).stdout.strip()
-        if baked_agents and baked_agents != agent_toolchains:
+        if baked_agents != agent_toolchains:
             print(f"  Detected stale crew image (toolchains changed) -- forcing clean rebuild.")
             crew_build_flags = ["--no-cache"]
 

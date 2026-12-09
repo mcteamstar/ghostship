@@ -78,7 +78,7 @@ except ModuleNotFoundError:
 
 # ── lifecycle functions (resolved LAZILY via _lc() — see cycle note) ──────────
 # captain_engine needs _require_crew, _ensure_crew_running, _crew_api_with_recovery,
-# _to_crew and _write_dashboard_cookie from lifecycle. Importing lifecycle at
+# _to_crew and _prepare_internal_session from lifecycle. Importing lifecycle at
 # module-load time would reintroduce a load cycle: lifecycle imports monitors at
 # its tail (eager `_monitors._schedule_monitor`), and monitors now imports this
 # module at top level. If captain_engine is loaded via `import transport.monitors`
@@ -228,6 +228,11 @@ def _is_raven_restore_failure(error: object) -> bool:
     return False
 
 
+def _require_internal_session(crew_id: str, container: str) -> None:
+    if not _lc()._prepare_internal_session(container, crew_id):
+        raise RuntimeError(f"Crew {crew_id}: internal gateway session unavailable; Captain held.")
+
+
 def _dispatch_captain_checkin(
     crew,
     crew_id: str,
@@ -235,50 +240,19 @@ def _dispatch_captain_checkin(
     *,
     recovering: bool = False,
 ) -> str:
-    """Dispatch Raven into its member-raven slot for a Captain check-in.
-
-    Calls POST /api/spawn with keep=True and parent_session=dashboard:member-raven
-    so the session is attested and can make downstream spawns.  Returns the
-    new task_id.  Raises on failure — callers are responsible for error
-    handling.
-
-    Must be called after _enroll_crew_members has run (member-raven slot must
-    exist).  Verifies enrollment before dispatching; raises ValueError if
-    raven is not enrolled.
-    """
+    """Start a retained Captain check-in in Raven's verified member thread."""
     c = _lc()._to_crew(crew_id, crew)
-    enrolled: frozenset[str] = frozenset(c.enrolled_agents or [])
-    if "raven" not in enrolled:
-        # Fallback: read enrolled_agents from registry (crew may be a stale
-        # minimal copy from _require_crew before _ensure_crew_running enriched it)
-        try:
-            with registry:
-                crew_info = registry._reg.get("crews", {}).get(crew_id, {})
-                enrolled = frozenset(crew_info.get("enrolled_agents") or [])
-        except Exception:
-            pass
-    if "raven" not in enrolled:
-        raise ValueError(
-            f"Crew {crew_id}: raven is not enrolled — cannot dispatch Captain check-in. "
-            "Re-launch the crew to enroll members."
-        )
-    # Refresh .dashboard_cookie so Raven (and any sub-agents she spawns) can use
-    # cookie auth for all REST calls. Read internal_cookie from registry — it is
-    # loopback-bound and safe to use from inside the container. If absent (old
-    # registry row), skip silently — _refresh_cookie will populate it next cycle.
-    try:
-        with registry:
-            internal_cookie = registry._reg.get("crews", {}).get(crew_id, {}).get("internal_cookie", "")
-        if internal_cookie:
-            podman = _get_podman()
-            _lc()._write_dashboard_cookie(podman, c.container, internal_cookie)
-    except Exception as exc:
-        logger.warning("Captain dispatch: could not refresh .dashboard_cookie for crew %s: %s", crew_id, exc)
+    parent_key = _lc()._verify_member_route(
+        crew if isinstance(crew, dict) else c.to_dict(), crew_id, "raven"
+    )
+    if parent_key is None:
+        raise ValueError(f"Crew {crew_id}: raven is unavailable for Captain check-in.")
+    _require_internal_session(crew_id, c.container)
     spawn_body: dict[str, Any] = {
         "task": _CAPTAIN_CHECKIN_TASK,
         "agent": "raven",
         "keep": True,
-        "parent_session": "dashboard:member-raven",
+        "parent_session": parent_key,
     }
     if recovering:
         # Replace the introduction to stay within the gateway's task size limit.
@@ -455,17 +429,7 @@ def _checkin_under_order_lock(crew, crew_id: str, model: str | None) -> str | No
             crew, crew_id, captain_sched, current_task_id, effective_model
         )
 
-    # Refresh .dashboard_cookie so Raven's cookie auth stays current before continuing.
-    # Use internal_cookie (loopback-bound) — skip if absent, _refresh_cookie will populate.
-    try:
-        with registry:
-            internal_cookie = registry._reg.get("crews", {}).get(crew_id, {}).get("internal_cookie", "")
-        if internal_cookie:
-            podman = _get_podman()
-            _lc()._write_dashboard_cookie(podman, _lc()._to_crew(crew_id, crew).container, internal_cookie)
-    except Exception as exc:
-        logger.warning("Captain steer: could not refresh .dashboard_cookie for crew %s: %s", crew_id, exc)
-
+    _require_internal_session(crew_id, _lc()._to_crew(crew_id, crew).container)
     continue_body: dict[str, Any] = {"task": _CAPTAIN_CHECKIN_TASK}
     if effective_model:
         continue_body["model"] = effective_model

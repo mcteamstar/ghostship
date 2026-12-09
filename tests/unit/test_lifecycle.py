@@ -331,11 +331,10 @@ class _EnsureRunningBase(unittest.TestCase):
             patch.object(life, "_wait_gateway", return_value=True),
             patch.object(life, "_probe_gateway", return_value=True),
             patch.object(life, "_mint_cookie", return_value="test-cookie"),
-            patch.object(life, "_mint_internal_cookie", return_value="int-cookie"),
+            patch.object(life, "_prepare_internal_session", return_value=True),
             patch.object(life, "_patch_crew_config"),
             patch.object(life, "_deployed_agent_names", return_value=[]),
             patch.object(life, "_enroll_crew_members"),
-            patch.object(life, "_write_dashboard_cookie"),
             patch.object(life, "_reseed_crew_schedules"),
             patch.object(reg_mod, "_touch_crew"),
         ]
@@ -1071,11 +1070,10 @@ class TestCrossCrewStartAdmission(unittest.TestCase):
             patch.object(life, "_wait_gateway", return_value=True),
             patch.object(life, "_probe_gateway", return_value=True),
             patch.object(life, "_mint_cookie", side_effect=lambda _p, c, _u: f"cookie-{c}"),
-            patch.object(life, "_mint_internal_cookie", return_value=None),
+            patch.object(life, "_prepare_internal_session", return_value=False),
             patch.object(life, "_patch_crew_config"),
             patch.object(life, "_deployed_agent_names", return_value=[]),
             patch.object(life, "_enroll_crew_members"),
-            patch.object(life, "_write_dashboard_cookie"),
             patch.object(life, "_reseed_crew_schedules"),
             patch.object(reg_mod, "_touch_crew"),
         ]
@@ -1506,11 +1504,11 @@ class TestPatchFollowsCrewBackend(unittest.TestCase):
             p.start()
         self.addCleanup(lambda: [p.stop() for p in self._patchers])
 
-    def _config_overrides(self, backend):
+    def _config_overrides(self, backend, **kwargs):
         import base64
         import json
         rec = _ExecRecorder()
-        self.life._patch_crew_config(rec, "gs-crew-x", backend=backend)
+        self.life._patch_crew_config(rec, "gs-crew-x", backend=backend, **kwargs)
         return json.loads(base64.b64decode(rec.calls[-1][-1]))
 
     def _agent_overrides(self, backend):
@@ -1560,6 +1558,12 @@ class TestPatchFollowsCrewBackend(unittest.TestCase):
                         agent = self._agent_overrides(backend)
                     self.assertEqual(agent["model"], expected)
                     self.assertNotIn("default_model", agent)
+
+    def test_profile_model_is_the_gateway_fallback(self):
+        for backend in ("claude", "codex"):
+            with self.subTest(backend=backend):
+                agent = self._config_overrides(backend, model_default="qwen4")["agent"]
+                self.assertEqual(agent["model"], "qwen4")
 
     def test_patch_models_uses_crew_backend(self):
         rec = _ExecRecorder()
@@ -1747,8 +1751,7 @@ class TestRefreshCookieAtomic(unittest.TestCase):
         self._patchers = [
             patch.object(life, "_get_podman", return_value=self.podman),
             patch.object(life, "_mint_cookie", return_value=NEW_COOKIE),
-            patch.object(life, "_mint_internal_cookie", return_value=None),
-            patch.object(life, "_write_dashboard_cookie", return_value=False),
+            patch.object(life, "_prepare_internal_session", return_value=False),
         ]
         for p in self._patchers:
             p.start()
@@ -2098,11 +2101,10 @@ class TestReconcileRegistry(unittest.TestCase):
                     patch.object(self.life, "_probe_gateway", return_value=True),
                     patch.object(self.life, "_wait_gateway", return_value=True),
                     patch.object(self.life, "_mint_cookie", return_value="fresh-cookie"),
-                    patch.object(self.life, "_mint_internal_cookie", return_value=None),
+                    patch.object(self.life, "_prepare_internal_session", return_value=False),
                     patch.object(self.life, "_patch_crew_config"),
                     patch.object(self.life, "_deployed_agent_names", return_value=[]),
                     patch.object(self.life, "_enroll_crew_members"),
-                    patch.object(self.life, "_write_dashboard_cookie"),
                     patch.object(self.life, "_reseed_crew_schedules"),
                     patch.object(self.reg_mod, "_touch_crew"),
                 ):
@@ -2306,8 +2308,7 @@ class TestMintCookieAndRefreshCookie(unittest.TestCase):
                     internal_cookie=None,
                 )),
                 patch.object(_life, "_mint_cookie", return_value="NEW-COOKIE-XYZ"),
-                patch.object(_life, "_mint_internal_cookie", return_value=None),
-                patch.object(_life, "_write_dashboard_cookie"),
+                patch.object(_life, "_prepare_internal_session", return_value=False),
             ):
                 result = _refresh_cookie(crew_dict, crew_id)
 

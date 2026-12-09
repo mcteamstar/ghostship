@@ -24,7 +24,7 @@
 
 ## 4. Deploy and validate on academy
 
-- [ ] 4.1 Update `terran/hyperv/academy/ghostship.conf` `KC_BASE_IMAGE`
+- [ ] 4.1 Update `<deploy-host>/hyperv/academy/ghostship.conf` `KC_BASE_IMAGE`
 - [ ] 4.2 Deploy to academy (`./deploy.sh academy`)
 - [ ] 4.3 Run full validation: enrollment, attestation, dispatch, dashboard UI
 - [ ] 4.4 Run unit tests: `bash tests/run.sh --unit`

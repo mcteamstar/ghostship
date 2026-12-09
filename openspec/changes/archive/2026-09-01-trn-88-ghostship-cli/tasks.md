@@ -40,7 +40,7 @@
 
 - [x] 6.1 At the end of `scripts/install.sh`'s success path, create `~/.local/bin/` if it doesn't exist and symlink `ghostship` there
 - [x] 6.2 If `~/.local/bin` is not on `$PATH`, print a one-line instruction: `Add ~/.local/bin to your PATH: export PATH="$HOME/.local/bin:$PATH"`
-- [ ] 6.3 Update `ohnomer/servers` — `hyperv/academy/install.sh`: replace `bash "$GHOSTSHIP_DIR/install.sh"` with `"$GHOSTSHIP_DIR/ghostship" install` (using the CLI as the entry point)
+- [ ] 6.3 Update `<deploy-repo>` — `hyperv/academy/install.sh`: replace `bash "$GHOSTSHIP_DIR/install.sh"` with `"$GHOSTSHIP_DIR/ghostship" install` (using the CLI as the entry point)
 
 ## 7. Tests and validation
 

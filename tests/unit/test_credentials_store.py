@@ -380,5 +380,76 @@ class TestCredentialStore(unittest.TestCase):
             self.store.status(profile="INVALID-Profile!")
 
 
+class TestCredentialStoreBaseUrl(unittest.TestCase):
+    """TRN-415 — base_url stored in credential envelope."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.store = CredentialStore(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_put_with_url_persists_base_url(self):
+        """base_url stored in envelope when supplied."""
+        self.store.put("claude", "api-key", "sk-test", profile="supply",
+                       base_url="http://supply.example/v1")
+        env = json.loads(
+            (Path(self._tmp.name) / "credentials" / "claude" / "supply.json").read_text()
+        )
+        self.assertEqual(env.get("base_url"), "http://supply.example/v1")
+
+    def test_put_without_url_omits_base_url(self):
+        """base_url absent from envelope when not supplied."""
+        self.store.put("claude", "api-key", "sk-test", profile="supply")
+        env = json.loads(
+            (Path(self._tmp.name) / "credentials" / "claude" / "supply.json").read_text()
+        )
+        self.assertNotIn("base_url", env)
+
+    def test_put_none_url_omits_base_url(self):
+        """Explicitly passing None omits base_url."""
+        self.store.put("codex", "api-key", "sk-test", profile="supply", base_url=None)
+        env = json.loads(
+            (Path(self._tmp.name) / "credentials" / "codex" / "supply.json").read_text()
+        )
+        self.assertNotIn("base_url", env)
+
+    def test_status_includes_base_url_when_stored(self):
+        """status() surfaces base_url without exposing the secret."""
+        self.store.put("claude", "api-key", "sk-secret", profile="supply",
+                       base_url="http://supply.example/v1")
+        st = self.store.status(profile="supply")
+        self.assertEqual(st["claude"].get("base_url"), "http://supply.example/v1")
+        # secret payload must never appear
+        self.assertNotIn("sk-secret", json.dumps(st))
+        self.assertNotIn("payload", json.dumps(st))
+
+    def test_status_omits_base_url_when_not_stored(self):
+        """status() has no base_url key when it was not supplied."""
+        self.store.put("claude", "api-key", "sk-secret", profile="supply")
+        st = self.store.status(profile="supply")
+        self.assertNotIn("base_url", st["claude"])
+
+    def test_status_all_includes_base_url(self):
+        """status_all() surfaces base_url for the right profile."""
+        self.store.put("codex", "api-key", "sk-codex", profile="supply",
+                       base_url="http://supply.example/v1")
+        st = self.store.status_all()
+        self.assertEqual(st["codex"]["supply"].get("base_url"), "http://supply.example/v1")
+
+    def test_round_trip_via_get(self):
+        """get() returns the full envelope including base_url."""
+        self.store.put("claude", "api-key", "sk-test", profile="supply",
+                       base_url="http://supply.example/v1")
+        env = self.store.get("claude", profile="supply")
+        self.assertEqual(env.get("base_url"), "http://supply.example/v1")
+        # payload is there as bytes, not plaintext
+        self.assertIn("payload", env)
+        self.assertIsInstance(env["payload"], bytes)
+        self.assertEqual(env["payload"], b"sk-test")  # decoded raw bytes
+
+
+
 if __name__ == "__main__":
     unittest.main()

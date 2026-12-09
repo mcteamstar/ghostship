@@ -104,9 +104,9 @@ except ModuleNotFoundError:
     from transport.crew import comp_from_record  # local dev
 
 try:
-    from podman import _get_podman, _get_host_memory_gb_cached  # container: flat /app/
+    from podman import _get_podman, _get_host_memory_gb_cached, _get_podman_disk_available_bytes  # container: flat /app/
 except ModuleNotFoundError:
-    from transport.podman import _get_podman, _get_host_memory_gb_cached  # local dev
+    from transport.podman import _get_podman, _get_host_memory_gb_cached, _get_podman_disk_available_bytes  # local dev
 
 try:
     from files import _sign_file_url, _sign_upload_url  # container: flat /app/
@@ -176,7 +176,6 @@ try:
     from lifecycle import (  # container: flat /app/
         CrewUnresponsiveError,
         _NUKED_DURING_RESTART,
-        _cleanup_crew,
         _cleanup_crew_for_nuke,
         _crew_api,
         _crew_api_with_recovery,
@@ -201,7 +200,6 @@ except ModuleNotFoundError:
     from transport.lifecycle import (  # local dev
         CrewUnresponsiveError,
         _NUKED_DURING_RESTART,
-        _cleanup_crew,
         _cleanup_crew_for_nuke,
         _crew_api,
         _crew_api_with_recovery,
@@ -238,6 +236,11 @@ try:
     import login  # container: flat /app/
 except ModuleNotFoundError:
     from transport import login  # local dev
+
+try:
+    from .inference_routes import resolve_route
+except ImportError:  # container entry point
+    from inference_routes import resolve_route
 
 logger = logging.getLogger(__name__)
 
@@ -289,8 +292,6 @@ def _resolve_profile(backend: str, requested: str | None, store: CredentialStore
     _vp_cred(resolved, allow_default=True)
     return resolved
 
-_ANTHROPIC_BASE_URL = cfg.anthropic_base_url
-_OPENAI_BASE_URL = cfg.openai_base_url
 
 
 
@@ -346,6 +347,84 @@ def _registry_guard(fn):
             }
 
     return _wrapped
+
+
+_crew_operations: set[str] = set()
+_crew_operations_lock = threading.Lock()
+
+
+def _exclusive_crew_operation(fn):
+    """Prevent launch and nuke from claiming the same crew concurrently."""
+    @functools.wraps(fn)
+    def wrapped(crew_id, *args, **kwargs):
+        if not isinstance(crew_id, str):
+            return fn(crew_id, *args, **kwargs)
+        with _crew_operations_lock:
+            if crew_id in _crew_operations:
+                return {"error": f"Crew {crew_id!r} already has a launch or cleanup in progress."}
+            _crew_operations.add(crew_id)
+        try:
+            return fn(crew_id, *args, **kwargs)
+        finally:
+            with _crew_operations_lock:
+                _crew_operations.discard(crew_id)
+    return wrapped
+
+
+def _record_cleanup_failure(crew_id, container, volume, home_volume, failures):
+    with registry:
+        entry = registry._reg["crews"].setdefault(crew_id, {})
+        entry.update(status="cleanup_failed", container=container, volume=volume,
+                     home_volume=home_volume, cleanup_failures=failures)
+        for job in entry.get("schedules", []):
+            job["enabled"] = False
+
+
+def _remove_crew_dashboard(crew_id, port, failures):
+    try:
+        if _caddy_portal.deregister_crew(crew_id) is False:
+            raise RuntimeError("Dashboard route removal was not confirmed")
+        with registry:
+            _dashboard_gate.release_port(int(port))
+            _caddy_portal.release_port(int(port))
+            entry = registry._reg["crews"].get(crew_id)
+            if entry is not None:
+                entry.pop("dashboard_port", None)
+                entry.pop("dashboard_route_pending", None)
+    except Exception as exc:
+        failures.append({"resource": str(port), "operation": "dashboard_remove", "error": str(exc)})
+        with registry:
+            entry = registry._reg["crews"].get(crew_id)
+            if entry is not None:
+                entry["dashboard_port"] = port
+                entry["dashboard_route_pending"] = True
+
+
+def _crew_resource_limits(config: Config) -> dict:
+    limits: dict[str, dict] = {}
+    if config.ga_crew_cpu_millicores is not None:
+        limits["cpu"] = {"period": 100_000, "quota": config.ga_crew_cpu_millicores * 100}
+    if config.ga_crew_memory_mb is not None:
+        limits["memory"] = {"limit": config.ga_crew_memory_mb * 1024 ** 2}
+    if config.ga_crew_pids is not None:
+        limits["pids"] = {"limit": config.ga_crew_pids}
+    return limits
+
+
+def _rollback_launch(podman, crew_id, container, volume, home_volume, dashboard_port, result):
+    failures = _cleanup_crew_for_nuke(podman, container, volume, home_volume)
+    if dashboard_port is not None:
+        _remove_crew_dashboard(crew_id, dashboard_port, failures)
+    try:
+        _delete_crew_secret(crew_id)
+    except Exception as exc:
+        failures.append({"resource": "crew signing key", "operation": "delete", "error": type(exc).__name__})
+    if failures:
+        _record_cleanup_failure(crew_id, container, volume, home_volume, failures)
+        return {**result, "status": "cleanup_failed", "cleanup_failures": failures}
+    with registry:
+        registry._reg["crews"].pop(crew_id, None)
+    return result
 
 
 def _crew_comp_fields(crew_id: str, info: dict) -> dict[str, str]:
@@ -424,11 +503,13 @@ def _build_crews_payload(podman) -> dict:
             "acp_profile": info.get("acp_profile", "default"),
             "agents": [],
         }
+        if status == "cleanup_failed":
+            entry["cleanup_failures"] = info.get("cleanup_failures", [])
         if entry["acp_backend"] == "kiro" and info.get("kiro_signin"):
             entry["kiro_signin"] = info["kiro_signin"]
         # Derive dashboard_url from stored dashboard_port (None if no port assigned).
         # ga-portal is always present — always use the Caddy scheme.
-        _ui_p = info.get("dashboard_port")
+        _ui_p = None if info.get("dashboard_route_pending") else info.get("dashboard_port")
         if _ui_p is not None:
             _caddy_scheme = "http" if cfg.ga_portal_tls_mode == "off" else "https"
             if cfg.ga_host_url:
@@ -525,6 +606,7 @@ def _build_crews_payload(podman) -> dict:
     return {
         "crews": result,
         "host_memory_available_gb": host_mem,
+        "podman_disk_available_bytes": _get_podman_disk_available_bytes(podman),
         "active_crews": active_crews,
         "max_active_crews": GA_MAX_ACTIVE_CREWS,
     }
@@ -593,9 +675,11 @@ def _build_internal_fleet_payload(podman) -> dict:
             # agents: always [] — no gateway call made (registry-only contract)
             "agents": [],
         }
+        if status == "cleanup_failed":
+            entry["cleanup_failures"] = info.get("cleanup_failures", [])
         if entry["acp_backend"] == "kiro" and info.get("kiro_signin"):
             entry["kiro_signin"] = info["kiro_signin"]
-        _ui_p = info.get("dashboard_port")
+        _ui_p = None if info.get("dashboard_route_pending") else info.get("dashboard_port")
         if _ui_p is not None:
             _caddy_scheme = "http" if cfg.ga_portal_tls_mode == "off" else "https"
             if cfg.ga_host_url:
@@ -657,6 +741,7 @@ def _build_internal_fleet_payload(podman) -> dict:
     return {
         "crews": result,
         "host_memory_available_gb": host_mem,
+        "podman_disk_available_bytes": _get_podman_disk_available_bytes(podman),
         "active_crews": active_crews,
         "max_active_crews": GA_MAX_ACTIVE_CREWS,
     }
@@ -739,6 +824,7 @@ def resource_comps() -> str:
 
 
 @_registry_guard
+@_exclusive_crew_operation
 def launch(
     crew_id: str,
     comp: str | None = None,
@@ -850,6 +936,11 @@ def launch(
     except Exception as e:
         return {"error": str(e)}
 
+    disk_available = _get_podman_disk_available_bytes(podman)
+
+    def report_disk(result: dict) -> dict:
+        return {**result, "podman_disk_available_bytes": disk_available}
+
     # ── Auth check — before registry write to avoid orphaned entries ──────────
     # Credentials are resolved per-launch from the credential store (TRN-233
     # task 2.1). No module-level credential globals remain; store.get(backend)
@@ -860,17 +951,17 @@ def launch(
     try:
         resolved_profile = _resolve_profile(backend, profile, _cred_store)
     except ValueError as exc:
-        return {"error": str(exc)}
+        return report_disk({"error": str(exc)})
 
     # Resolve the crew backend's credential once per launch.
     _cred = _cred_store.get(backend, resolved_profile)
 
     # A requested named profile must never start or consume the default flow.
     if not _cred and resolved_profile != "default":
-        return {
+        return report_disk({
             "error": "not_authenticated",
             "instructions": f"No usable credential for {backend} profile {resolved_profile!r}. Log in to that profile first.",
-        }
+        })
 
     if backend == "claude":
         # Claude backend — require a stored credential (any method).
@@ -879,19 +970,19 @@ def launch(
         if not _cred:
             result = _initiate_claude_login(podman)
             if result.get("login_pending"):
-                return {
+                return report_disk({
                     "error": "not_authenticated",
                     "login_pending": True,
                     "instructions": "Claude login already in progress. Poll GET /login/claude, then call launch again.",
-                }
+                })
             if "error" in result:
-                return {"error": result["error"]}
-            return {
+                return report_disk({"error": result["error"]})
+            return report_disk({
                 "error": "not_authenticated",
                 "login_url": result.get("login_url"),
                 "code": result.get("code"),
                 "instructions": "Open login_url, approve, then POST the pasted code to /login/claude/code, poll GET /login/claude until complete, then call launch again.",
-            }
+            })
     elif backend == "codex":
         # Codex backend — require a stored credential (any method).
         # If no credential is present, initiate the Codex login flow and return
@@ -899,19 +990,19 @@ def launch(
         if not _cred:
             result = _initiate_codex_login(podman)
             if result.get("login_pending"):
-                return {
+                return report_disk({
                     "error": "not_authenticated",
                     "login_pending": True,
                     "instructions": "Codex login already in progress. Poll GET /login/codex, then call launch again.",
-                }
+                })
             if "error" in result:
-                return {"error": result["error"]}
-            return {
+                return report_disk({"error": result["error"]})
+            return report_disk({
                 "error": "not_authenticated",
                 "login_url": result.get("login_url"),
                 "code": result.get("code"),
                 "instructions": "Open login_url to authenticate with Codex, then call launch again.",
-            }
+            })
     else:
         # kiro path — api-key credential skips device flow entirely.
         # TRN-233: the credential store is the sole source of truth.
@@ -968,33 +1059,38 @@ def launch(
                         if not _cancelled:
                             login.KIRO_FLOW.abort(podman)
                 if _cancelled:
-                    return {
+                    return report_disk({
                         "error": "not_authenticated",
                         "instructions": "Login was cancelled by logout. Start a kiro login, then call launch again.",
-                    }
+                    })
             if not auth_b64:
                 result = _initiate_login(podman)
                 if result.get("login_pending"):
-                    return {
+                    return report_disk({
                         "error": "not_authenticated",
                         "login_pending": True,
                         "instructions": "Login already in progress. Poll GET /login/kiro, then call launch again.",
-                    }
+                    })
                 if "error" in result:
-                    return {"error": result["error"]}
-                return {
+                    return report_disk({"error": result["error"]})
+                return report_disk({
                     "error": "not_authenticated",
                     "login_url": result.get("login_url"),
                     "code": result.get("code"),
                     "instructions": "Open login_url to authenticate, then call launch again.",
-                }
+                })
+
+    try:
+        inference_route = resolve_route(cfg, backend, resolved_profile, _cred["method"] if _cred else None, credential=_cred)
+    except ValueError as exc:
+        return report_disk({"error": str(exc)})
 
     with registry:
         existing = registry._reg["crews"].get(crew_id)
         if existing:
-            return {"error": f"Crew '{crew_id}' already exists. Nuke it first to recreate."}
+            return report_disk({"error": f"Crew '{crew_id}' already exists. Nuke it first to recreate."})
         if len(registry._reg["crews"]) >= GA_MAX_CREWS:
-            return {"error": f"Registered crew limit ({GA_MAX_CREWS}) reached. Nuke one first."}
+            return report_disk({"error": f"Registered crew limit ({GA_MAX_CREWS}) reached. Nuke one first."})
         # Pre-insert a placeholder to prevent concurrent launches with the same id
         registry._reg["crews"][crew_id] = {
             "status": "launching", "container": container,
@@ -1047,8 +1143,8 @@ def launch(
             if _cred:
                 if _cred["method"] == "api-key":
                     container_env["ANTHROPIC_API_KEY"] = _cred["payload"].decode("utf-8") if isinstance(_cred["payload"], bytes) else _cred["payload"]
-                    if _ANTHROPIC_BASE_URL:
-                        container_env["ANTHROPIC_BASE_URL"] = _ANTHROPIC_BASE_URL
+                    if inference_route and inference_route.base_url:
+                        container_env["ANTHROPIC_BASE_URL"] = inference_route.base_url
                 elif _cred["method"] == "setup-token":
                     container_env["CLAUDE_CODE_OAUTH_TOKEN"] = _cred["payload"].decode("utf-8") if isinstance(_cred["payload"], bytes) else _cred["payload"]
                 # oauth method: ~/.claude/ is injected in _finish_crew_setup via _inject_claude_auth
@@ -1063,8 +1159,8 @@ def launch(
             if _cred and _cred["method"] == "api-key":
                 container_env["OPENAI_API_KEY"] = _cred["payload"].decode("utf-8") if isinstance(_cred["payload"], bytes) else _cred["payload"]
             # chatgpt method: ~/.codex/ is injected in _finish_crew_setup via _inject_codex_auth
-            if _OPENAI_BASE_URL:
-                container_env["OPENAI_BASE_URL"] = _OPENAI_BASE_URL
+            if inference_route and inference_route.base_url:
+                container_env["OPENAI_BASE_URL"] = inference_route.base_url
         if GA_GIT_AUTHOR_NAME and GA_GIT_AUTHOR_EMAIL:
             container_env["GIT_AUTHOR_NAME"] = GA_GIT_AUTHOR_NAME
             container_env["GIT_AUTHOR_EMAIL"] = GA_GIT_AUTHOR_EMAIL
@@ -1078,13 +1174,7 @@ def launch(
         dashboard_url: str | None = None
         if effective_dashboard:
             with registry:
-                try:
-                    dashboard_port = _caddy_portal.allocate_port()
-                except RuntimeError as _err:
-                    _cleanup_crew(podman, container, volume, home_volume)
-                    registry._reg["crews"].pop(crew_id, None)
-                    return {"error": str(_err)}
-            # Portal (Caddy) is the sole dashboard proxy. Scheme depends on TLS mode.
+                dashboard_port = _caddy_portal.allocate_port()
             _caddy_scheme = "http" if cfg.ga_portal_tls_mode == "off" else "https"
             if cfg.ga_host_url:
                 from urllib.parse import urlparse as _urlparse2
@@ -1128,6 +1218,14 @@ def launch(
         # attached to a container at creation time.
         podman.secret_create(_admiral_secret_name, _admiral_public_bytes)
 
+        resource_limits = _crew_resource_limits(cfg)
+        if resource_limits:
+            host = podman.system_info(timeout=5).get("host", {})
+            controllers = host.get("cgroupControllers") or []
+            missing = sorted(set(resource_limits) - set(controllers))
+            if host.get("cgroupVersion") != "v2" or missing:
+                detail = ", ".join(missing) or "cgroup v2"
+                raise RuntimeError(f"Podman cannot enforce configured crew limits: unavailable {detail}")
         podman.container_create(
             name=container,
             image=image,
@@ -1135,6 +1233,7 @@ def launch(
             network=GA_STARBOARD_NETWORK,
             workspace_volume=volume,
             home_volume=home_volume,
+            **({"resource_limits": resource_limits} if resource_limits else {}),
             # Mount the Admiral public key read-only, root-owned, 0444.
             # ADMIRAL_PUBKEY_PATH deliberately sits outside the home volume; see
             # the constant's definition for why a volume-backed target breaks
@@ -1158,39 +1257,14 @@ def launch(
 
         crew_url = f"http://{container}:{CREW_GATEWAY_PORT}"
         if not _wait_gateway(crew_url, timeout=60):
-            if dashboard_port is not None:
-                _caddy_portal.release_port(dashboard_port)
-            _cleanup_crew(podman, container, volume, home_volume)
-            # D7c: the admiral secret file was written just above (before
-            # container_start); remove it on this early-return failure path.
-            try:
-                _delete_crew_secret(crew_id)
-            except Exception:
-                pass
-            with registry:
-                registry._reg["crews"].pop(crew_id, None)
-            return {"error": f"Gateway not ready within 60s for crew {crew_id}"}
+            return report_disk(_rollback_launch(
+                podman, crew_id, container, volume, home_volume, dashboard_port,
+                {"error": f"Gateway not ready within 60s for crew {crew_id}"},
+            ))
 
-        result = _finish_crew_setup(podman, crew_id, container, volume, home_volume, auth_b64, selected_comp, comp_entry, admiral_secret=_admiral_secret_hex, dashboard=effective_dashboard, backend=backend, acp_profile=resolved_profile, credential=_cred)
-        # _finish_crew_setup error-dict paths have already called _cleanup_crew
-        # (removing the admiral secret and Podman resources). The registry placeholder
-        # entry written before the try block still exists and must be removed here.
+        result = _finish_crew_setup(podman, crew_id, container, volume, home_volume, auth_b64, selected_comp, comp_entry, admiral_secret=_admiral_secret_hex, dashboard=effective_dashboard, backend=backend, acp_profile=resolved_profile, credential=_cred, inference_route=inference_route)
         if "error" in result:
-            with registry:
-                registry._reg["crews"].pop(crew_id, None)
-            # D7c: _finish_crew_setup's error paths call _cleanup_crew (which
-            # removes the Podman public-key secret) but not the host-side
-            # admiral seed file written here before setup. Remove it too.
-            try:
-                _delete_crew_secret(crew_id)
-            except Exception:
-                pass
-            if dashboard_port is not None:
-                try:
-                    _caddy_portal.release_port(dashboard_port)
-                except Exception:
-                    pass
-            return result
+            return report_disk(_rollback_launch(podman, crew_id, container, volume, home_volume, dashboard_port, result))
         result["acp_profile"] = resolved_profile
         if backend == "kiro":
             # Off the launch path: the gateway check runs kiro-cli (~12s).
@@ -1202,42 +1276,29 @@ def launch(
             with registry:
                 if crew_id in registry._reg["crews"]:
                     registry._reg["crews"][crew_id]["dashboard_port"] = dashboard_port
+                    registry._reg["crews"][crew_id]["dashboard_route_pending"] = True
                 # Extract cookie value under the lock; register AFTER releasing it.
                 _crew_cookie_for_caddy = registry._reg["crews"].get(crew_id, {}).get("cookie", "")
             # C-1: Call _caddy_register_crew AFTER releasing _registry_lock to
             # avoid holding the lock across up to 7 s of blocking I/O.
-            _caddy_portal.register_crew(crew_id, dashboard_port, crew_cookie=_crew_cookie_for_caddy)
-            # Record port→crew mapping for forward_auth lookups.
-            _dashboard_gate.register_port(crew_id, dashboard_port)
-            result["dashboard_url"] = dashboard_url
+            if _caddy_portal.register_crew(crew_id, dashboard_port, crew_cookie=_crew_cookie_for_caddy):
+                _dashboard_gate.register_port(crew_id, dashboard_port)
+                with registry:
+                    registry._reg["crews"][crew_id].pop("dashboard_route_pending", None)
+                result["dashboard_url"] = dashboard_url
+            else:
+                result["dashboard_url"] = None
+                result["dashboard_error"] = "Caddy dashboard registration was not confirmed"
         elif "error" not in result:
             result["dashboard_url"] = None
-        return result
+        return report_disk(result)
 
     except Exception as e:
         logger.error("Launch failed for %s: %s", crew_id, e)
-        try:
-            _cleanup_crew(podman, container, volume, home_volume)
-        except Exception:
-            pass
-        # D7c: remove the host-side admiral signing-secret file. _cleanup_crew
-        # removes the Podman public-key secret but NOT the plaintext seed file
-        # written by _write_crew_secret inside the try block. Without this the
-        # file leaks on every failed launch (secret for a crew that no longer
-        # exists). Best-effort — a failure before _write_crew_secret just no-ops.
-        try:
-            _delete_crew_secret(crew_id)
-        except Exception:
-            pass
-        # Free any port allocated before the failure
-        try:
-            if dashboard_port is not None:
-                _caddy_portal.release_port(dashboard_port)
-        except Exception:
-            pass
-        with registry:
-            registry._reg["crews"].pop(crew_id, None)
-        return {"error": f"Launch failed: {e}"}
+        return report_disk(_rollback_launch(
+            podman, crew_id, container, volume, home_volume, dashboard_port,
+            {"error": f"Launch failed: {e}"},
+        ))
 
 
 def _bg_prewarm(crew: dict, crew_id: str) -> None:
@@ -1430,6 +1491,7 @@ def evac(
 
 
 @_registry_guard
+@_exclusive_crew_operation
 def nuke(crew_id: str, confirm: bool = False) -> dict:
     """Permanently destroy a crew and both volumes.
 
@@ -1488,14 +1550,20 @@ def nuke(crew_id: str, confirm: bool = False) -> dict:
             raise RuntimeError(f"Refusing to nuke non-crew container: {container!r}")
         if not vol.startswith(CREW_VOLUME_PREFIX):
             raise RuntimeError(f"Refusing to nuke non-crew volume: {vol!r}")
+        if not home_vol.startswith(CREW_HOME_VOLUME_PREFIX):
+            raise RuntimeError(f"Refusing to nuke non-crew home volume: {home_vol!r}")
     except RuntimeError as e:
         return {"error": str(e)}
 
-    # Cancel gateway cron jobs before teardown (best-effort). Use bare _crew_api
-    # (not _crew_api_with_recovery) to avoid restarting a container we are about
-    # to destroy.
     with registry:
-        schedules = registry.get_schedules(crew_id)
+        entry = registry._reg["crews"].get(crew_id)
+        if entry is None:
+            return {"error": f"Crew {crew_id!r} no longer exists."}
+        entry["status"] = "cleanup_pending"
+        schedules = list(registry.get_schedules(crew_id))
+        for sched in entry.get("schedules", []):
+            sched["enabled"] = False
+        dashboard_port = entry.get("dashboard_port")
     for sched in schedules:
         job_id = sched.get("job_id", "")
         if not job_id:
@@ -1508,36 +1576,27 @@ def nuke(crew_id: str, confirm: bool = False) -> dict:
 
     cleanup_failures = _cleanup_crew_for_nuke(podman, container, vol, home_vol)
 
-    with registry:
-        # Read the dashboard port and remove the registry entry atomically.
-        # Caddy/port calls follow outside the lock (C-1 pattern).
-        _ui_p = registry._reg["crews"].get(crew_id, {}).get("dashboard_port")
-        # Explicitly drop any batch records so no orphan batch entry
-        # survives a nuke. Popping the crew entry below already removes them,
-        # but clearing here keeps the intent explicit and in the same atomic
-        # write that removes the crew.
-        _crew_entry = registry._reg["crews"].get(crew_id)
-        if _crew_entry is not None:
-            _crew_entry.pop("batches", None)
-        registry._reg["crews"].pop(crew_id, None)
-    # Caddy deregister and port release run outside the registry lock so that
-    # concurrent registry operations (launch, crews, dispatch) are not stalled
-    # for the duration of the blocking Caddy admin HTTP call (C-1 pattern).
-    if _ui_p is not None:
-        _caddy_portal.deregister_crew(crew_id)
-        _dashboard_gate.release_port(int(_ui_p))
-        _caddy_portal.release_port(int(_ui_p))
+    if dashboard_port is not None:
+        _remove_crew_dashboard(crew_id, dashboard_port, cleanup_failures)
+    if not cleanup_failures:
+        try:
+            _crew_signing_secret = _read_crew_secret(crew_id)
+            _delete_crew_secret(crew_id)
+            if _crew_signing_secret:
+                _security.deregister_secret(_crew_signing_secret)
+        except OSError as exc:
+            cleanup_failures.append({"resource": "crew signing key", "operation": "delete",
+                                     "error": type(exc).__name__})
+    if cleanup_failures:
+        _record_cleanup_failure(crew_id, container, vol, home_vol, cleanup_failures)
+        for failure in cleanup_failures:
+            logger.error("nuke: failed to remove %s via %s for crew %s: %s",
+                         failure["resource"], failure["operation"], crew_id, failure["error"])
+        return {"crew_id": crew_id, "status": "cleanup_failed", "container": container,
+                "cleanup_failures": cleanup_failures}
 
     with _captain_order_locks_lock:
         _captain_order_locks.pop(crew_id, None)
-
-    # Remove the per-crew signing-secret file (best-effort).
-    # Deregister the secret value first so it is no longer redacted from future
-    # log output (I-4: prune _REGISTERED_SECRETS on nuke to avoid unbounded growth).
-    _crew_signing_secret = _read_crew_secret(crew_id)
-    if _crew_signing_secret:
-        _security.deregister_secret(_crew_signing_secret)
-    _delete_crew_secret(crew_id)
 
     # Evict per-crew in-memory state so nuked crew_ids do not accumulate
     # indefinitely in long-running transport processes.
@@ -1589,22 +1648,8 @@ def nuke(crew_id: str, confirm: bool = False) -> dict:
     except Exception:
         pass  # server may not be loaded yet (e.g. tests); skip silently
 
-    if cleanup_failures:
-        for failure in cleanup_failures:
-            logger.error(
-                "nuke: failed to remove %s via %s for crew %s: %s",
-                failure["resource"],
-                failure["operation"],
-                crew_id,
-                failure["error"],
-            )
-        return {
-            "crew_id": crew_id,
-            "status": "cleanup_failed",
-            "container": container,
-            "cleanup_failures": cleanup_failures,
-        }
-
+    with registry:
+        registry._reg["crews"].pop(crew_id, None)
     logger.info("Crew %s nuked", crew_id)
     return {"crew_id": crew_id, "status": "nuked", "container": container}
 
@@ -2128,8 +2173,7 @@ def dispatch(
             dispatch. Mutually exclusive with ``task``.
         slot: Dashboard session routing for this dispatch. One of:
             ``None`` (default) — let the system decide. For enrolled agents,
-            routes into the agent's member DM slot
-            (``parent_session="dashboard:member-<slug>"``), which is attested
+            routes into the agent's gateway-verified member DM slot, which is attested
             and visible in the dashboard as a named thread; the echoed slot
             name is the agent name (e.g. ``"ghost"``). For unenrolled agents,
             dispatches headless (no session created, echoed slot ``None``).

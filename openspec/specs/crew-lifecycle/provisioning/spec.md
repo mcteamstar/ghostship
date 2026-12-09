@@ -7,7 +7,7 @@ Defines how Transport provisions, configures and removes durable crew workspaces
 ## Requirements
 
 ### Requirement: Crew creation via launch
-`launch` SHALL create an isolated crew with workspace/home volumes for a valid unique ID, resolve `comp` (legacy `composition` alias; `comp` wins conflicts with a warning; default `spec-ops`), store the image version, and enforce `GA_MAX_CREWS` (default 100) across registered crews with distinct total/active-limit errors. Dashboard defaulting follows the explicit argument then `GA_DASHBOARD_DEFAULT`; enabled launches return a URL.
+`launch` SHALL create an isolated crew with workspace/home volumes for a valid unique ID, resolve `comp` (legacy `composition` alias; `comp` wins conflicts with a warning; default `spec-ops`), store the image version, and enforce `GA_MAX_CREWS` (default 100) across registered crews with distinct total/active-limit errors. Dashboard defaulting follows the explicit argument then `GA_DASHBOARD_DEFAULT`; enabled launches return a URL only after successful Portal route registration.
 
 #### Scenario: First launch for a new crew_id
 - **WHEN** `launch` is called with a `crew_id` that has no existing registry entry and the registered crew count is below `GA_MAX_CREWS`
@@ -59,7 +59,7 @@ Defines how Transport provisions, configures and removes durable crew workspaces
 
 #### Scenario: GA_DASHBOARD_DEFAULT=true, no explicit dashboard arg
 - **WHEN** `GA_DASHBOARD_DEFAULT=true` is configured and `launch(crew_id)` is called with no `dashboard` argument
-- **THEN** a dashboard port is allocated and `dashboard_url` is non-null in the response, as if `dashboard=True` had been passed
+- **THEN** the site default is treated as `dashboard=True`, and successful Portal registration yields a non-null `dashboard_url`
 
 #### Scenario: GA_DASHBOARD_DEFAULT=true, explicit dashboard=False overrides
 - **WHEN** `GA_DASHBOARD_DEFAULT=true` is configured and `launch(crew_id, dashboard=False)` is called
@@ -74,7 +74,7 @@ Defines how Transport provisions, configures and removes durable crew workspaces
 - **THEN** the system allocates and stores a UI port, registers the crew with Portal, and returns its `dashboard_url`
 
 ### Requirement: Crew teardown via nuke
-`nuke` SHALL require confirmation, attempt to remove the container and both volumes, and remove the registry entry after cleanup attempts. For an assigned dashboard, it SHALL remove the Portal registration and release the port. Documentation SHALL describe it as destructive permanent teardown, not routine cleanup. Resource failures SHALL be identified and return a cleanup-failure status.
+`nuke` SHALL require confirmation, attempt to remove the container and both volumes, and remove the registry entry only after teardown succeeds. For an assigned dashboard, it SHALL remove the Portal registration and release the port. Documentation SHALL describe it as destructive permanent teardown, not routine cleanup. Resource failures SHALL be identified and return a cleanup-failure status.
 
 #### Scenario: Nuke without confirmation
 - **WHEN** `nuke` is called for an existing `crew_id` without `confirm=True`
@@ -87,7 +87,7 @@ Defines how Transport provisions, configures and removes durable crew workspaces
 
 #### Scenario: Nuke reports incomplete Podman cleanup
 - **WHEN** `nuke` is called with `confirm=True` and one or more container or volume removal operations fail
-- **THEN** the system continues attempting cleanup of the remaining resources and removes the crew from the registry after those attempts
+- **THEN** the system continues attempting cleanup of the remaining resources and retains a non-runnable registry entry for retry
 - **THEN** the response reports cleanup failure and identifies every resource whose cleanup failed
 - **THEN** the response does not claim an unqualified successful teardown
 
@@ -230,3 +230,15 @@ The crew container environment MUST set `KIROCREW_CREW_ID` to its registry ID/co
 - **WHEN** Raven executes the self-cancel script
 - **THEN** the curl URL is `http://ga-transport:64057/crews/test-crew/captain/stop`
 - **AND** the request reaches the captain/stop endpoint handler
+
+### Requirement: Crew resource ownership survives concurrent lifecycle operations
+
+Ghostship SHALL ensure only the owning launch generation can publish or roll back a crew. It SHALL retain a non-runnable cleanup record until resource removal succeeds and allow nuke to retry residual cleanup.
+
+#### Scenario: Launch and nuke overlap
+- **WHEN** A launch and a confirmed nuke target the same crew ID
+- **THEN** The operations resolve in order without publishing missing resources or deleting another launch’s state
+
+#### Scenario: Cleanup partially fails
+- **WHEN** A confirmed nuke removes some resources but cannot remove others
+- **THEN** The crew shows cleanup failure and a later nuke retries the remaining resources without affecting another crew

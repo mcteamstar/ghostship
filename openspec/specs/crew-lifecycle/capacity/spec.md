@@ -109,3 +109,31 @@ Before starting a stopped crew, `_ensure_crew_running` SHALL enforce `GA_MAX_ACT
 #### Scenario: GA_MAX_ACTIVE_CREWS=0 disables the limit
 - **WHEN** `GA_MAX_ACTIVE_CREWS` is set to `0`
 - **THEN** the active limit check is skipped entirely — no cap on running crews
+
+### Requirement: Launch reports Podman storage capacity
+
+Ghostship SHALL report `podman_disk_available_bytes` as a nonnegative integer or null on launch responses that reach Podman handling. It SHALL measure the storage backing Podman's graph root as seen by the configured Podman server. The measurement SHALL be bounded and best effort and SHALL NOT determine whether a launch can proceed.
+
+#### Scenario: Podman runs in a dedicated VM
+- **WHEN** a launch targets Podman inside a macOS VM
+- **THEN** the response reports the guest storage reading rather than the macOS host filesystem
+
+#### Scenario: Podman refuses a launch
+- **WHEN** launch encounters a Podman error and a disk reading is available
+- **THEN** the response preserves the original error and includes the disk reading
+
+#### Scenario: Disk metrics are unavailable
+- **WHEN** the Podman response is missing, malformed, or too slow
+- **THEN** the disk field is null and the measurement does not change the launch result
+
+### Requirement: Operators can configure per-crew resource ceilings
+
+Ghostship SHALL accept optional per-crew CPU, memory and PID ceilings and apply configured values at container creation. Invalid or unsupported requested limits SHALL produce a clear failure instead of silently creating an unrestricted crew.
+
+#### Scenario: Limits are configured
+- **WHEN** An operator installs with valid crew CPU, memory and PID ceilings
+- **THEN** New crew containers receive the requested limits and fleet admission checks still apply
+
+#### Scenario: Limits are omitted or unavailable
+- **WHEN** A setting is absent or the platform cannot apply a requested ceiling
+- **THEN** Absent settings retain current behavior, and requested unsupported settings are reported clearly

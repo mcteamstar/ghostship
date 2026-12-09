@@ -95,3 +95,59 @@ profile that is missing.
 - **WHEN** `launch(crew_id="x", backend="kiro", profile="corp")` is called and `kiro/corp` is absent
 - **THEN** the kiro device flow is initiated and `not_authenticated` is returned
 - **AND** the response references the `corp` profile or the login URL
+
+### Requirement: Named Claude and Codex profiles select inference routing
+
+Ghostship SHALL resolve the inference endpoint for a crew by checking, in order:
+(1) the `base_url` stored in the credential envelope for that backend and profile,
+(2) the `base_url` configured for that profile in the config file,
+(3) the backend-wide default URL.
+The credential-stored URL takes precedence over config when both are present.
+The resolved default model and all other route-resolution behavior — model defaults,
+immutability after launch, hosted-login/custom-endpoint guards — is unchanged.
+
+#### Scenario: Local and hosted profiles coexist
+- **GIVEN** Claude or Codex has a Supply API-key profile with a custom endpoint and model, and a hosted profile with an explicit native endpoint
+- **WHEN** fresh crews launch with those profiles
+- **THEN** each crew receives its selected credential and endpoint and uses its resolved model default
+
+#### Scenario: Legacy configuration works unchanged
+- **WHEN** a crew launches on a backend with no profile routing configuration
+- **THEN** the existing endpoint, credential and model selection behavior is preserved
+
+#### Scenario: Credential-stored URL is used when present
+- **GIVEN** Claude or Codex has a supply API-key profile with a `base_url` stored in its credential envelope
+- **WHEN** a crew is launched with that backend and profile
+- **THEN** the crew receives the credential-stored URL as its inference endpoint
+
+#### Scenario: Config URL is used when credential carries no URL
+- **GIVEN** a backend profile has `base_url` in config but not in its credential envelope
+- **WHEN** a crew is launched with that backend and profile
+- **THEN** the crew receives the config URL, as before
+
+#### Scenario: Backend default is used when neither credential nor config has a URL
+- **GIVEN** no `base_url` is stored in the credential and no config profile entry exists
+- **WHEN** a crew is launched with that backend and profile
+- **THEN** the existing endpoint and credential selection behavior is preserved
+
+#### Scenario: Crew recreation is required when stored URL changes
+- **WHEN** a crew operation would apply an endpoint or default model different from the one recorded at creation
+- **THEN** Ghostship rejects the operation and requires crew recreation before the new routing takes effect
+
+### Requirement: Profile routes constrain credential delivery
+
+Ghostship SHALL apply the selected route consistently during login, launch, wake, credential refresh and retries. Ghostship SHALL reject explicitly routed custom endpoints for hosted login methods before use and SHALL require crew recreation before applying changed routing to an existing crew.
+
+#### Scenario: Hosted login is paired with a custom endpoint
+- **WHEN** an explicitly configured Claude or Codex profile requests a custom URL with a hosted login method
+- **THEN** Ghostship reports the configuration conflict before sending or injecting the credential
+
+#### Scenario: Existing crew route changes
+- **WHEN** a crew operation would apply an endpoint or default model different from the one recorded at creation
+- **THEN** Ghostship reports that recreation is required before using the changed route
+
+#### Scenario: Codex ACP uses a custom Responses profile
+- **GIVEN** a Codex profile selects a custom endpoint and API-key credential
+- **WHEN** Ghostship prepares the crew for ACP startup
+- **THEN** it initializes Codex API-key authentication without passing the key as an argument
+- **AND** configures Codex's Responses provider with the selected endpoint and its profile model fallback

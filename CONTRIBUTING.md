@@ -25,6 +25,32 @@ If your fork has evolved general-purpose improvements alongside
 organisation-specific content — as often happens — extract the general
 parts into a separate PR rather than sending everything at once.
 
+## Development tracking
+
+Internal development on this project is tracked using a project management
+system with ticket identifiers in the form `TRN-###`. References to these
+identifiers appear throughout the codebase — in commit messages, OpenSpec
+change archives, `dependencies.yaml` review records, and inline comments —
+as evidence pointers linking implementation decisions back to the work items
+that motivated them.
+
+External contributors will not have access to the tracker. Treat `TRN-###`
+references the same way you would treat a commit hash in a comment: useful
+context for the maintainers, not a gate for external contributions. When
+opening a PR you do not need to reference a TRN ticket.
+
+OpenSpec change metadata uses the `x-ticket` extension field to record the
+associated tracker reference. For internal changes this is a TRN identifier;
+for external contributions implementing a GitHub issue, use the issue number:
+
+```yaml
+schema: spec-driven
+created: 2026-07-05
+x-ticket: "GH-42"
+```
+
+If your PR is not tied to a specific issue, omit the field entirely.
+
 ## PR guidelines
 
 - Open an issue or draft PR for discussion before significant transport
@@ -42,7 +68,8 @@ parts into a separate PR rather than sending everything at once.
 
 To run the integration checks with the same Python dependencies used by CI:
 
-    python3 -m pip install -r transport/requirements.txt
+    python3 -m pip install -r tests/requirements.txt
+    scripts/run.sh --unit
     scripts/run.sh --integration
 
 The integration category runs the six shell install checks, then
@@ -53,6 +80,9 @@ The runner reports failures and continues through the remaining suites.
 
 The crew-image checks and the fresh install/start smoke test require Podman.
 They are part of the release verification workflow described in RELEASING.md.
+Use `scripts/run.sh --e2e` with `GHOSTSHIP_E2E_URL` to test an existing
+instance. The isolated CI lane uses `tests/e2e/isolated/run.sh` on Linux with
+Podman and a disposable Ghostship installation.
 
 ## Radar UI (frontend)
 
@@ -68,7 +98,7 @@ Run these from `radar/web`:
 
 The dev server proxies `/api`, `/crews` and `/dashboard` to a running portal. The default target is `http://localhost:64057`. Point it at another portal with `RADAR_PROXY_TARGET`:
 
-    RADAR_PROXY_TARGET=https://your-portal-host npm run dev
+    RADAR_PROXY_TARGET=https://portal.example.com npm run dev
 
 The proxy forwards the browser's `Host` header unchanged, so Radar's same-origin check on the Refresh auth action still passes. The portal must accept that `Host` value.
 

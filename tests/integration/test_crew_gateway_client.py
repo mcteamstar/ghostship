@@ -424,3 +424,47 @@ def test_write_busy_refusal_surfaces_as_status_error():
             client.request_with_recovery(CREW, "contract", "POST", "/api/spawn", json={"task": "one"})
     assert rejected.value.response.status_code == 409
     assert len(calls) == 1
+
+
+def test_parallel_pickup_can_expire_while_one_reader_recovers():
+    from transport.pickup_budget import PickupTimeout, pickup_budget
+
+    recovering = threading.Event()
+    release_recovery = threading.Event()
+    recovered = Future()
+    recovery_calls = []
+
+    def restore(crew, crew_id):
+        recovery_calls.append(crew_id)
+        recovering.set()
+        assert release_recovery.wait(2)
+        return {**crew, "cookie": "recovered"}
+
+    def request_handler(request):
+        if request.url.path == "/":
+            return httpx.Response(503)
+        if "recovered" not in request.headers["cookie"]:
+            raise httpx.ConnectError("fixture disconnect", request=request)
+        return httpx.Response(200, json={"done": True})
+
+    with httpx.Client(transport=httpx.MockTransport(request_handler)) as http:
+        client = CrewGatewayClient(http, refresh_cookie=None, restore_crew=restore, removed_crew=object())
+
+        def leader():
+            try:
+                with pickup_budget(2):
+                    recovered.set_result(client.request_with_recovery(CREW, "contract", "GET", "/api/spawn"))
+            except Exception as error:
+                recovered.set_exception(error)
+
+        thread = threading.Thread(target=leader)
+        thread.start()
+        try:
+            assert recovering.wait(1)
+            with pickup_budget(0.02), pytest.raises(PickupTimeout):
+                client.request_with_recovery(CREW, "contract", "GET", "/api/spawn")
+        finally:
+            release_recovery.set()
+            thread.join(timeout=2)
+        assert recovered.result(timeout=1) == {"done": True}
+        assert recovery_calls == ["contract"]

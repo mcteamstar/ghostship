@@ -28,13 +28,13 @@ def signed_payload(subject: str, sender: str, body: bytes) -> bytes:
     )
 
 
-def signed_message(subject: str, signature: str) -> bytes:
+def signed_message(subject: str, signature: str, sender: str = SENDER, body: bytes = BODY) -> bytes:
     return (
-        f"From: {SENDER}\n"
+        f"From: {sender}\n"
         f"Subject: {subject}\n"
         f"X-Admiral-Sig: {signature}\n"
         "\n"
-    ).encode("utf-8") + BODY
+    ).encode("utf-8") + body
 
 
 def run_verifier(podman: list[str], image: str, message: bytes, secret: str | None):
@@ -87,6 +87,15 @@ def main() -> None:
     malformed_signature = base64.urlsafe_b64encode(b"malformed").decode("ascii").rstrip("=")
     malformed = signed_message(subject, malformed_signature)
     secret = f"admiral-signature-test-{uuid.uuid4().hex}"
+    short_key = f"{secret}-short"
+    multipart = valid.replace(
+        b"\n\n", b'\nContent-Type: multipart/mixed; boundary="fixture"\n\n--fixture\n\n', 1,
+    ) + b"--fixture--\n"
+    unicode_subject = "Vérification de l’amiral"
+    unicode_signature = base64.urlsafe_b64encode(
+        private_key.sign(signed_payload(unicode_subject, SENDER, BODY))
+    ).decode("ascii")
+    encoded_message = signed_message(unicode_subject, unicode_signature)
 
     subprocess.run(
         podman + ["secret", "create", secret, "-"],
@@ -95,13 +104,24 @@ def main() -> None:
         capture_output=True,
     )
     try:
+        subprocess.run(
+            podman + ["secret", "create", short_key, "-"],
+            input=public_key[:-1], check=True, capture_output=True,
+        )
         expect_exit(run_verifier(podman, args.image, valid, secret), 0, "valid signature")
         expect_exit(run_verifier(podman, args.image, tampered, secret), 1, "tampered message")
         expect_exit(run_verifier(podman, args.image, malformed, secret), 1, "malformed signature")
         expect_exit(run_verifier(podman, args.image, valid, None), 2, "missing public key")
+        expect_exit(run_verifier(podman, args.image, valid, short_key), 2, "wrong key length")
+        expect_exit(run_verifier(podman, args.image, signed_message(subject, "a"), secret), 1, "invalid base64url")
+        expect_exit(run_verifier(podman, args.image, multipart, secret), 1, "multipart")
+        expect_exit(run_verifier(podman, args.image, signed_message(subject, signature, "Different <other@localhost>"), secret), 1, "tampered From")
+        folded = signed_message(subject, signature, "Admiral\r\n <admiral@localhost>")
+        expect_exit(run_verifier(podman, args.image, folded, secret), 1, "folded From")
+        expect_exit(run_verifier(podman, args.image, encoded_message, secret), 0, "UTF-8 subject")
     finally:
         subprocess.run(
-            podman + ["secret", "rm", secret],
+            podman + ["secret", "rm", secret, short_key],
             check=False,
             capture_output=True,
         )

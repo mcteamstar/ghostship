@@ -22,14 +22,28 @@ intentionally NOT part of `Config`.
 from __future__ import annotations
 
 import ipaddress
+import json
 import logging
 import math
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 class ConfigError(ValueError):
     """Raised when an environment variable cannot be parsed into its expected type."""
+
+
+def _optional_ceiling(name: str, minimum: int = 1) -> int | None:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        return None
+    try:
+        limit = int(value)
+    except ValueError:
+        raise ConfigError(f"{name} must be an integer of at least {minimum}") from None
+    if limit < minimum:
+        raise ConfigError(f"{name} must be an integer of at least {minimum}")
+    return limit
 
 
 def _env_bool_default_on(name: str) -> bool:
@@ -340,11 +354,14 @@ class Config:
     # 2026-12-06: pinned KiroCrew v0.14.2 stable (TRN-396), Kiro CLI 2.37.1.
     # Verified multi-arch index; amd64 and arm64 manifests share the seeded DB schema.
     # Native path-based scratch sealing still fails under rootless SELinux; keep patch.
-    kc_base_image: str = "ghcr.io/kirodotdev/kirocrew@sha256:7ba965385c0d7b060b3d9342ca3265911a9f9f9a24d5e71361122bfeb7ccdc6a"
+    kc_base_image: str = "ghcr.io/kirodotdev/kirocrew@sha256:81581a6f110985a12a0435090f2cdb1f5bca9f2f9ec001067cbd9a6bd3ab3947"
 
     # ── Crew lifecycle ───────────────────────────────────────────────────────
     ga_max_crews: int = 100
     ga_max_active_crews: int = 3
+    ga_crew_cpu_millicores: int | None = None
+    ga_crew_memory_mb: int | None = None
+    ga_crew_pids: int | None = None
     ga_idle_timeout_secs: int = 300
 
     # ── Model ────────────────────────────────────────────────────────────────
@@ -454,6 +471,8 @@ class Config:
     # proxy (litellm, OpenRouter, LM Studio, etc.) without image changes.
     # Has no effect for non-Claude backends. Default: unset.
     anthropic_base_url: str = ""
+    ga_claude_profiles: dict = field(default_factory=dict)
+    ga_codex_profiles: dict = field(default_factory=dict)
 
     # CLAUDE_CODE_OAUTH_TOKEN: long-lived token from `claude setup-token`,
     # delivered as the ga-claude-code-oauth-token Podman secret and injected into
@@ -563,6 +582,9 @@ class Config:
             kc_base_image=os.environ.get("KC_BASE_IMAGE", cls.kc_base_image),
             ga_max_crews=_env_int("GA_MAX_CREWS", "100"),
             ga_max_active_crews=_env_int("GA_MAX_ACTIVE_CREWS", "3"),
+            ga_crew_cpu_millicores=_optional_ceiling("GA_CREW_CPU_MILLICORES", 10),
+            ga_crew_memory_mb=_optional_ceiling("GA_CREW_MEMORY_MB"),
+            ga_crew_pids=_optional_ceiling("GA_CREW_PIDS"),
             ga_idle_timeout_secs=_env_int("GA_IDLE_TIMEOUT_SECS", "300"),
             kc_model_default=os.environ.get("KC_MODEL_DEFAULT", ""),
             kc_model_kiro_override=os.environ.get("KC_MODEL_KIRO_OVERRIDE", ""),
@@ -599,6 +621,8 @@ class Config:
             ga_orders_dir=os.environ.get("GA_ORDERS_DIR", ""),
             ga_crew_agent=ga_crew_agent,
             anthropic_api_key=os.environ.get("ANTHROPIC_API_KEY", ""),
+            ga_claude_profiles=json.loads(os.environ.get("GA_CLAUDE_PROFILES") or "{}"),
+            ga_codex_profiles=json.loads(os.environ.get("GA_CODEX_PROFILES") or "{}"),
             anthropic_base_url=os.environ.get("ANTHROPIC_BASE_URL", "").strip(),
             claude_code_oauth_token=os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", ""),
             openai_api_key=os.environ.get("OPENAI_API_KEY", ""),

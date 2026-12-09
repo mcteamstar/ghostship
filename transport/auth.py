@@ -492,12 +492,15 @@ class RateLimitMiddleware(AsyncMiddlewareBase):
             return
         method = scope.get("method", "")
         endpoint_key = self._match_endpoint(method, path)
+        bearer = _validated_bearer_token(scope, self._api_key)
+        # Unclassified routes can still reach bearer failure accounting.
+        if endpoint_key is None and self._api_key and not bearer:
+            endpoint_key = "mcp"
         limiter = self._limiters.get(endpoint_key) if endpoint_key else None
         if limiter is None:
             await self.app(scope, receive, send)
             return
 
-        bearer = _validated_bearer_token(scope, self._api_key)
         caller = self._caller_key(scope, bearer)
 
         if not limiter.record(caller):
@@ -660,19 +663,18 @@ class BearerAuthMiddleware(AsyncMiddlewareBase):
                 await response(scope, receive, send)
                 return True
 
-        # Pattern match for /internal/crews/{id}/mail-subjects (TRN-370) — transport-secret-only,
-        # no bearer key required. Consumed by ga-radar.
+        # Per-crew Radar reads — transport-secret-only, with no bearer key required.
         if (
             scope["method"] == "GET"
             and len(_parts) == 4
             and _parts[0] == "internal"
             and _parts[1] == "crews"
-            and _parts[3] in ("mail-subjects", "mail-history")
+            and _parts[3] in ("mail-subjects", "mail-history", "bots")
         ):
-            subjects_handler = self._public_routes.get(("GET", f"/internal/crews/*/{_parts[3]}"))
-            if subjects_handler is not None:
+            radar_handler = self._public_routes.get(("GET", f"/internal/crews/*/{_parts[3]}"))
+            if radar_handler is not None:
                 request = Request(scope, receive)
-                response = await subjects_handler(request)
+                response = await radar_handler(request)
                 await response(scope, receive, send)
                 return True
 
@@ -692,6 +694,35 @@ class BearerAuthMiddleware(AsyncMiddlewareBase):
                 response = await refresh_handler(request)
                 await response(scope, receive, send)
                 return True
+
+        # Pattern match for TRN-413 bot report-grant routes — 6-segment
+        # /internal/crews/{id}/bots/{role}/report-grant  (POST)
+        # /internal/crews/{id}/bots/{role}/reports        (GET)
+        # Both are transport-secret-only, no bearer key required. Consumed by ga-radar.
+        if (
+            len(_parts) == 6
+            and _parts[0] == "internal"
+            and _parts[1] == "crews"
+            and _parts[3] == "bots"
+        ):
+            if scope["method"] == "POST" and _parts[5] == "report-grant":
+                grant_handler = self._public_routes.get(
+                    ("POST", "/internal/crews/*/bots/*/report-grant")
+                )
+                if grant_handler is not None:
+                    request = Request(scope, receive)
+                    response = await grant_handler(request)
+                    await response(scope, receive, send)
+                    return True
+            if scope["method"] == "GET" and _parts[5] == "reports":
+                reports_handler = self._public_routes.get(
+                    ("GET", "/internal/crews/*/bots/*/reports")
+                )
+                if reports_handler is not None:
+                    request = Request(scope, receive)
+                    response = await reports_handler(request)
+                    await response(scope, receive, send)
+                    return True
 
         return False
 

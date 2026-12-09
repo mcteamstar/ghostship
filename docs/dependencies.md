@@ -13,7 +13,7 @@ python3 scripts/dependency_check.py check
 
 ## Version sources and what they mean
 
-- Python packages come from `transport/requirements.txt`, `radar/requirements.txt` and the base-admission Containerfile. Exact pins and bounded ranges are kept as declared. A range is not an installed resolution.
+- Python packages come from `transport/requirements.txt`, `tests/requirements.txt`, `radar/requirements.txt` and the base-admission Containerfile. Exact pins and bounded ranges are kept as declared. A range is not an installed resolution.
 - npm adapters and CLIs are installed by `crews/spec-ops/toolchains/*.sh`; OpenSpec is installed by its Containerfile. The Codex CLI is supplied by the Codex ACP adapter and must not be inventoried as a separately installed package.
 - The KiroCrew base image is digest-pinned in the admission Containerfile, with a matching default in `transport/config.py`. Kiro CLI and base OS packages are inherited. Check the actual image before claiming installed versions.
 - Python, Radar and Caddy images use their declared image tags. A tag is a candidate selector, not proof of an immutable image digest or installed package set.

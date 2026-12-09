@@ -165,7 +165,7 @@ class TestOnDemandRecoveryRestartExercise(unittest.TestCase):
                 raise ConnectionError("gateway unavailable")
             if route == "/api/members/ghost/thread":
                 self.assertTrue(self.life._get_recovery_lock(crew_id).locked())
-                return {}
+                return {"member": "ghost", "slug": "ghost", "slot_key": "dashboard:fixture-ghost"}
             if route == path:
                 self.assertEqual(target["cookie"], "fresh-cookie")
                 return {"done": True}
@@ -193,7 +193,7 @@ class TestOnDemandRecoveryRestartExercise(unittest.TestCase):
             patch("transport.launcher._validate_static_credential"),
             patch.object(self.life, "_wait_gateway", return_value=True),
             patch.object(self.life, "_mint_cookie", return_value="fresh-cookie"),
-            patch.object(self.life, "_mint_internal_cookie", return_value=None),
+            patch.object(self.life, "_prepare_internal_session", return_value=None),
             patch.object(self.life, "_patch_crew_config"),
             patch.object(self.life, "_deployed_agent_names", return_value=["ghost.json"]),
             patch.object(client, "probe", return_value=False),
@@ -226,11 +226,10 @@ class TestOnDemandRecoveryRestartExercise(unittest.TestCase):
             patch.object(self.life, "_probe_gateway", return_value=True),
             patch.object(self.life, "_wait_gateway", return_value=True),
             patch.object(self.life, "_mint_cookie", side_effect=lambda _p, c, _u: f"fresh-{c}"),
-            patch.object(self.life, "_mint_internal_cookie", return_value=None),
+            patch.object(self.life, "_prepare_internal_session", return_value=None),
             patch.object(self.life, "_patch_crew_config") as patch_config,
             patch.object(self.life, "_deployed_agent_names", return_value=["ghost.json"]),
             patch.object(self.life, "_enroll_crew_members") as enroll,
-            patch.object(self.life, "_write_dashboard_cookie"),
             patch.object(self.life, "_crew_api", side_effect=_recording_api),
             patch.object(self.life, "_crew_api_with_recovery", recovery_api),
             patch.object(self.reg_mod, "_touch_crew"),

@@ -7,65 +7,115 @@ Binds deployed agents to named KiroCrew member threads at launch and restart, re
 
 ### Requirement: Agent enrollment at crew launch
 
-Before a crew is ready, the transport SHALL enroll each deployed agent through the gateway, record enrolled slugs, and repeat enrollment after restart. Enrollment SHALL be idempotent and a per-agent failure SHALL NOT prevent launch.
+Ghostship SHALL reconcile deployed Academy roles with their existing named KiroCrew Bots after gateway readiness. It SHALL record a role as enrolled only when the gateway confirms its member and standing-thread binding. Reconciliation SHALL be idempotent and failures SHALL be observable and retryable per role.
 
 #### Scenario: Agents are enrolled at fresh crew launch
 
-- **WHEN** a crew is launched
-- **THEN** the transport calls `POST /api/members/{slug}/thread` for each
-  deployed agent after the gateway is ready
-- **THEN** `enrolled_agents` is persisted in the crew registry
+- **WHEN** a crew launches and its gateway becomes ready
+- **THEN** Ghostship opens or recovers each deployed role's standing thread and records the role, member, and returned slot key after verification
+- **AND** the registry's `enrolled_agents` list contains only verified roles
 
 #### Scenario: Enrollment survives crew restart
 
-- **WHEN** a stopped crew is restarted
-- **THEN** the transport re-enrolls all agents before declaring the crew ready
-- **THEN** `enrolled_agents` is updated in the crew registry
+- **WHEN** a stopped crew or its gateway restarts with the same role and memory configuration
+- **THEN** reconciliation reuses the existing Bot and standing history and refreshes the binding before member routing resumes
 
 #### Scenario: Enrollment is idempotent and non-fatal
-- **WHEN** an already-enrolled agent is enrolled again, or one agent enrollment fails during launch
-- **THEN** duplicate enrollment is a no-op and a per-agent failure does not prevent the crew from launching
+
+- **WHEN** enrollment is repeated for an existing role or another role fails verification
+- **THEN** the existing Bot and history remain intact and the failure is reported without blocking healthy roles
+
+#### Scenario: Legacy registry is reconciled before routing
+
+- **WHEN** an existing crew has only enrollment names recorded
+- **THEN** Ghostship verifies its member bindings before using them for routing
+
+#### Scenario: Conflicting bindings are rejected
+
+- **WHEN** the gateway reports a different member for the requested role or two roles resolve to the same slot
+- **THEN** Ghostship declines the conflicting binding and reports the affected role
+
+#### Scenario: Gateway authentication changes during reconciliation
+
+- **WHEN** enrollment resolves a standing thread while the crew's gateway authentication context changes
+- **THEN** the superseded result cannot be published or used to route a task
+- **AND** Ghostship uses a binding verified for the current context or defers with a retryable reason
 
 ### Requirement: Agent memory store defaults at enrollment
 
-Each enrolled agent SHALL use `memory_store: "default"`; the gateway SHALL own vector-similarity defaults without additional memory configuration keys.
+Deployed roles SHALL use the default memory store unless an explicit pilot configuration selects a compatible private store. KiroCrew SHALL own vector retrieval defaults.
 
 #### Scenario: memory_store "default" accepted under KiroCrew 0.9.0
 
-- **WHEN** a crew is launched against a KiroCrew 0.9.0+ base image
-- **THEN** the agent enrollment payload containing `"memory_store": "default"` is accepted by the gateway without a validation error
-- **THEN** the enrolled agent has a working memory store using vector-similarity retrieval
+- **WHEN** a crew launches without a private-memory pilot
+- **THEN** its roles enroll with the default memory store and gateway-managed retrieval settings
 
 #### Scenario: No extra memory config key required at enrollment
 
-- **WHEN** a crew is launched against a KiroCrew 0.9.0+ base image
-- **THEN** the enrollment payload contains no embedding-model, ranking-mode, or re-embedding config key beyond `"memory_store": "default"`
-- **THEN** the crew launches and agents enroll successfully without those keys
+- **WHEN** a crew enrolls a role with the default memory store
+- **THEN** Ghostship supplies no embedding model, ranking mode, or re-embedding override
+
+#### Scenario: Pilot uses its gateway-selected thread
+
+- **WHEN** an opted-in pilot opens its thread under a supported private store
+- **THEN** Ghostship records the returned binding and uses it for enrolled dispatch
+- **AND** the original store and thread history are retained for rollback
+
 ### Requirement: Member-based dispatch for enrolled agents
 
-Dispatch SHALL route enrolled agents to `dashboard:member-{slug}` and echo the clean name; unenrolled agents and explicit `slot=False` SHALL dispatch headless with no `parent_session` and a null slot. `slot` SHALL accept only `None` or `False`.
+Dispatch SHALL use the gateway-verified standing thread for enrolled roles and echo the clean name. Roles outside the deployed member roster and explicit `slot=False` SHALL dispatch headless with no parent session and a null slot. Legacy `slot=True` SHALL follow the default route with a warning, and named slots SHALL be rejected.
 
 #### Scenario: Enrolled agent dispatch uses member slot
 
-- **WHEN** `dispatch(agent="ghost", crew_id=...)` is called on a crew with
-  `enrolled_agents` containing `"ghost"` and `slot` is omitted
-- **THEN** the spawned task uses `parent_session="dashboard:member-ghost"`
-- **THEN** the returned slot echoes `"ghost"`
+- **WHEN** Ghost is dispatched with default slot selection
+- **THEN** the spawned task uses the verified Ghost thread key as its parent session and the returned slot is `ghost`
 
 #### Scenario: Unenrolled agent falls back to bridge/headless
 
-- **WHEN** `dispatch(agent="custom", crew_id=...)` is called on a crew whose
-  `enrolled_agents` does not contain `"custom"` and `slot` is omitted
-- **THEN** the task is dispatched headless with no `parent_session`
-- **THEN** the returned slot is `null`
+- **WHEN** a permitted agent outside the deployed member roster is dispatched with default slot selection
+- **THEN** the task is dispatched headless with a null slot
 
 #### Scenario: Explicit headless overrides member slot
 
-- **WHEN** `dispatch(agent="ghost", slot=False, crew_id=...)` is called on a
-  crew with `enrolled_agents` containing `"ghost"`
-- **THEN** the task is dispatched headless with no `parent_session`
-- **THEN** the returned slot is `null`
+- **WHEN** a permitted agent is dispatched with `slot=False`
+- **THEN** the task is dispatched headless with a null slot
 
 #### Scenario: Only supported slot values are accepted
-- **WHEN** `dispatch` receives a `slot` value other than `None` or `False`
-- **THEN** the request is rejected as an invalid slot value
+
+- **WHEN** dispatch receives a named slot
+- **THEN** dispatch rejects the slot input
+
+#### Scenario: Captain requires the verified Raven binding
+
+- **WHEN** Captain is ready to start a retained run
+- **THEN** it uses Raven's verified thread key as the parent session or defers the spawn with a retryable reason
+
+### Requirement: Native Banshee enrollment is opt-in and verified
+
+A disposable reviewer pilot SHALL compare native Banshee with the Academy baseline on the same seeded review and SHALL preserve the default enrollment path for other crews.
+
+#### Scenario: Pilot enrollment repeats
+
+- **WHEN** the enrolled pilot is reconciled or restarted
+- **THEN** the same Bot ID and history remain accessible and the verified thread key routes retained tasks
+
+#### Scenario: Native identifiers differ from the Academy role
+
+- **WHEN** the pilot Bot ID, gateway member name or slug differs from the Academy role
+- **THEN** the pilot verifies the identity and thread in the same crew and gateway context before routing by Academy role
+- **AND** an uncorroborated or colliding binding defers pilot dispatch
+
+#### Scenario: Pilot execution paths match the role
+
+- **WHEN** the pilot runs a dashboard turn, retained task and child worker on the seeded review
+- **THEN** each uses the expected backend and credential profile, workspace access and role capabilities for that execution path
+
+#### Scenario: Native provisioning lacks parity
+
+- **WHEN** a required ability, approval, workspace or backend behavior cannot be matched
+- **THEN** the pilot records the gap and normal Academy routing remains available
+
+#### Scenario: Pilot rolls back
+
+- **WHEN** the original config and saved thread binding are restored
+- **THEN** the original thread and its history reopen

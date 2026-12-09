@@ -6,7 +6,7 @@ Called by the thin bin/start.sh prereq-check shim via:
 
 This module:
 1. Parses --config and --machine-name flags.
-2. Resolves config via start_ops / yaml_config (no eval).
+2. Resolves config via yaml_config (no eval).
 3. Delegates Podman machine/socket start to podman_setup.
 4. Brings up the compose stack via subprocess (no eval, env as explicit dict).
 5. Verifies readiness via urllib.request poll on /health.
@@ -168,7 +168,10 @@ def main() -> None:
 
     # ── 4. Health check ───────────────────────────────────────────────────────
     scheme = "https" if tls_mode and tls_mode != "off" else "http"
-    probe_url = _probe_base(host, port, scheme) + "/health"
+    domain = cfg.get("GA_PORTAL_DOMAIN", "")
+    # For tailscale TLS, the cert is issued for the domain — probe via FQDN.
+    probe_host = domain if tls_mode in ("tailscale", "file") and domain else host
+    probe_url = _probe_base(probe_host, port, scheme) + "/health"
     _health_check(probe_url)
 
 

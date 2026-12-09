@@ -48,6 +48,11 @@ try:
 except ImportError:
     from transport.config import Config  # local dev
 
+try:
+    from .inference_routes import check_route, resolve_route
+except ImportError:  # container entry point
+    from inference_routes import check_route, resolve_route
+
 logger = logging.getLogger(__name__)
 
 # Serialize completion and logout so a newly committed credential cannot be
@@ -298,27 +303,36 @@ class LoginFlow(ABC):
             "POST", "/libpod/containers/create",
             json=self._container_create_payload(name),
         )
-        podman.container_start(name)
+        try:
+            podman.container_start(name)
+        except Exception:
+            removed = self._nuke_container(podman, name)
+            if removed is False:
+                raise RuntimeError(f"Login container failed to start and cleanup failed: {name}") from None
+            raise RuntimeError("Login container failed to start and was removed.") from None
         logger.info(
             "[%s] Started ephemeral login container %s", self.backend, name
         )
         return name
 
-    def _nuke_container(self, podman, name: str) -> None:
+    def _nuke_container(self, podman, name: str) -> bool:
         """Best-effort stop and remove the login container."""
         if not name.startswith(self.container_prefix):
             logger.warning(
                 "[%s] Refusing to nuke non-login container: %r", self.backend, name
             )
-            return
+            return False
         try:
             podman.container_stop(name)
         except Exception:
             pass
         try:
             podman.container_remove(name)
-        except Exception:
-            pass
+        except Exception as exc:
+            if getattr(getattr(exc, "response", None), "status_code", None) != 404:
+                logger.warning("[%s] Login container removal failed: %s", self.backend, name)
+                return False
+        return True
 
     def initiate(self, podman, pending_extra: dict | None = None,
                  profile: str = "default") -> dict:
@@ -343,6 +357,12 @@ class LoginFlow(ABC):
         sentinel immediately before releasing the lock so concurrent callers
         cannot race past the pending check.
         """
+        method = {"claude": "oauth", "codex": "chatgpt"}.get(self.backend)
+        if method:
+            try:
+                resolve_route(cfg, self.backend, profile, method)
+            except ValueError as exc:
+                return {"error": str(exc)}
         # Merge profile into pending_extra so it travels with the flow state.
         if pending_extra is None:
             pending_extra = {"profile": profile}
@@ -408,8 +428,6 @@ class LoginFlow(ABC):
                     self._pending = None
             return {"error": f"Failed to start {self._binary_name()} login: {e}"}
 
-        pty_sock.setblocking(False)
-
         # Run PTY read loop via the shared helper (imported from lifecycle to
         # avoid duplicating the select-loop logic)
         try:
@@ -417,16 +435,31 @@ class LoginFlow(ABC):
         except ModuleNotFoundError:
             from transport.lifecycle import _run_pty_login_flow  # local dev
 
-        login_url, login_code = _run_pty_login_flow(
-            pty_sock=pty_sock,
-            prompt_patterns=self._prompt_patterns(),
-            url_patterns=self._url_patterns(),
-            code_pattern=self._code_pattern(),
-            deadline_secs=45.0,
-            initial_bytes=leftover,
-            require_code=self.backend == "codex",
-            post_url_prompts=self._post_url_prompt_patterns(),
-        )
+        try:
+            pty_sock.setblocking(False)
+            login_url, login_code = _run_pty_login_flow(
+                pty_sock=pty_sock,
+                prompt_patterns=self._prompt_patterns(),
+                url_patterns=self._url_patterns(),
+                code_pattern=self._code_pattern(),
+                deadline_secs=45.0,
+                initial_bytes=leftover,
+                require_code=self.backend == "codex",
+                post_url_prompts=self._post_url_prompt_patterns(),
+            )
+        except Exception:
+            try:
+                pty_sock.close()
+            except OSError:
+                pass
+            removed = self._nuke_container(podman, container)
+            with self._lock:
+                if self._pending is pending:
+                    self._pending = None
+            error = "Login terminal failed to initialise"
+            if not removed:
+                error += f"; cleanup failed for {container}"
+            return {"error": error}
 
         if not login_url:
             try:
@@ -568,21 +601,24 @@ def _propagate_credential(podman, backend: str, profile: str, inject) -> list[st
     """
     with registry:
         targets = [
-            (crew_id, info["container"])
+            (crew_id, dict(info))
             for crew_id, info in registry._reg["crews"].items()
             if info.get("status") == "running"
             and info.get("acp_backend", "kiro") == backend
             and info.get("acp_profile", "default") == profile
         ]
     failed: list[str] = []
-    for crew_id, container in targets:
+    for crew_id, info in targets:
+        container = info["container"]
         try:
-            if _cred_store.get(backend, profile) is None:
+            credential = _cred_store.get(backend, profile)
+            if credential is None:
                 logger.info(
                     "[%s] profile %s no longer stored; skipping injection into crew %s",
                     backend, profile, crew_id,
                 )
                 continue
+            check_route(cfg, podman, info, credential.get("method"), credential=credential)
             inject(podman, container)
         except Exception:
             logger.warning(
@@ -1584,6 +1620,7 @@ async def _handle_login_claude_get_new(request: Request) -> Response:
             "method": st.get("method"),
             "stored_at": st.get("stored_at"),
             "pending_flow": None,
+            **({"base_url": st["base_url"]} if st.get("base_url") else {}),
         })
     # Flow in progress — delegate to the existing claude poll handler
     return await _handle_claude_login_get(request)
@@ -1606,6 +1643,7 @@ async def _handle_login_codex_get_new(request: Request) -> Response:
             "method": st.get("method"),
             "stored_at": st.get("stored_at"),
             "pending_flow": None,
+            **({"base_url": st["base_url"]} if st.get("base_url") else {}),
         })
     return await _handle_codex_login_get(request)
 
@@ -1820,8 +1858,10 @@ async def _handle_login_claude_api_key_post(request: Request) -> Response:
     profile, err = _parse_profile_from_body(body)
     if err is not None:
         return err
+    base_url = (body.get("url") or "").strip() if isinstance(body, dict) else ""
     with _credential_transaction_lock:
-        _cred_store.put("claude", "api-key", secret.strip(), profile=profile)
+        _cred_store.put("claude", "api-key", secret.strip(), profile=profile,
+                        base_url=base_url or None)
     _security.audit_auth_event(
         action="login", outcome="success", account="claude",
         source=_request_source(request), emit=logger.info,
@@ -1832,6 +1872,7 @@ async def _handle_login_claude_api_key_post(request: Request) -> Response:
         "backend": "claude",
         "method": "api-key",
         "stored_at": st.get("stored_at"),
+        **({"base_url": st["base_url"]} if st.get("base_url") else {}),
     })
 
 
@@ -1850,6 +1891,10 @@ async def _handle_login_claude_setup_token_post(request: Request) -> Response:
     if err is not None:
         return err
     with _credential_transaction_lock:
+        try:
+            resolve_route(cfg, "claude", profile, "setup-token")
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
         _cred_store.put("claude", "setup-token", secret.strip(), profile=profile)
     _security.audit_auth_event(
         action="login", outcome="success", account="claude",
@@ -1932,8 +1977,10 @@ async def _handle_login_codex_api_key_post(request: Request) -> Response:
     profile, err = _parse_profile_from_body(body)
     if err is not None:
         return err
+    base_url = (body.get("url") or "").strip() if isinstance(body, dict) else ""
     with _credential_transaction_lock:
-        _cred_store.put("codex", "api-key", secret.strip(), profile=profile)
+        _cred_store.put("codex", "api-key", secret.strip(), profile=profile,
+                        base_url=base_url or None)
     _security.audit_auth_event(
         action="login", outcome="success", account="codex",
         source=_request_source(request), emit=logger.info,
@@ -1944,6 +1991,7 @@ async def _handle_login_codex_api_key_post(request: Request) -> Response:
         "backend": "codex",
         "method": "api-key",
         "stored_at": st.get("stored_at"),
+        **({"base_url": st["base_url"]} if st.get("base_url") else {}),
     })
 
 

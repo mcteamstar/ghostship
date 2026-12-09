@@ -105,10 +105,9 @@ def discover_inputs(root: Path) -> dict[str, object]:
     """Extract declaration keys and values from supported authoritative files."""
     found: dict[str, object] = {}
     for path in sorted(root.rglob("*requirements*.txt")):
-        parts = path.relative_to(root).parts
-        if any(part in SCAN_EXCLUDED_PARTS for part in parts):
-            continue
         rel = relpath(root, path)
+        if rel != "tests/requirements.txt" and any(part in SCAN_EXCLUDED_PARTS for part in path.relative_to(root).parts):
+            continue
         for package, constraint in requirement_entries(path.read_text(encoding="utf-8")).items():
             _set(found, "requirement", rel, package, constraint)
 

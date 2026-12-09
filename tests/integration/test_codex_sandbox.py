@@ -9,6 +9,7 @@ Example: podman --connection ghost-academy run --rm -i --security-opt
 no-new-privileges --cap-drop SYS_ADMIN --cap-drop NET_RAW -v /home/kirocrew --entrypoint python3
 localhost/spec-ops:latest - < tests/integration/test_codex_sandbox.py
 """
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -65,6 +66,8 @@ def main():
         assert (sibling / 'dummy').read_text() == 'dummy-sibling-data'
         assert (private / 'result').read_text() == 'private write succeeded'
         codex = shutil.which('codex')
+        if os.environ.get('REQUIRE_CODEX_SANDBOX_TEST') == '1':
+            assert codex, 'Required Codex CLI is missing from the crew image'
         if codex:
             codex_argv, codex_cleanup = wrap_argv(
                 [codex, '--version'],

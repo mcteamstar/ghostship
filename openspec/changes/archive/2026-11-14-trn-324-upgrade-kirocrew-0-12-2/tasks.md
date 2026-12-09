@@ -34,4 +34,4 @@ the account has available credit.
 ## Workflow follow-up
 
 - After implementation review and merge, sync the delta spec and archive this change.
-- Any Corsair or Carrier deployment, including an adjutant submodule update, requires separate explicit approval.
+- Any Corsair or Carrier deployment, including an deploy repo submodule update, requires separate explicit approval.

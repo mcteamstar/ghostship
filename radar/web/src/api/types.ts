@@ -39,6 +39,7 @@ export interface FleetPayload {
   active_crews?: number | null;
   max_active_crews?: number | null;
   host_memory_available_gb?: number | null;
+  podman_disk_available_bytes?: number | null;
 }
 
 export interface AgentsPayload {
@@ -76,3 +77,10 @@ export type PersonaAgent = (typeof PERSONA_AGENTS)[number];
 export const MAILBOX_ORDER = [
   "ghost", "spectre", "banshee", "wraith", "reaper", "raven", "captain", "admiral",
 ] as const;
+
+/** One async detail section's request state. `idle` means the section is not requested. */
+export type Section<T> =
+  | { state: "idle" }
+  | { state: "loading" }
+  | { state: "ok"; data: T }
+  | { state: "failed"; error: import("./request").RequestError };

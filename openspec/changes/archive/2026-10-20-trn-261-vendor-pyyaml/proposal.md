@@ -35,7 +35,7 @@ Update all internal references:
 - `tests/integration/` — script paths in test helpers
 - `scripts/run.sh` — integration test loop
 - `Containerfile` and `compose.yml` template — any `scripts/` refs
-- `adjutant` deploy script — `pre-deploy.sh` rsync paths
+- the deploy repo deploy script — `pre-deploy.sh` rsync paths
 - `README.md` and `docs/` — any path references
 
 ### 2. Vendor PyYAML into bin/lib/vendor/
@@ -65,5 +65,5 @@ None.
 - `scripts/` — user-facing scripts removed; dev tools remain
 - `ghostship` CLI shim — path constants updated
 - `tests/` — integration test paths updated
-- `adjutant` — deploy script rsync paths updated (separate repo)
+- the deploy repo — deploy script rsync paths updated (separate repo)
 - README, docs — path references updated

@@ -56,7 +56,7 @@ After the move this becomes `"${GHOSTSHIP_DIR}/bin/lib/yaml_config.py"`.
 Invocation changes from `"$_YAML_PYTHON" "$_YAML_CONFIG_HELPER"` to
 `PYTHONPATH="${GHOSTSHIP_DIR}/bin/lib/vendor" python3 "$_YAML_CONFIG_HELPER"`.
 
-**adjutant deploy script**
+**deploy repo script**
 
 `pre-deploy.sh` rsyncs the ghostship repo to starport. It may have hardcoded
 `scripts/` paths that need updating. Check and update before merging.

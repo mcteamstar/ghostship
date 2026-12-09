@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import textwrap
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import pytest
@@ -516,7 +517,8 @@ def _capture_install_bootstrap(
 
     def setup_linux(config):
         captured["setup_calls"].append(config)
-        return f"{config.xdg_runtime_dir}/{config.machine_name}/podman.sock"
+        with patch.object(install_main._podman_setup.platform, "system", return_value="Linux"):
+            return install_main._podman_setup.resolve_socket_path(config)
 
     monkeypatch.setattr(install_main._podman_setup, "setup_podman_linux", setup_linux)
     noop = lambda *args, **kwargs: None
@@ -1146,3 +1148,67 @@ class TestWizardKeyWiring:
         assert out["compose_config"].ga_api_key == "cli-flag-key-88"
         flag_file = Path(out["data_dir"]) / "ga-api-key.flag"
         assert flag_file.read_text(encoding="utf-8") == "cli-flag-key-88"
+
+
+@pytest.mark.parametrize(
+    "exists,baked_version,baked_toolchains,transport_cold,crew_cold",
+    [(False, "", "", False, False), (True, "1.2.3", "codex", False, False),
+     (True, "1.2.2", "", True, True)],
+)
+def test_build_images_applies_cache_flags(monkeypatch, exists, baked_version, baked_toolchains, transport_cold, crew_cold):
+    import importlib
+
+    monkeypatch.syspath_prepend(str(REPO_ROOT / "bin" / "lib"))
+    installer = importlib.import_module("install_main")
+    builds = {}
+
+    def podman(args, **_options):
+        match args[1:]:
+            case ["image", "exists", _]:
+                return subprocess.CompletedProcess(args, 0 if exists else 1)
+            case ["run", *_]:
+                return subprocess.CompletedProcess(args, 0, stdout=baked_version)
+            case ["inspect", _, "--format", label]:
+                assert "org.ghostship.toolchains" in label
+                return subprocess.CompletedProcess(args, 0, stdout=baked_toolchains)
+            case ["build", "-t", tag, *options]:
+                builds[tag] = options
+                return subprocess.CompletedProcess(args, 0)
+            case _:
+                raise AssertionError(args)
+
+    monkeypatch.setattr(installer.subprocess, "run", podman)
+    monkeypatch.setattr(installer, "_build_radar_bundle", lambda *_: None)
+    installer._build_images(str(REPO_ROOT), ["podman"], "codex", "", "", "1.2.3")
+    assert ("--no-cache" in builds["localhost/transport:latest"]) is transport_cold
+    assert ("--no-cache" in builds["localhost/spec-ops-mid:latest"]) is crew_cold
+    assert ("--no-cache" in builds["localhost/spec-ops:latest"]) is crew_cold
+
+
+@pytest.mark.parametrize("interactive", [False, True])
+def test_post_install_registers_clients_in_wizard(monkeypatch, tmp_path, interactive):
+    import importlib
+    from unittest.mock import Mock
+
+    monkeypatch.syspath_prepend(str(REPO_ROOT / "bin" / "lib"))
+    installer = importlib.import_module("install_main")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    execute = Mock()
+    monkeypatch.setattr(installer.subprocess, "run", execute)
+    installer._post_install(str(REPO_ROOT), "http://localhost:65433", interactive)
+    assert (tmp_path / ".local/bin/ghostship").resolve() == (REPO_ROOT / "ghostship").resolve()
+    if interactive:
+        execute.assert_called_once_with([str(REPO_ROOT / "ghostship"), "setup"], check=False)
+    else:
+        execute.assert_not_called()
+
+
+def test_install_yaml_selects_default_socket_and_port(monkeypatch, tmp_path):
+    result = _capture_install_bootstrap(
+        monkeypatch, tmp_path, repo_yaml="network:\n  port: 65433\nmachine:\n  dedicated: false\n",
+    )
+    config, = result["setup_calls"]
+    assert not config.dedicated
+    assert result["podman_sock"] == f"{config.xdg_runtime_dir}/podman/podman.sock"
+    portal = result["compose_document"]["services"]["ga-portal"]
+    assert "127.0.0.1:65433:65433" in portal["ports"]

@@ -51,7 +51,7 @@
 #     be re-verified against this exact base image before release. Follow the
 #     active upgrade change's image and seed checks; skipping them risks a silent
 #     auth-injection regression.
-ARG KC_BASE_IMAGE=ghcr.io/kirodotdev/kirocrew@sha256:7ba965385c0d7b060b3d9342ca3265911a9f9f9a24d5e71361122bfeb7ccdc6a
+ARG KC_BASE_IMAGE=ghcr.io/kirodotdev/kirocrew@sha256:81581a6f110985a12a0435090f2cdb1f5bca9f2f9ec001067cbd9a6bd3ab3947
 FROM ${KC_BASE_IMAGE}
 
 USER root

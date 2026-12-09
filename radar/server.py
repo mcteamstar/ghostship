@@ -18,9 +18,9 @@ from urllib.parse import urlsplit
 
 # httpx2 is the httpx-compatible HTTP client used in the ghostship stack.
 try:
-    import httpx
-except ImportError:
     import httpx2 as httpx  # type: ignore[no-redef]
+except ImportError:
+    import httpx  # type: ignore[no-redef]
 
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -214,6 +214,98 @@ async def api_crew_mail_subjects(request: Request) -> Response:
 # transport path it is proxied to.
 _CREW_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,48}[a-z0-9]$|^[a-z0-9]$")
 
+async def api_crew_bots(request: Request) -> Response:
+    crew_id = request.path_params["crew_id"]
+    if not _CREW_ID_RE.fullmatch(crew_id):
+        return JSONResponse({"error": "crew not found"}, status_code=404)
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            response = await client.get(
+                f"{TRANSPORT_URL}/internal/crews/{crew_id}/bots",
+                headers={"X-Transport-Token": _TRANSPORT_SECRET},
+            )
+    except httpx.RequestError:
+        return JSONResponse({"error": "Bot roster unavailable"}, status_code=502)
+    if response.status_code == 404:
+        return JSONResponse({"error": "crew not found"}, status_code=404)
+    if response.status_code != 200:
+        return JSONResponse({"error": "Bot roster unavailable"}, status_code=502)
+    return Response(response.content, media_type="application/json", headers={"Cache-Control": "no-store"})
+
+
+_ROLE_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+
+
+async def api_crew_bot_report_grant(request: Request) -> Response:
+    """POST /api/crews/{crew_id}/bots/{role}/report-grant — register a report read grant (TRN-413).
+
+    Body: {"bot_id": str, "slug": str, "expires_at": str|null}
+    Proxies to Transport's internal grant endpoint.
+    """
+    crew_id = request.path_params["crew_id"]
+    role = request.path_params["role"]
+    if not _CREW_ID_RE.fullmatch(crew_id) or not _ROLE_RE.fullmatch(role):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    if not _is_same_origin(request):
+        return JSONResponse({"error": "forbidden"}, status_code=403)
+    try:
+        body = await request.body()
+    except Exception:
+        return JSONResponse({"error": "invalid body"}, status_code=400)
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.post(
+                f"{TRANSPORT_URL}/internal/crews/{crew_id}/bots/{role}/report-grant",
+                content=body,
+                headers={
+                    "X-Transport-Token": _TRANSPORT_SECRET,
+                    "Content-Type": "application/json",
+                },
+            )
+    except httpx.RequestError:
+        return JSONResponse({"error": "grant unavailable"}, status_code=502)
+    if response.status_code == 404:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    if response.status_code not in (200, 201):
+        return JSONResponse({"error": "grant unavailable"}, status_code=502)
+    return Response(response.content, media_type="application/json",
+                    headers={"Cache-Control": "no-store"})
+
+
+async def api_crew_bot_reports(request: Request) -> Response:
+    """GET /api/crews/{crew_id}/bots/{role}/reports — paginated native review report metadata (TRN-413).
+
+    Proxies to Transport's internal reports endpoint.  Returns only neutral
+    metadata — goal text and report bodies are never included.
+    """
+    crew_id = request.path_params["crew_id"]
+    role = request.path_params["role"]
+    if not _CREW_ID_RE.fullmatch(crew_id) or not _ROLE_RE.fullmatch(role):
+        return JSONResponse({"error": "not found"}, status_code=404)
+    page = request.query_params.get("page", "1")
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.get(
+                f"{TRANSPORT_URL}/internal/crews/{crew_id}/bots/{role}/reports",
+                params={"page": page},
+                headers={"X-Transport-Token": _TRANSPORT_SECRET},
+            )
+    except httpx.RequestError:
+        return JSONResponse({"reports": [], "supported": False}, status_code=200,
+                            headers={"Cache-Control": "no-store"})
+    if response.status_code == 404:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    if response.status_code == 503:
+        return JSONResponse({"error": "crew not running"}, status_code=503)
+    if response.status_code == 409:
+        return JSONResponse({"error": "grant stale"}, status_code=409)
+    if response.status_code != 200:
+        return JSONResponse({"reports": [], "supported": False}, status_code=200,
+                            headers={"Cache-Control": "no-store"})
+    return Response(response.content, media_type="application/json",
+                    headers={"Cache-Control": "no-store"})
+
+
 async def api_crew_mail_history(request: Request) -> Response:
     crew_id = request.path_params["crew_id"]
     if not _CREW_ID_RE.fullmatch(crew_id):
@@ -364,6 +456,9 @@ def build_app(static_dir: Path) -> Starlette:
             Route("/api/crews", api_crews),
             Route("/api/crews/mail-activity", api_crew_mail_activity),
             Route("/api/crews/{crew_id}/agents", api_crew_agents),
+            Route("/api/crews/{crew_id}/bots", api_crew_bots),
+            Route("/api/crews/{crew_id}/bots/{role}/report-grant", api_crew_bot_report_grant, methods=["POST"]),
+            Route("/api/crews/{crew_id}/bots/{role}/reports", api_crew_bot_reports),
             Route("/api/crews/{crew_id}/mail-subjects", api_crew_mail_subjects),
             Route("/api/crews/{crew_id}/mail-history", api_crew_mail_history),
             Route("/api/crews/{crew_id}/auth/refresh", api_crew_auth_refresh, methods=["POST"]),

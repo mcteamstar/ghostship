@@ -10,10 +10,11 @@ them at launch time without re-authenticating.
 
 ### Requirement: Credential profiles are stored under a named sub-namespace
 
-The system SHALL store each credential at `credentials/<backend>/<profile>.json`
-where `profile` is an operator-supplied name. The `default` profile is used when
-no profile is specified. Profile names MUST be 1–50 lowercase alphanumeric
-characters or hyphens, starting and ending with an alphanumeric character.
+Credentials SHALL be stored per profile under `DATA_DIR/credentials/<backend>/<profile>.json`
+(mode 0600, directory 0700). Each envelope SHALL carry `backend`, `method`,
+`stored_at`, `provider`, `payload`, and an optional `base_url` field that holds
+the custom inference endpoint associated with this profile. The `base_url` field
+is omitted from envelopes where no URL was supplied at login time.
 
 #### Scenario: Store a named profile
 - **WHEN** a credential is stored for backend `kiro` with profile `corp`
@@ -27,6 +28,14 @@ characters or hyphens, starting and ending with an alphanumeric character.
 #### Scenario: Invalid profile name rejected
 - **WHEN** a credential store operation is attempted with a profile name that contains uppercase letters, spaces, or leading/trailing hyphens
 - **THEN** the operation is rejected with a clear validation error before any write occurs
+
+#### Scenario: Credential with URL is stored
+- **WHEN** an operator logs in with `--url <endpoint>` for an api-key profile
+- **THEN** the credential envelope includes a `base_url` field set to that endpoint
+
+#### Scenario: Credential without URL is stored
+- **WHEN** an operator logs in without `--url`
+- **THEN** the credential envelope has no `base_url` field and existing behavior is unchanged
 
 ### Requirement: The profile name "default" is reserved and may not be supplied explicitly by users
 
@@ -96,8 +105,9 @@ profile. Other profiles for the same backend MUST remain unaffected.
 ### Requirement: Status returns all profiles per backend without secret values
 
 `status_all()` SHALL return a two-level map `{backend → {profile → status_dict}}`.
-Each `status_dict` contains `configured`, `method`, `stored_at`, and `provider`
-fields. No payload or secret value SHALL appear in the output.
+Each `status_dict` contains `configured`, `method`, `stored_at`, `provider`,
+and, when present, `base_url` fields. No payload or secret value SHALL appear
+in the output.
 
 #### Scenario: Status all shows each profile separately
 - **WHEN** `kiro/default` and `kiro/corp` are both stored
@@ -107,6 +117,14 @@ fields. No payload or secret value SHALL appear in the output.
 #### Scenario: Status all shows unconfigured backend with empty profile map
 - **WHEN** no credential exists for `codex`
 - **THEN** `status_all()["codex"]` is an empty dict
+
+#### Scenario: Status shows stored URL for a profile
+- **WHEN** a profile credential carries a `base_url`
+- **THEN** `auth status` and `GET /login/<backend>` include that URL in the profile's status entry
+
+#### Scenario: Status omits URL when not stored
+- **WHEN** a profile credential has no `base_url` field
+- **THEN** status output for that profile shows no URL entry
 
 ### Requirement: HTTP GET /login/<backend> returns per-profile status
 
@@ -126,7 +144,11 @@ returns the status of the `default` profile.
 
 All pasted-secret and device-flow login routes SHALL accept an optional `profile`
 field in the JSON request body. When absent, the credential is stored under
-`default`. The stored credential is associated with the named profile.
+`default`. The stored credential is associated with the named profile. For api-key
+login methods for Claude and Codex, the body MAY also include an optional `url`
+field; when present its value is stored in the credential envelope as `base_url`.
+When absent, the envelope carries no `base_url`. Non-api-key methods SHALL reject
+a supplied `url` with a 400 error.
 
 #### Scenario: Pasted API key stored under named profile
 - **WHEN** `POST /login/kiro/api-key` with body `{"secret": "...", "profile": "corp"}`
@@ -135,6 +157,14 @@ field in the JSON request body. When absent, the credential is stored under
 #### Scenario: Device flow stores under named profile on completion
 - **WHEN** a device-flow login for `kiro/builder-id` was initiated with `profile: "corp"` and completes
 - **THEN** the resulting credential is stored as `kiro/corp`
+
+#### Scenario: API-key login with URL stores the endpoint
+- **WHEN** `POST /login/claude/api-key` or `POST /login/codex/api-key` includes a `url` field
+- **THEN** the stored credential envelope includes `base_url` set to that value
+
+#### Scenario: Non-api-key login rejects URL
+- **WHEN** a hosted or OAuth login path receives a `url` field
+- **THEN** the request is rejected with a 400 error
 
 ### Requirement: HTTP POST /logout/<backend> accepts a profile target
 

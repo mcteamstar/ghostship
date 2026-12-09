@@ -729,3 +729,23 @@ class TestMigrateRequireApiKey(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestInferenceProfiles(unittest.TestCase):
+    def test_profile_config_preserves_explicit_native_endpoint(self):
+        import json
+
+        profiles = {
+            "local": {"base_url": "https://gateway.example", "model": {"default": "local-model"}},
+            "default": {"base_url": None},
+        }
+        tree = {"backends": {"claude": {"profiles": profiles}, "codex": {"profiles": profiles}}}
+        env = yaml_config.flatten_to_env(tree)
+        self.assertEqual(yaml_config.collect_unknown_paths(tree), [])
+        for backend in ("CLAUDE", "CODEX"):
+            self.assertEqual(json.loads(env[f"GA_{backend}_PROFILES"]), profiles)
+
+    def test_profile_config_rejects_credentials_in_url(self):
+        tree = {"backends": {"codex": {"profiles": {"local": {"base_url": "https://secret@gateway.example"}}}}}
+        with self.assertRaisesRegex(ValueError, "without credentials"):
+            yaml_config.flatten_to_env(tree)

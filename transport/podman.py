@@ -24,6 +24,11 @@ from typing import Any, Iterable
 import httpx2 as httpx
 
 try:
+    from pickup_budget import bounded_timeout
+except ModuleNotFoundError:
+    from .pickup_budget import bounded_timeout
+
+try:
     from config import Config  # container: flat /app/
 except ImportError:
     from transport.config import Config
@@ -128,7 +133,7 @@ class ContainerRuntime(ABC):
         workspace_volume: str,
         home_volume: str,
         secrets: list[dict] | None = None,
-
+        resource_limits: dict | None = None,
     ) -> dict: ...
 
     @abstractmethod
@@ -187,7 +192,7 @@ class ContainerRuntime(ABC):
     def secret_create(self, name: str, data: bytes) -> None: ...
 
     @abstractmethod
-    def secret_remove(self, name: str) -> None: ...
+    def secret_remove(self, name: str) -> bool: ...
 
     @abstractmethod
     def worker_run(
@@ -220,7 +225,7 @@ class ContainerRuntime(ABC):
     def container_networks(self, container: str) -> list[str]: ...
 
     @abstractmethod
-    def system_info(self) -> dict: ...
+    def system_info(self, *, timeout: float | None = None) -> dict: ...
 
 
 # ── Podman client ─────────────────────────────────────────────────────────────
@@ -238,6 +243,9 @@ class PodmanClient(ContainerRuntime):
         )
 
     def _req(self, method: str, path: str, **kw: Any) -> Any:
+        timeout = bounded_timeout(kw.get("timeout"))
+        if timeout is not None:
+            kw["timeout"] = timeout
         r = self._c.request(method, path, **kw)
         r.raise_for_status()
         return r.json() if r.content else {}
@@ -253,7 +261,7 @@ class PodmanClient(ContainerRuntime):
         workspace_volume: str,
         home_volume: str,
         secrets: list[dict] | None = None,
-
+        resource_limits: dict | None = None,
     ) -> dict:
         spec: dict[str, Any] = {
             "name": name,
@@ -282,6 +290,8 @@ class PodmanClient(ContainerRuntime):
         # makes a volume-backed path unwritable to the container's own user.
         if secrets:
             spec["secrets"] = secrets
+        if resource_limits:
+            spec["resource_limits"] = resource_limits
         return self._req("POST", "/libpod/containers/create", json=spec)
 
     def container_start(self, name: str) -> None:
@@ -313,7 +323,9 @@ class PodmanClient(ContainerRuntime):
 
     def container_inspect(self, name: str) -> dict:
         """Inspect a container, returning the full JSON object."""
-        r = self._c.get(f"/libpod/containers/{name}/json")
+        timeout = bounded_timeout()
+        options = {} if timeout is None else {"timeout": timeout}
+        r = self._c.get(f"/libpod/containers/{name}/json", **options)
         r.raise_for_status()
         return r.json()
 
@@ -325,7 +337,9 @@ class PodmanClient(ContainerRuntime):
         transient Podman error.  Previously all non-200 responses returned
         False, conflating an I/O error with a genuine absence.
         """
-        r = self._c.get(f"/libpod/containers/{name}/json")
+        timeout = bounded_timeout()
+        options = {} if timeout is None else {"timeout": timeout}
+        r = self._c.get(f"/libpod/containers/{name}/json", **options)
         if r.status_code == 200:
             return True
         if r.status_code == 404:
@@ -340,16 +354,19 @@ class PodmanClient(ContainerRuntime):
         callers can distinguish a stopped/absent container from a transient
         Podman error.  Previously all non-200 responses returned False.
         """
-        r = self._c.get(f"/libpod/containers/{name}/json")
+        timeout = bounded_timeout()
+        options = {} if timeout is None else {"timeout": timeout}
+        r = self._c.get(f"/libpod/containers/{name}/json", **options)
         if r.status_code == 404:
             return False
         if r.status_code != 200:
             r.raise_for_status()  # transient error — let caller decide
         return r.json().get("State", {}).get("Status") == "running"
 
-    def system_info(self) -> dict:
+    def system_info(self, *, timeout: float | None = None) -> dict:
         """Query Podman system info (GET /libpod/info)."""
-        return self._req("GET", "/libpod/info")
+        options = {} if timeout is None else {"timeout": timeout}
+        return self._req("GET", "/libpod/info", **options)
 
     def _demux(self, raw: bytes) -> str:
         """Demux Docker multiplexed stream format into plain text."""
@@ -588,7 +605,7 @@ class PodmanClient(ContainerRuntime):
         r = self._req("POST", f"/libpod/containers/{container}/exec", json=spec)
         exec_id = r["Id"]
 
-        deadline = time.monotonic() + timeout
+        deadline = time.monotonic() + bounded_timeout(timeout)
         # One socket ownership scope: the single finally below closes the socket on
         # every exit path — success, non-zero exit, or timeout.
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -694,7 +711,9 @@ class PodmanClient(ContainerRuntime):
         output = self._demux(bytes(output_buf))
 
         # Inspect the exec to get the exit code — same pattern as container_exec_checked.
-        inspected = self._c.get(f"/libpod/exec/{exec_id}/json")
+        timeout = bounded_timeout()
+        timeout_options = {} if timeout is None else {"timeout": timeout}
+        inspected = self._c.get(f"/libpod/exec/{exec_id}/json", **timeout_options)
         try:
             self._check_response(inspected, "Podman exec inspect")
             exit_code = inspected.json().get("ExitCode")
@@ -731,10 +750,13 @@ class PodmanClient(ContainerRuntime):
             "POST", f"/libpod/containers/{name}/exec", json=spec
         )
         exec_id = created["Id"]
+        timeout = bounded_timeout()
+        timeout_options = {} if timeout is None else {"timeout": timeout}
         started = self._c.post(
             f"/libpod/exec/{exec_id}/start",
             json={"Detach": False},
             headers={"Content-Type": "application/json"},
+            **timeout_options,
         )
         try:
             self._check_response(started, "Podman exec start")
@@ -742,7 +764,9 @@ class PodmanClient(ContainerRuntime):
         finally:
             started.close()
 
-        inspected = self._c.get(f"/libpod/exec/{exec_id}/json")
+        timeout = bounded_timeout()
+        timeout_options = {} if timeout is None else {"timeout": timeout}
+        inspected = self._c.get(f"/libpod/exec/{exec_id}/json", **timeout_options)
         try:
             self._check_response(inspected, "Podman exec inspect")
             exit_code = inspected.json().get("ExitCode")
@@ -818,15 +842,19 @@ class PodmanClient(ContainerRuntime):
             return
         r.raise_for_status()
 
-    def secret_remove(self, name: str) -> None:
+    def secret_remove(self, name: str) -> bool:
         """Remove the Podman secret named ``name`` (best-effort, idempotent)."""
         try:
             self._c.delete(f"/libpod/secrets/{name}").raise_for_status()
-        except httpx.HTTPStatusError as e:
-            if e.response.status_code not in (404,):
-                logger.warning("secret_remove %s failed: %s", name, e)
-        except Exception as e:
-            logger.warning("secret_remove %s failed: %s", name, e)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                return True
+            logger.warning("secret_remove %s failed: %s", name, exc)
+            return False
+        except Exception as exc:
+            logger.warning("secret_remove %s failed: %s", name, exc)
+            return False
+        return True
 
     # ── worker sidecar ────────────────────────────────────────────────────────
 
@@ -1150,6 +1178,35 @@ def _get_host_memory_gb_cached(podman: PodmanClient) -> float | None:
         return value
     except Exception:
         return None
+
+
+_podman_disk_cache: tuple[PodmanClient, float, int | None] | None = None
+_podman_disk_lock = threading.Lock()
+
+
+def _get_podman_disk_available_bytes(podman: PodmanClient | None) -> int | None:
+    """Return graph root headroom from the configured Podman server itself."""
+    global _podman_disk_cache
+    if podman is None:
+        return None
+    if not _podman_disk_lock.acquire(timeout=0.05):
+        return None
+    try:
+        cached = _podman_disk_cache
+        if cached and cached[0] is podman and time.monotonic() - cached[1] < 5:
+            return cached[2]
+        value = None
+        try:
+            store = podman.system_info(timeout=1).get("store", {})
+            allocated, used = store.get("graphRootAllocated"), store.get("graphRootUsed")
+            if type(allocated) is int and type(used) is int and 0 <= used <= allocated:
+                value = allocated - used
+        except Exception:
+            pass
+        _podman_disk_cache = (podman, time.monotonic(), value)
+        return value
+    finally:
+        _podman_disk_lock.release()
 
 
 def _wait_for_memory(podman: PodmanClient, required_gb: float, timeout_secs: int) -> float:

@@ -111,3 +111,32 @@ describe("one section fails and the others keep their data", () => {
     expect(screen.queryByText("Session expired, sign in again")).toBeNull();
   });
 });
+
+it("keeps successful task and mail snapshots through a failed refresh and replaces them on retry", async () => {
+  const agents = vi.fn()
+    .mockImplementationOnce(ok)
+    .mockImplementationOnce(failed)
+    .mockImplementation(() => jsonResponse({ agents: [{ task_id: "live-2", agent: "ghost", done: false }] }));
+  const mail = vi.fn()
+    .mockImplementationOnce(okMail)
+    .mockImplementationOnce(failed)
+    .mockImplementation(() => jsonResponse(historyPayload({ ghost: ["Recovered handoff"] })));
+  await openAlpha({ agents, mail });
+  expect(await screen.findByText("live-1")).toBeInTheDocument();
+  expect(await screen.findByText("Handoff: TRN-371")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh tasks" }));
+  expect(await screen.findByText(/Could not refresh tasks/)).toBeInTheDocument();
+  expect(screen.getByText("live-1")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Retry tasks" }));
+  expect(await screen.findByText("live-2")).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "Messages" }));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh mailbox history" }));
+  expect(await screen.findByText(/Could not refresh mailbox history/)).toBeInTheDocument();
+  expect(screen.getByText("Handoff: TRN-371")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Retry mailbox history" }));
+  expect(await screen.findByText("Recovered handoff")).toBeVisible();
+  expect(screen.queryByText(/Showing the last successful snapshot/)).toBeNull();
+});

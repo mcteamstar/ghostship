@@ -173,7 +173,10 @@ def test_batch_pickup_wait_modes(make_task_service, monkeypatch, timeout, mail_a
         now[0] += seconds
 
     sleeper = Mock(side_effect=sleep)
-    monkeypatch.setattr(task_service, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=sleeper))
+    clock = SimpleNamespace(monotonic=lambda: now[0], sleep=sleeper)
+    monkeypatch.setattr(task_service, "time", clock)
+    from transport import pickup_budget
+    monkeypatch.setattr(pickup_budget, "time", clock)
 
     def mail_counts(*_):
         return {"admiral": int(mail_arrives and gateway.call_count > 0)}

@@ -11,6 +11,7 @@ import { CopyButton } from "./CopyButton";
 import { Dashboard } from "./DashboardLink";
 import { Timestamp } from "./Timestamp";
 import { AgentsSection } from "./detail/AgentsSection";
+import { BotsSection } from "./detail/BotsSection";
 import { CaptainSection } from "./detail/CaptainSection";
 import { CredentialsSection } from "./detail/CredentialsSection";
 import { MailHistory } from "./detail/MailHistory";
@@ -131,6 +132,7 @@ export function CrewInspector({ crew, open, outside, close, fleetUpdatedAt, view
                 controls={<SnapshotControls label="tasks" source="Fleet snapshot" receivedAt={fleetUpdatedAt} />} />}
 
           </div>
+          {view === "Overview" && <div className="overview-block"><BotsSection crew={crew} /></div>}
           {crew.captain && <div className="overview-block">
             <CaptainSection captain={crew.captain} />
           </div>}

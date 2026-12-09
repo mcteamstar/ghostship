@@ -48,4 +48,16 @@ describe("fleet summary (6.2)", () => {
     expect(summaryValue("Free memory")).toBeNull();
     expect(screen.queryByText("Free memory")).toBeNull();
   });
+  it.each([
+    [2 * 1024 ** 3, "2.0 GiB"],
+    [487 * 1024 ** 2, "487 MiB"],
+    [1, "<1 MiB"],
+    [0, "0 MiB"],
+    [null, "Unavailable"],
+    [undefined, "Unavailable"],
+  ])("shows free Podman disk %s as %s", async (bytes, expected) => {
+    await renderFleet(fleet([crew()], { podman_disk_available_bytes: bytes }));
+    expect(summaryValue("Free disk")).toBe(expected);
+  });
+
 });

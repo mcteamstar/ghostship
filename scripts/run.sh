@@ -15,7 +15,7 @@ cd "$REPO_DIR"
 #   - required deps are already importable in the current Python
 VENV_DIR="$REPO_DIR/.venv"
 _need_venv() {
-  python3 -c "import starlette, httpx, pytest, mcp" 2>/dev/null && return 1
+  python3 -c "import starlette, httpx2, pytest, pytest_cov, xdist, mcp" 2>/dev/null && return 1
   return 0
 }
 if [[ "${SKIP_VENV:-0}" == "1" ]] || [[ "${GITHUB_ACTIONS:-}" == "true" ]] || ! _need_venv; then
@@ -25,10 +25,10 @@ elif [[ ! -x "$VENV_DIR/bin/python" ]]; then
   if command -v uv &>/dev/null; then
     uv venv "$VENV_DIR" --quiet
     uv pip install --quiet --python "$VENV_DIR/bin/python" \
-      -r "$REPO_DIR/transport/requirements.txt"
+      -r "$REPO_DIR/tests/requirements.txt"
   else
     python3 -m venv "$VENV_DIR"
-    "$VENV_DIR/bin/pip" install --quiet -r "$REPO_DIR/transport/requirements.txt"
+    "$VENV_DIR/bin/pip" install --quiet -r "$REPO_DIR/tests/requirements.txt"
   fi
   # shellcheck source=/dev/null
   source "$VENV_DIR/bin/activate"
@@ -80,7 +80,7 @@ OVERALL_EXIT=0
 
 run_unit() {
   local category_exit=0
-  python3 -m pytest tests/unit --cov=transport --cov-report=term-missing || category_exit=$?
+  python3 -m pytest tests/unit --cov=transport --cov=bin/lib --cov-report=term-missing || category_exit=$?
 
   return "$category_exit"
 }
@@ -107,6 +107,7 @@ run_integration() {
   done
 
   for python_suite in \
+    "$REPO_DIR/tests/integration/test_kiro_profile_login.py" \
     "$REPO_DIR/tests/integration/test_profile_launch_flow.py" \
     "$REPO_DIR/tests/integration/test_on_demand_recovery.py" \
     "$REPO_DIR/tests/integration/test_crew_gateway_client.py"; do

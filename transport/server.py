@@ -91,6 +91,7 @@ from urllib.parse import quote
 import httpx2 as httpx
 from mcp.server.mcpserver.server import MCPServer
 from starlette.applications import Starlette
+from starlette.datastructures import QueryParams
 from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse, PlainTextResponse, JSONResponse, HTMLResponse
 from starlette.routing import Route, Mount
@@ -685,7 +686,6 @@ try:
         _inject_codex_auth,
         _inject_policy,
         _mint_cookie,
-        _mint_internal_cookie,
         _nuke_login_container,
         _nuke_claude_login_container,
         _nuke_codex_login_container,
@@ -728,7 +728,6 @@ try:
         _to_crew,
         _validate_agent,
         _wait_gateway,
-        _write_dashboard_cookie,
     )
 except ModuleNotFoundError:
     from transport.lifecycle import (  # local dev
@@ -774,7 +773,6 @@ except ModuleNotFoundError:
         _inject_codex_auth,
         _inject_policy,
         _mint_cookie,
-        _mint_internal_cookie,
         _nuke_login_container,
         _nuke_claude_login_container,
         _nuke_codex_login_container,
@@ -817,7 +815,6 @@ except ModuleNotFoundError:
         _to_crew,
         _validate_agent,
         _wait_gateway,
-        _write_dashboard_cookie,
     )
 
 # Academy comp/manifest/validation surface — extracted from lifecycle
@@ -1093,7 +1090,7 @@ def _cookie_near_expiry(cookie: str) -> bool:
 
 
 async def _resolve_crew_for_proxy(
-    path: str, auto_wake: bool = True
+    path: str, auto_wake: bool = True, *, expected_dashboard: tuple[str, str, str] | None = None
 ) -> tuple[str, str, dict] | Response:
     """Resolve the crew targeted by a proxy request path.
 
@@ -1119,6 +1116,16 @@ async def _resolve_crew_for_proxy(
     except (KeyError, ValueError) as e:
         return PlainTextResponse(str(e), status_code=404)
 
+    def matches_dashboard(record: dict) -> bool:
+        return expected_dashboard is None or (
+            not record.get("dashboard_route_pending")
+            and bool(record.get("dashboard_port"))
+            and expected_dashboard == (crew_id, record.get("created_at"), str(record["dashboard_port"]))
+        )
+
+    if not matches_dashboard(crew):
+        return PlainTextResponse("Crew dashboard changed. Return to Radar and reopen the Bot.", status_code=409)
+
     if auto_wake:
         try:
             async with _get_ensure_running_lock(crew_id):
@@ -1134,6 +1141,14 @@ async def _resolve_crew_for_proxy(
                 f"Crew '{crew_id}' was removed while being started",
                 status_code=410,
             )
+
+    if expected_dashboard is not None:
+        try:
+            current = _get_crew(crew_id)
+        except KeyError:
+            current = {}
+        if not matches_dashboard(current) or crew.get("created_at") != current.get("created_at"):
+            return PlainTextResponse("Crew dashboard changed. Return to Radar and reopen the Bot.", status_code=409)
 
     return crew_id, sub_path, crew
 
@@ -1185,7 +1200,12 @@ async def _handle_crew_ui_proxy(request: Request) -> Response:
     if not _dashboard_gate.has_valid_session(request.scope):
         return PlainTextResponse("Unauthorized", status_code=401)
 
-    resolved = await _resolve_crew_for_proxy(request.scope["path"])
+    params = QueryParams(request.scope.get("query_string", b""))
+    if "gs_bot_crew" in params:
+        expected = (params["gs_bot_crew"], params.get("gs_bot_instance", ""), params.get("gs_bot_port", ""))
+        resolved = await _resolve_crew_for_proxy(request.scope["path"], expected_dashboard=expected)
+    else:
+        resolved = await _resolve_crew_for_proxy(request.scope["path"])
     if isinstance(resolved, Response):
         return resolved
     crew_id, sub_path, crew = resolved
@@ -1533,7 +1553,7 @@ async def _handle_crew_dashboard_post(request: Request) -> Response:
 
         # No-op: crew already has a dashboard (checked under the lock).
         existing_port = crew_entry.get("dashboard_port")
-        if existing_port is not None:
+        if existing_port is not None and not crew_entry.get("dashboard_route_pending"):
             _caddy_scheme = "http" if cfg.ga_portal_tls_mode == "off" else "https"
             if cfg.ga_host_url:
                 from urllib.parse import urlparse as _urlparse_d
@@ -1546,12 +1566,16 @@ async def _handle_crew_dashboard_post(request: Request) -> Response:
         # Allocate a new port under the same lock so allocation and registry
         # write are atomic (prevents duplicate port allocation from concurrent
         # POSTs).
-        try:
-            dashboard_port = _caddy_portal.allocate_port()
-        except RuntimeError as e:
-            return JSONResponse({"error": str(e)}, status_code=409)
+        if existing_port is None:
+            try:
+                dashboard_port = _caddy_portal.allocate_port()
+            except RuntimeError as e:
+                return JSONResponse({"error": str(e)}, status_code=409)
+        else:
+            dashboard_port = int(existing_port)
 
-        registry._reg["crews"][crew_id]["dashboard_port"] = dashboard_port
+        crew_entry["dashboard_port"] = dashboard_port
+        crew_entry["dashboard_route_pending"] = True
         # Extract cookie value now, while still holding the lock.
         _crew_cookie_val = registry._reg["crews"][crew_id].get("cookie", "")
 
@@ -1567,7 +1591,13 @@ async def _handle_crew_dashboard_post(request: Request) -> Response:
     else:
         dashboard_url = f"{_caddy_scheme}://localhost:{dashboard_port}/"
 
-    _caddy_portal.register_crew(crew_id, dashboard_port, crew_cookie=_crew_cookie_val)
+    if not _caddy_portal.register_crew(crew_id, dashboard_port, crew_cookie=_crew_cookie_val):
+        return JSONResponse({
+            "dashboard_url": None,
+            "error": "Caddy dashboard registration was not confirmed",
+        }, status_code=502)
+    with registry:
+        registry._reg["crews"][crew_id].pop("dashboard_route_pending", None)
     # Store port→crew mapping for forward_auth lookups.
     _dashboard_gate.register_port(crew_id, dashboard_port)
 
@@ -1606,20 +1636,15 @@ async def _handle_crew_dashboard_delete(request: Request) -> Response:
         return JSONResponse({"dashboard_url": None})
 
     with registry:
-        # Re-check under the lock to prevent double-stop from concurrent DELETEs.
-        existing_port = registry._reg["crews"].get(crew_id, {}).get("dashboard_port")
-        if existing_port is None:
-            return JSONResponse({"dashboard_url": None})
-        # C-1: Extract all needed values and mutate registry under the lock,
-        # then call _caddy_deregister_crew AFTER releasing it to avoid holding
-        # the lock across blocking I/O.
+        registry._reg["crews"][crew_id]["dashboard_route_pending"] = True
+    if _caddy_portal.deregister_crew(crew_id) is False:
+        return JSONResponse({"error": "Caddy dashboard removal was not confirmed"}, status_code=502)
+    with registry:
         _dashboard_gate.release_port(int(existing_port))
         _caddy_portal.release_port(int(existing_port))
-        registry._reg["crews"][crew_id].pop("dashboard_port", None)
-        registry._reg["crews"][crew_id]["dashboard_url"] = None
-
-    # C-1: Deregister from Caddy after releasing _registry_lock.
-    _caddy_portal.deregister_crew(crew_id)
+        crew_entry = registry._reg["crews"][crew_id]
+        crew_entry.pop("dashboard_port", None)
+        crew_entry.pop("dashboard_route_pending", None)
 
     logger.info(
         "DELETE /crews/%s/dashboard — released UI port %d",
@@ -1738,6 +1763,250 @@ async def _handle_internal_crew_mail_activity_get(request: Request) -> Response:
         "bucket_seconds": WINDOW_SECONDS // BUCKET_COUNT,
         "crews": crews_summary,
     })
+
+
+async def _handle_internal_crew_bots_get(request: Request) -> Response:
+    """Project saved member enrollment without connecting to the crew."""
+    crew_id = request.url.path.split("/")[3]
+    try:
+        crew = _get_crew(crew_id)
+    except KeyError:
+        return JSONResponse({"error": "crew not found"}, status_code=404)
+
+    bindings = crew.get("member_bindings") or {}
+    deployed = crew.get("deployed_agents")
+    roles = set(deployed or ()) | set(crew.get("enrolled_agents") or ()) | bindings.keys()
+    bots = [
+        {
+            "role": role,
+            "slug": bindings.get(role, {}).get("slug"),
+            "enrollment": "verified" if role in bindings else "unverified",
+        }
+        for role in sorted(roles)
+    ]
+    return JSONResponse({
+        "bots": bots,
+        "inventory_known": deployed is not None,
+        "crew_instance": crew.get("created_at"),
+        "dashboard_port": None if crew.get("dashboard_route_pending") else crew.get("dashboard_port"),
+    }, headers={"Cache-Control": "no-store"})
+
+
+# ── Report grant endpoints (TRN-413) ─────────────────────────────────────────
+# Path layout: /internal/crews/{crew_id}/bots/{role}/report-grant  (POST)
+#              /internal/crews/{crew_id}/bots/{role}/reports        (GET)
+# Both are transport-secret-only (no bearer key). Radar is the sole consumer.
+
+_REPORT_GRANT_ROLE_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+_REPORT_GRANT_SLUG_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+
+# KiroCrew report API path.  Returns 404/405 on older gateways — handled as
+# "unsupported" rather than an error (design decision 2, TRN-413).
+_KC_REPORTS_PATH = "/api/agents/{slug}/reports"
+
+
+def _report_grant_parts(request: Request) -> tuple[str, str] | None:
+    """Return (crew_id, role) from /internal/crews/{crew_id}/bots/{role}/...
+    or None when the path is malformed.
+    """
+    parts = request.url.path.lstrip("/").split("/")
+    # ["internal", "crews", crew_id, "bots", role, ...]
+    if len(parts) < 6 or parts[0] != "internal" or parts[1] != "crews" or parts[3] != "bots":
+        return None
+    crew_id, role = parts[2], parts[4]
+    if not crew_id or not _REPORT_GRANT_ROLE_RE.fullmatch(role):
+        return None
+    return crew_id, role
+
+
+async def _handle_internal_crew_bots_report_grant_post(request: Request) -> Response:
+    """POST /internal/crews/{crew_id}/bots/{role}/report-grant — register a read grant.
+
+    Body (JSON):
+        bot_id       — the verified native Bot ID for this role
+        slug         — the gateway member slug for this role
+        expires_at   — optional ISO-8601 UTC expiry (null for no expiry)
+
+    Stores the grant scoped to the current crew instance (crew.created_at).
+    Replaces any existing grant for the same role.  Returns 409 when
+    crew_instance has changed since the grant was issued.
+    """
+    parsed = _report_grant_parts(request)
+    if parsed is None:
+        return JSONResponse({"error": "invalid path"}, status_code=400)
+    crew_id, role = parsed
+
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"error": "invalid JSON body"}, status_code=400)
+
+    bot_id = body.get("bot_id", "").strip()
+    slug = body.get("slug", "").strip()
+    if not bot_id or not slug:
+        return JSONResponse({"error": "bot_id and slug are required"}, status_code=400)
+    if not _REPORT_GRANT_SLUG_RE.fullmatch(slug):
+        return JSONResponse({"error": "slug must be 1-64 alphanumeric/hyphen/underscore characters"},
+                            status_code=400)
+    expires_at = body.get("expires_at")  # ISO-8601 string or null
+
+    try:
+        crew = _get_crew(crew_id)
+    except KeyError:
+        return JSONResponse({"error": "crew not found"}, status_code=404)
+
+    crew_instance = crew.get("created_at", "")
+    grant = {
+        "bot_id": bot_id,
+        "slug": slug,
+        "crew_instance": crew_instance,
+        "approved_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "expires_at": expires_at,
+    }
+
+    with _registry_lock:
+        reg = _load_registry()
+        entry = reg["crews"].get(crew_id)
+        if not entry:
+            return JSONResponse({"error": "crew not found"}, status_code=404)
+        grants = dict(entry.get("report_grants") or {})
+        grants[role] = grant
+        entry["report_grants"] = grants
+        _save_registry(reg)
+
+    logger.info("report grant issued: crew=%s role=%s bot_id=%s", crew_id, role, bot_id)
+    return JSONResponse({"ok": True, "crew_id": crew_id, "role": role,
+                         "crew_instance": crew_instance})
+
+
+async def _handle_internal_crew_bots_reports_get(request: Request) -> Response:
+    """GET /internal/crews/{crew_id}/bots/{role}/reports — paginated report metadata.
+
+    Requires a stored report grant for this role. Fetches metadata from the
+    crew gateway using the crew's own cookie.  Strips goal text and report
+    bodies — only neutral metadata and the existing dashboard link are returned.
+
+    Query params:
+        page  — 1-based page number (default 1)
+
+    Responses:
+        200  {"reports": [...metadata...], "has_more": bool, "supported": true}
+        200  {"reports": [], "supported": false}       — gateway lacks report API
+        200  {"reports": [], "supported": true,
+               "denied": true}                         — grant denied/revoked
+        404  crew not found
+        409  crew_instance mismatch (grant is stale)
+        503  crew not running
+    """
+    parsed = _report_grant_parts(request)
+    if parsed is None:
+        return JSONResponse({"error": "invalid path"}, status_code=400)
+    crew_id, role = parsed
+
+    try:
+        crew = _get_crew(crew_id)
+    except KeyError:
+        return JSONResponse({"error": "crew not found"}, status_code=404)
+
+    grants = crew.get("report_grants") or {}
+    grant = grants.get(role)
+    if not grant:
+        return JSONResponse({"reports": [], "supported": True, "denied": True,
+                             "reason": "no_grant"},
+                            headers={"Cache-Control": "no-store"})
+
+    # Reject stale grant (crew was nuked and re-created under same name)
+    if grant.get("crew_instance") != crew.get("created_at", ""):
+        return JSONResponse({"error": "grant is stale — crew_instance changed"},
+                            status_code=409)
+
+    # Honour expiry
+    expires_at_str = grant.get("expires_at")
+    if expires_at_str:
+        try:
+            from datetime import datetime as _dt_cls, timezone as _tz
+            exp = _dt_cls.fromisoformat(expires_at_str.replace("Z", "+00:00"))
+            if _dt_cls.now(_tz.utc) > exp:
+                return JSONResponse({"reports": [], "supported": True, "denied": True,
+                                     "reason": "expired"},
+                                    headers={"Cache-Control": "no-store"})
+        except ValueError:
+            # malformed expiry — fail closed rather than silently granting access
+            return JSONResponse({"reports": [], "supported": True, "denied": True,
+                                 "reason": "expired"},
+                                headers={"Cache-Control": "no-store"})
+
+    if crew.get("status") != "running":
+        return JSONResponse({"error": "crew is not running"}, status_code=503)
+
+    slug = grant.get("slug", "")
+    cookie_val = crew.get("cookie", "")
+    port = crew.get("port", CREW_GATEWAY_PORT)
+    container = crew.get("container", "")
+    gateway_url = f"http://{container}:{port}"
+    cookie_header = f"mc_token_{port}={cookie_val}"
+
+    try:
+        page = max(1, int(request.query_params.get("page", "1")))
+    except (ValueError, TypeError):
+        page = 1
+    path = _KC_REPORTS_PATH.format(slug=slug)
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(
+                f"{gateway_url}{path}",
+                params={"page": page},
+                headers={"Cookie": cookie_header, "Accept": "application/json"},
+            )
+    except Exception as exc:
+        logger.warning("report fetch error crew=%s role=%s: %s", crew_id, role, exc)
+        return JSONResponse({"reports": [], "supported": False},
+                            headers={"Cache-Control": "no-store"})
+
+    # Older gateways return 404/405 for unknown paths — treat as unsupported
+    if resp.status_code in (404, 405):
+        return JSONResponse({"reports": [], "supported": False},
+                            headers={"Cache-Control": "no-store"})
+
+    if resp.status_code == 403:
+        return JSONResponse({"reports": [], "supported": True, "denied": True,
+                             "reason": "gateway_denied"},
+                            headers={"Cache-Control": "no-store"})
+
+    if resp.status_code != 200:
+        logger.warning("report fetch unexpected status crew=%s role=%s status=%d",
+                       crew_id, role, resp.status_code)
+        return JSONResponse({"reports": [], "supported": True, "denied": True,
+                             "reason": "gateway_error"},
+                            headers={"Cache-Control": "no-store"})
+
+    try:
+        raw_data = resp.json()
+    except Exception:
+        return JSONResponse({"reports": [], "supported": False},
+                            headers={"Cache-Control": "no-store"})
+
+    # Project only neutral metadata — never goal text or report bodies (TRN-413).
+    safe_reports = []
+    for item in (raw_data if isinstance(raw_data, list) else raw_data.get("reports") or []):
+        if not isinstance(item, dict):
+            continue
+        safe_reports.append({
+            "report_id": item.get("id") or item.get("report_id"),
+            "created_at": item.get("created_at"),
+            "verdict": item.get("verdict"),
+            "type": item.get("type"),
+            # dashboard_url is the existing Bot dashboard link (never the body)
+            "dashboard_url": item.get("dashboard_url"),
+        })
+
+    has_more = (
+        False if isinstance(raw_data, list)
+        else bool(raw_data.get("has_more") or raw_data.get("next_page"))
+    )
+    return JSONResponse({"reports": safe_reports, "supported": True, "has_more": has_more},
+                        headers={"Cache-Control": "no-store"})
 
 
 async def _handle_internal_crew_agents_get(request: Request) -> Response:
@@ -2031,12 +2300,20 @@ def _restore_caddy_dashboard_routes(restored_crews: dict[str, dict[str, Any]]) -
         port = info.get("dashboard_port")
         if port is None:
             continue
-        _dashboard_gate.register_port(crew_id, int(port))
-        _caddy_portal.register_crew(
+        registered = _caddy_portal.register_crew(
             crew_id,
             int(port),
             crew_cookie=info.get("cookie", ""),
         )
+        with registry:
+            entry = registry._reg["crews"].get(crew_id)
+            if entry is not None:
+                if registered:
+                    entry.pop("dashboard_route_pending", None)
+                else:
+                    entry["dashboard_route_pending"] = True
+        if registered:
+            _dashboard_gate.register_port(crew_id, int(port))
 
 
 health_routes = [
@@ -2138,6 +2415,10 @@ if __name__ == "__main__":
         ("GET",  "/internal/crews/mail-activity"): _handle_internal_crew_mail_activity_get,
         # Per-crew on-demand agents endpoint (TRN-304) — transport-secret-only.
         ("GET",  "/internal/crews/*/agents"): _handle_internal_crew_agents_get,
+        ("GET",  "/internal/crews/*/bots"): _handle_internal_crew_bots_get,
+        # Per-crew report grant management (TRN-413) — transport-secret-only.
+        ("POST", "/internal/crews/*/bots/*/report-grant"): _handle_internal_crew_bots_report_grant_post,
+        ("GET",  "/internal/crews/*/bots/*/reports"): _handle_internal_crew_bots_reports_get,
         # Per-crew mailbox subjects for Radar (TRN-370) — transport-secret-only.
         ("GET",  "/internal/crews/*/mail-subjects"): _handle_internal_crew_mail_subjects_get,
         ("GET",  "/internal/crews/*/mail-history"): _handle_internal_crew_mail_history_get,
@@ -2207,6 +2488,10 @@ if __name__ == "__main__":
             ("GET",  "/internal/crews/mail-activity"): _handle_internal_crew_mail_activity_get,
             # Per-crew on-demand agents endpoint (TRN-304) — transport-secret-only.
             ("GET",  "/internal/crews/*/agents"): _handle_internal_crew_agents_get,
+            ("GET",  "/internal/crews/*/bots"): _handle_internal_crew_bots_get,
+            # Per-crew report grant management (TRN-413) — transport-secret-only.
+            ("POST", "/internal/crews/*/bots/*/report-grant"): _handle_internal_crew_bots_report_grant_post,
+            ("GET",  "/internal/crews/*/bots/*/reports"): _handle_internal_crew_bots_reports_get,
             # Per-crew mailbox subjects for Radar (TRN-370) — transport-secret-only.
             ("GET",  "/internal/crews/*/mail-subjects"): _handle_internal_crew_mail_subjects_get,
             ("GET",  "/internal/crews/*/mail-history"): _handle_internal_crew_mail_history_get,

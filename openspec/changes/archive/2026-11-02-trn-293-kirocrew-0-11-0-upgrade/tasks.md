@@ -48,5 +48,5 @@
   **DONE:** Added v0.11.0 entry with WAL fix, shell reader security fix, CVE list, migration note.
 - [ ] 6.4 Push `release/0.11.0`, open PR to main, merge squash
 - [ ] 6.5 Tag `v0.11.0` on main
-- [ ] 6.6 Bump adjutant submodule to v0.11.0, deploy starport
+- [ ] 6.6 Bump deploy repo submodule to v0.11.0, deploy starport
 - [ ] 6.7 Create GitHub release for v0.11.0

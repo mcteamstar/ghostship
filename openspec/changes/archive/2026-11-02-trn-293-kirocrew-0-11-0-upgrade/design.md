@@ -91,7 +91,7 @@ scripts/run.sh --e2e  # 23 passed expected
 ### D6 — Commit, push, PR → main, tag
 
 Commit on `release/0.11.0`, PR to main, merge squash, tag `v0.11.0`.
-Update adjutant submodule and deploy starport.
+Update deploy repo submodule and deploy starport.
 
 ## KAS engine note (out of scope)
 

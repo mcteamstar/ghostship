@@ -31,6 +31,11 @@ from typing import Any
 import httpx2 as httpx
 
 try:
+    from pickup_budget import PickupTimeout, bounded_timeout
+except ModuleNotFoundError:
+    from .pickup_budget import PickupTimeout, bounded_timeout
+
+try:
     from crew_gateway import (
         CrewGatewayClient, CrewUnresponsiveError, _GATEWAY_DETAIL_LIMIT,
         _crew_cookie, _crew_url, _gateway_error_detail, _spawn_backend,
@@ -91,6 +96,7 @@ try:
         _get_crew_schedules,
         _advance_next_fire_at,
         _get_crew,
+        _get_crew_lifecycle_lock,
         _touch_crew,
         _write_secret_file,
         registry,
@@ -104,15 +110,16 @@ except ModuleNotFoundError:
         _get_crew_schedules,
         _advance_next_fire_at,
         _get_crew,
+        _get_crew_lifecycle_lock,
         _touch_crew,
         _write_secret_file,
         registry,
     )
 
 try:
-    from crew import Crew  # container: flat /app/
+    from crew import Crew, member_parent_session  # container: flat /app/
 except ModuleNotFoundError:
-    from transport.crew import Crew  # local dev
+    from transport.crew import Crew, member_parent_session  # local dev
 
 try:
     from captain import (  # container: flat /app/
@@ -387,43 +394,44 @@ def _to_crew(crew_id: str, crew) -> Crew:
     return Crew.from_dict(crew_id, crew)
 
 
-_DASHBOARD_COOKIE_PATH = "/home/kirocrew/.kiro/crew/.dashboard_cookie"
+# Serialize publication and registry updates for the same crew. A bounded
+# lock table avoids retaining a lock for every historical crew ID.
+_loopback_session_locks = tuple(threading.Lock() for _ in range(32))
+_SPAWN_HELPER_PATH = Path("/skills/ghostship-spawn/scripts/ghostship-spawn")
 
 
-def _write_dashboard_cookie(podman: "PodmanClient", container: str, cookie: str) -> bool:
-    """Write the dashboard cookie value to .dashboard_cookie inside the container.
-
-    Writes ``mc_token_<port>=<value>`` raw value (not the full header) to
-    ``/home/kirocrew/.kiro/crew/.dashboard_cookie`` with mode 0600 so crew
-    members can read it via ``$(cat .dashboard_cookie)`` and construct
-    ``Cookie: mc_token_5476=$COOKIE`` for gateway REST calls.
-
-    Non-fatal — returns True on success, False on failure (logged as WARNING).
-    Parallel to ``.local_secret`` which the gateway writes itself at startup.
-    """
+def _prepare_internal_session(container: str, crew_id: str, *, podman: PodmanClient | None = None) -> bool:
+    """Validate or migrate a crew's internal session and managed spawn helper."""
+    lock = _loopback_session_locks[hash(crew_id) % len(_loopback_session_locks)]
     try:
-        # SEC-2: build a minimal in-memory tar holding the cookie value as a
-        # single member with mode 0600, and untar it into the target directory
-        # via container_archive_put. The cookie value never passes through a
-        # shell, so no interpolation/injection surface exists.
-        dest_dir = os.path.dirname(_DASHBOARD_COOKIE_PATH)
-        member_name = os.path.basename(_DASHBOARD_COOKIE_PATH)
-        payload = cookie.encode("utf-8")
-        buf = io.BytesIO()
-        with tarfile.open(fileobj=buf, mode="w") as tar:
-            info = tarfile.TarInfo(name=member_name)
-            info.size = len(payload)
-            info.mode = 0o600
-            tar.addfile(info, io.BytesIO(payload))
-        buf.seek(0)
-        podman.container_archive_put(container, dest_dir, buf.read())
-        logger.debug("Dashboard cookie written to %s in %s", _DASHBOARD_COOKIE_PATH, container)
+        if podman is None:
+            podman = _get_podman()
+        with lock:
+            with registry:
+                entry = registry._reg["crews"].get(crew_id)
+                if entry is None or entry.get("container") != container:
+                    return False
+                current = entry.get("internal_session")
+            script = Path(__file__).with_name("prepare_loopback_session.py").read_text()
+            helper = _SPAWN_HELPER_PATH.read_text()
+            data = json.dumps({"session": current, "helper": helper}).encode()
+            output = podman.container_exec_stdin(
+                container, ["python3", "-c", script], data, timeout=50,
+            )
+            pair = json.loads(output)
+            if (not isinstance(pair, dict) or pair.get("version") != 1
+                    or pair.get("address") not in ("127.0.0.1", "::1")
+                    or not isinstance(pair.get("cookie"), str) or not pair["cookie"]):
+                return False
+            with registry:
+                entry = registry._reg["crews"].get(crew_id)
+                if entry is None or entry.get("container") != container:
+                    return False
+                entry["internal_session"] = pair
+                entry.pop("internal_cookie", None)
         return True
-    except Exception as exc:
-        logger.warning(
-            "Failed to write dashboard cookie to %s in %s: %s",
-            _DASHBOARD_COOKIE_PATH, container, exc,
-        )
+    except Exception:
+        logger.warning("Crew %s internal gateway session is unavailable", crew_id)
         return False
 
 
@@ -433,11 +441,13 @@ def _refresh_cookie(crew, crew_id: str) -> bool:
     Returns True on success, False on failure. On success the registry is
     updated with the new cookie value so subsequent calls use it.
 
-    Also mints a new internal cookie (loopback-bound, for crew members) and
-    updates ``.dashboard_cookie`` inside the container plus the registry's
-    ``internal_cookie`` field.  Internal cookie failure is non-fatal — the
-    external cookie refresh still returns True.
+    Also reconciles the separate crew-local session before the next check-in.
     """
+    with _get_crew_lifecycle_lock(crew_id):
+        return _refresh_cookie_locked(crew, crew_id)
+
+
+def _refresh_cookie_locked(crew, crew_id: str) -> bool:
     try:
         podman = _get_podman()
     except (FileNotFoundError, RuntimeError, OSError):
@@ -448,14 +458,13 @@ def _refresh_cookie(crew, crew_id: str) -> bool:
     if not new_cookie:
         return False
 
-    # Also mint an internally-bound cookie for crew member spawn auth.
-    new_internal = _mint_internal_cookie(podman, c.container)
-
     with registry:
-        if crew_id in registry._reg["crews"]:
-            registry._reg["crews"][crew_id]["cookie"] = new_cookie
-            if new_internal:
-                registry._reg["crews"][crew_id]["internal_cookie"] = new_internal
+        entry = registry._reg["crews"].get(crew_id)
+        if entry is None or entry.get("cookie") != c.cookie:
+            return False
+        entry["cookie"] = new_cookie
+        entry["member_bindings"] = {}
+        entry["enrolled_agents"] = []
         # H-1 fix: update the in-memory crew dict inside the lock so the
         # registry write and the local reference are both updated atomically.
         # This eliminates the stale-cookie window where the registry is already
@@ -464,14 +473,13 @@ def _refresh_cookie(crew, crew_id: str) -> bool:
         if isinstance(crew, dict):
             crew["cookie"] = new_cookie
 
-    if new_internal:
-        c.internal_cookie = new_internal
-        if isinstance(crew, dict):
-            crew["internal_cookie"] = new_internal
-        _write_dashboard_cookie(podman, c.container, new_internal)
-    else:
-        logger.warning("Internal cookie refresh failed for crew %s", crew_id)
-
+    _prepare_internal_session(c.container, crew_id, podman=podman)
+    if c.member_bindings or c.enrolled_agents:
+        deployed = _deployed_agent_names(podman, c.container)
+        enrollment_crew = crew if isinstance(crew, dict) else c.to_dict()
+        c.member_bindings = _enroll_crew_members(enrollment_crew, crew_id, deployed)
+        c.deployed_agents = enrollment_crew.get("deployed_agents")
+        c.enrolled_agents = list(c.member_bindings)
     logger.info("Cookie refreshed for crew %s", crew_id)
     return True
 
@@ -483,6 +491,8 @@ _gateway_client = CrewGatewayClient(
     refresh_cookie=lambda crew, crew_id: _refresh_cookie(crew, crew_id),
     restore_crew=lambda crew, crew_id: _ensure_crew_running(crew, crew_id),
     removed_crew=_NUKED_DURING_RESTART,
+    current_crew=lambda crew_id: _get_crew(crew_id),
+    member_lifecycle_lock=_get_crew_lifecycle_lock,
 )
 
 
@@ -696,12 +706,14 @@ def _wait_gateway(url: str, timeout: int = 30) -> bool:
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
-            if _http.get(f"{url}/api/ready", timeout=2.0).status_code == 200:
+            if _http.get(f"{url}/api/ready", timeout=bounded_timeout(2.0)).status_code == 200:
                 return True
         # best-effort: connection errors during gateway startup are expected; retry until timeout
+        except PickupTimeout:
+            raise
         except Exception:
             pass
-        time.sleep(1.0)
+        time.sleep(bounded_timeout(1.0))
     return False
 
 
@@ -802,56 +814,6 @@ def _mint_cookie(podman: PodmanClient, container: str, crew_url: str) -> str | N
         return cookie_val or None
     except Exception as e:
         logger.error("Cookie mint failed: %s", e)
-        return None
-
-
-def _mint_internal_cookie(podman: PodmanClient, container: str) -> str | None:
-    """Mint a dashboard cookie bound to 127.0.0.1 by doing the exchange from inside.
-
-    Runs both the token mint and the token exchange inside the container so the
-    resulting session cookie is bound to loopback (127.0.0.1) rather than the
-    transport host's IP.  Crew members can then use this cookie for gateway REST
-    calls (spawn, steer, continue) from inside the container without hitting the
-    IP-mismatch check.
-
-    Returns the raw cookie value (without the ``mc_token_<port>=`` prefix) or
-    None on any failure.  Non-fatal — callers log a WARNING and continue.
-    """
-    try:
-        # Step 1: mint a one-time URL token (runs inside container, unchanged)
-        raw = podman.container_exec(
-            container,
-            ["kirocrew", "token", "--ttl", "24h"],
-        )
-        m = re.search(r'token=([A-Za-z0-9._-]+)', raw)
-        if not m:
-            logger.warning(
-                "Internal cookie mint: could not parse token from `kirocrew token` output "
-                "(%d bytes)", len(raw)
-            )
-            return None
-        token = m.group(1)
-
-        # Step 2: exchange from INSIDE the container so cookie binds to 127.0.0.1
-        curl_out = podman.container_exec(
-            container,
-            ["curl", "-si", f"http://localhost:{CREW_GATEWAY_PORT}/?token={token}"],
-        )
-        cookie_val = ""
-        prefix = f"mc_token_{CREW_GATEWAY_PORT}="
-        empty_marker = f'mc_token_{CREW_GATEWAY_PORT}=""'
-        for line in curl_out.splitlines():
-            low = line.lower()
-            if low.startswith("set-cookie:") and prefix in line and empty_marker not in line:
-                cookie_val = line.split(prefix)[1].split(";")[0].strip()
-                break
-        if not cookie_val:
-            logger.warning("Internal cookie mint: Set-Cookie not found in curl output")
-            return None
-        logger.debug("Internal cookie minted for %s", container)
-        return cookie_val
-    except Exception as exc:
-        logger.warning("Internal cookie mint failed for %s: %s", container, exc)
         return None
 
 
@@ -1025,13 +987,16 @@ def _cleanup_crew_for_nuke(
                 "error": str(exc) or type(exc).__name__,
             })
 
-    # Keep secret cleanup best-effort just as it is for launch rollback.
-    try:
-        if container.startswith(CREW_CONTAINER_PREFIX):
-            crew_id = container[len(CREW_CONTAINER_PREFIX):]
-            podman.secret_remove(f"admiral-pubkey-{crew_id}")
-    except Exception:
-        pass
+    if container.startswith(CREW_CONTAINER_PREFIX):
+        crew_id = container[len(CREW_CONTAINER_PREFIX):]
+        name = f"admiral-pubkey-{crew_id}"
+        try:
+            if podman.secret_remove(name) is False:
+                raise RuntimeError("Podman secret removal was not confirmed")
+        except Exception as exc:
+            if getattr(getattr(exc, "response", None), "status_code", None) != 404:
+                failures.append({"resource": name, "operation": "secret_remove",
+                                 "error": str(exc) or type(exc).__name__})
 
     return failures
 
@@ -1319,6 +1284,7 @@ def _patch_crew_config(
     comp_entry: dict | None = None,
     *,
     backend: str,
+    model_default: str | None = None,
 ) -> None:
     """Patch KiroCrew config while the container is running.
 
@@ -1416,7 +1382,7 @@ def _patch_crew_config(
         agent_overrides["sandbox_allow_unsandboxed_exec"] = True
     # KiroCrew consumes agent.model as its global fallback, below persona pins.
     # Always write auto when unset so reapplying config clears an earlier pin.
-    agent_overrides["model"] = _resolve_backend_default_model(backend) or "auto"
+    agent_overrides["model"] = model_default or _resolve_backend_default_model(backend) or "auto"
 
     # Build the full config override structure passed to patch_crew_config.py.
     # The script deep-merges every top-level key into config.local.json, so
@@ -1493,17 +1459,19 @@ def _patch_crew_config(
 
 
 
-def _deployed_agent_names(podman: PodmanClient, container: str) -> list[str]:
-    """Return the list of agent JSON filenames deployed in this crew container."""
+def _deployed_agent_names(podman: PodmanClient, container: str, *, strict: bool = False) -> list[str] | None:
+    """List deployed agent JSON filenames, or return None if inventory is unavailable."""
     try:
         out = podman.container_exec(container, ["ls", KIRO_AGENTS_DIR])
         return [n.strip() for n in out.splitlines() if n.strip().endswith(".json")]
     except Exception as e:
+        if strict:
+            raise RuntimeError("Could not verify the deployed member roster") from e
         logger.warning("Could not list deployed agents for %s: %s", container, e)
-        return []
+        return None
 
 
-def _enroll_crew_members(crew: dict, crew_id: str, agent_names: list[str]) -> None:
+def _enroll_crew_members(crew: dict, crew_id: str, agent_names: list[str] | None) -> dict[str, dict[str, str]]:
     """Create member DM thread bindings for all agents deployed in this crew.
 
     Calls POST /api/members/{slug}/thread for each agent name (derived from
@@ -1519,18 +1487,68 @@ def _enroll_crew_members(crew: dict, crew_id: str, agent_names: list[str]) -> No
     Must be called after _patch_crew_config and after gateway-ready.
     Failures are logged but non-fatal.
     """
-    slugs = [n.removesuffix(".json") for n in agent_names if n.endswith(".json")]
+    enrollment_crew = dict(crew)
+    slugs = [n.removesuffix(".json") for n in (agent_names or ()) if n.endswith(".json")]
+    bindings: dict[str, dict[str, str]] = {}
+    owners: dict[str, str] = {}
+    conflicts: set[str] = set()
     for slug in slugs:
         try:
-            # Use _crew_api directly (not _crew_api_with_recovery) to avoid
-            # re-entering the per-crew recovery lock — this function is called
-            # from within _ensure_crew_running while that lock may already be
-            # held.  The gateway is confirmed live before enrolment runs, so
-            # the recovery wrapper's restart logic is not needed here.
-            _crew_api(crew, "POST", f"/api/members/{slug}/thread")
-            logger.info("Member DM thread enrolled for %s on crew %s", slug, crew_id)
-        except Exception as e:
-            logger.warning("Member enrollment failed for %s on crew %s: %s", slug, crew_id, e)
+            result = _crew_api(enrollment_crew, "POST", f"/api/members/{slug}/thread")
+            key = result.get("slot_key") if isinstance(result, dict) else None
+            if (
+                not isinstance(key, str) or not key or len(key) > 512
+                or any(not char.isprintable() or char.isspace() for char in key)
+                or result.get("slug") != slug or result.get("member") != slug
+            ):
+                raise ValueError("member thread response does not verify the requested role")
+            if key in conflicts:
+                continue
+            if key in owners:
+                bindings.pop(owners[key], None)
+                conflicts.add(key)
+                raise ValueError("member thread key is shared across roles")
+            owners[key] = slug
+            binding = {"member": slug, "slug": slug, "slot_key": key}
+            bot_id = result.get("bot_id")
+            if isinstance(bot_id, str) and bot_id:
+                binding["bot_id"] = bot_id
+            bindings[slug] = binding
+        except Exception as exc:
+            logger.warning("Member enrollment failed for %s on crew %s: %s", slug, crew_id, exc)
+
+    with registry:
+        entry = registry._reg["crews"].get(crew_id)
+        if (
+            entry is None
+            or entry.get("container") != enrollment_crew.get("container")
+            or entry.get("cookie") != enrollment_crew.get("cookie")
+        ):
+            raise CrewUnresponsiveError(
+                f"Crew {crew_id}: gateway changed during member enrollment. Retry after recovery."
+            )
+        entry.update(member_bindings=bindings, enrolled_agents=list(bindings))
+        if agent_names is not None:
+            entry["deployed_agents"] = slugs
+    crew.update(member_bindings=bindings, enrolled_agents=list(bindings))
+    if agent_names is not None:
+        crew["deployed_agents"] = slugs
+    return bindings
+
+
+def _verify_member_route(crew: dict, crew_id: str, agent: str) -> str | None:
+    """Resolve a deployed role against the authenticated gateway roster."""
+    with _get_recovery_lock(crew_id), _get_crew_lifecycle_lock(crew_id):
+        current = _get_crew(crew_id)
+        bindings = current.get("member_bindings") or {}
+        if agent not in bindings:
+            agents = _deployed_agent_names(_get_podman(), current["container"], strict=True)
+            if f"{agent}.json" not in agents:
+                return None
+            bindings = _enroll_crew_members(current, crew_id, agents)
+        if agent not in bindings:
+            raise RuntimeError(f"Crew {crew_id}: could not verify member thread for {agent}")
+        return member_parent_session(bindings[agent]["slot_key"])
 
 
 def _inject_policy(
@@ -1593,6 +1611,7 @@ def _finish_crew_setup(
     backend: str,
     acp_profile: str = "default",
     credential: dict | None = None,
+    inference_route=None,
 ) -> dict:
     """Complete crew setup after auth is confirmed.
 
@@ -1618,6 +1637,7 @@ def _finish_crew_setup(
         backend=backend,
         acp_profile=acp_profile,
         credential=credential,
+        inference_route=inference_route,
     )
 
 
@@ -2476,6 +2496,7 @@ _task_service = TaskService(
     get_podman=_get_podman,
     sign_in=_kiro_signin,
     record_last_task_at=_record_last_task_at,
+    verify_member_route=_verify_member_route,
 )
 
 # Compatibility exports for existing Python callers.
