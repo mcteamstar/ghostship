@@ -4,6 +4,8 @@
   "args": [
     "--yes",
     "@playwright/mcp@latest",
+    "--browser",
+    "chromium",
     "--headless",
     "--no-sandbox"
   ],

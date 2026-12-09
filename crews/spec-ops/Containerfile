@@ -33,6 +33,16 @@ RUN npm install -g @fission-ai/openspec@2.1.0
 # via PLAYWRIGHT_BROWSERS_PATH (no --executable-path needed).
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
 RUN npx playwright install chromium
+# System deps for the playwright chromium binary (AL2023 — ldd-verified against
+# chromium-1255/chrome-linux-arm64/chrome; same libs needed on amd64).
+RUN dnf install -y \
+      nspr nss \
+      atk at-spi2-atk at-spi2-core \
+      dbus-libs cups-libs \
+      libxcb libxkbcommon alsa-lib mesa-libgbm \
+      libX11 libXext libXcomposite libXdamage libXfixes libXrandr \
+      cairo pango && \
+    dnf clean all
 
 # Optional agent toolchains (TRN-202). install.sh passes AGENT_TOOLCHAINS: the
 # optional backends listed in GA_AGENT_BACKENDS (kiro is bundled in the base
