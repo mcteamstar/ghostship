@@ -51,7 +51,7 @@
 #     be re-verified against this exact base image before release. Follow the
 #     active upgrade change's image and seed checks; skipping them risks a silent
 #     auth-injection regression.
-ARG KC_BASE_IMAGE=ghcr.io/kirodotdev/kirocrew@sha256:81581a6f110985a12a0435090f2cdb1f5bca9f2f9ec001067cbd9a6bd3ab3947
+ARG KC_BASE_IMAGE=ghcr.io/kirodotdev/kirocrew@sha256:7cdae540db22c6be01c0b9fb02d7e631693892b5d5e101da289c95eb59dad2b4
 FROM ${KC_BASE_IMAGE}
 
 USER root
@@ -60,12 +60,11 @@ USER root
 COPY patch_codex_container_boundary.py /tmp/patch_codex_container_boundary.py
 RUN python3 /tmp/patch_codex_container_boundary.py && rm /tmp/patch_codex_container_boundary.py
 
-# ghostship-mail: proper local mail delivery via mailutils + msmtp-mta
-# Replaces hand-rolled mbox file-append. Local delivery only — no external SMTP.
-RUN apt-get update -qq && \
-    apt-get install -y -qq --no-install-recommends \
-      mailutils msmtp msmtp-mta && \
-    apt-get clean && rm -rf /var/lib/apt/lists/*
+# ghostship-mail: local mail delivery.
+# s-nail provides the `mail` command. msmtp is not needed — sendmail-local
+# (installed below) handles all local delivery directly via maildeliver,
+# and we create the /usr/sbin/sendmail symlink manually.
+RUN dnf install -y s-nail && dnf clean all
 
 # TRN-136: verify-admiral-sig uses cryptography's Ed25519 API from the KiroCrew
 # base image, which ships cryptography as a direct dependency. Don't pin over it.
