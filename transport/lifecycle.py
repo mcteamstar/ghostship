@@ -1412,6 +1412,11 @@ def _patch_crew_config(
         # process, and KiroCrew's separate sandbox for gateway backends cannot
         # seal masked paths under rootless Podman. Leave Playwright direct too,
         # so it runs inside the crew container without that gateway sandbox.
+        # TRN-419 attempted to enable the gateway for codex to route playwright
+        # via HTTP stub, but the gateway stub is still stdio type — it proxies
+        # through a Python stub process rather than changing to HTTP transport.
+        # codex-acp's stdio MCP tool surface projection gap requires an upstream
+        # fix. Reverted to uniform off.
         "mcp_gateway": {
             "enabled": False,
             "stub_overrides": {"playwright": False},
