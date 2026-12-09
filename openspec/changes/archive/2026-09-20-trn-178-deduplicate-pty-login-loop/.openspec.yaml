@@ -2,4 +2,4 @@ schema: spec-driven
 created: 2026-09-20
 
 skip_specs: true
-ticket: TRN-178
+x-ticket: TRN-178

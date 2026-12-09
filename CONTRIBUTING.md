@@ -25,6 +25,29 @@ If your fork has evolved general-purpose improvements alongside
 organisation-specific content — as often happens — extract the general
 parts into a separate PR rather than sending everything at once.
 
+## Development tracking
+
+Internal development on this project is tracked using a project management
+system with ticket identifiers in the form `TRN-###`. References to these
+identifiers appear throughout the codebase — in commit messages, OpenSpec
+change archives, `dependencies.yaml` review records, and inline comments —
+as evidence pointers linking implementation decisions back to the work items
+that motivated them.
+
+External contributors will not have access to the tracker. Treat `TRN-###`
+references the same way you would treat a commit hash in a comment: useful
+context for the maintainers, not a gate for external contributions. When
+opening a PR you do not need to reference a TRN ticket.
+
+OpenSpec change metadata uses the `x-ticket` extension field to record the
+associated ticket:
+
+```yaml
+schema: spec-driven
+created: 2026-07-05
+x-ticket: TRN-61
+```
+
 ## PR guidelines
 
 - Open an issue or draft PR for discussion before significant transport
