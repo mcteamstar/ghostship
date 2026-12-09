@@ -40,13 +40,16 @@ context for the maintainers, not a gate for external contributions. When
 opening a PR you do not need to reference a TRN ticket.
 
 OpenSpec change metadata uses the `x-ticket` extension field to record the
-associated ticket:
+associated tracker reference. For internal changes this is a TRN identifier;
+for external contributions implementing a GitHub issue, use the issue number:
 
 ```yaml
 schema: spec-driven
 created: 2026-07-05
-x-ticket: TRN-61
+x-ticket: "GH-42"
 ```
+
+If your PR is not tied to a specific issue, omit the field entirely.
 
 ## PR guidelines
 
