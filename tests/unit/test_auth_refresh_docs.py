@@ -360,13 +360,13 @@ class TestRadarDocsMatchTheSpa:
         assert "the button is disabled and reads `Refreshing…`" in text
         assert "a second click does nothing" in text
         # The section is shown for every crew, so it is rendered without a status check.
-        assert "<CredentialsSection crewId={crew.crew_id} auth={auth} />" in _ui("components/CrewDetail.tsx")
+        assert "<CredentialsSection crewId={crew.crew_id} auth={auth} />" in _ui("components/CrewInspector.tsx")
         assert "running and stopped crews" in text
 
     def test_documented_persistence_matches_the_row_state_handling(self):
         hook = _ui("auth/useAuthRefresh.ts")
         assert "if (!open) setNotice(null);" in hook
-        assert "useAuthRefresh(crewId, open)" in _ui("components/CrewRow.tsx")
+        assert "useAuthRefresh(crew.crew_id, open)" in _ui("components/CrewInspector.tsx")
         assert "FLEET_POLL_MS = 5_000" in _ui("fleet/useFleet.ts")
         assert "stays visible across the five-second fleet refresh" in _RADAR_SECTION
         assert "cleared when the row is collapsed and reopened" in _RADAR_SECTION

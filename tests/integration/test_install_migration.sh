@@ -42,7 +42,6 @@ stage_ghostship_tree() {
   cp "${REPO_DIR}/bin/lib/caddy_install.py" "${tree}/bin/lib/caddy_install.py"
   cp "${REPO_DIR}/bin/lib/podman_setup.py" "${tree}/bin/lib/podman_setup.py"
   cp "${REPO_DIR}/bin/lib/wizard.py" "${tree}/bin/lib/wizard.py"
-  cp "${REPO_DIR}/bin/lib/start_ops.py" "${tree}/bin/lib/start_ops.py"
   cp "${REPO_DIR}/bin/lib/install_main.py" "${tree}/bin/lib/install_main.py"
   cp -r "${REPO_DIR}/bin/lib/vendor" "${tree}/bin/lib/vendor"
   chmod +x "${tree}/bin/install.sh"

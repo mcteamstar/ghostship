@@ -6,7 +6,7 @@ Called by the thin bin/start.sh prereq-check shim via:
 
 This module:
 1. Parses --config and --machine-name flags.
-2. Resolves config via start_ops / yaml_config (no eval).
+2. Resolves config via yaml_config (no eval).
 3. Delegates Podman machine/socket start to podman_setup.
 4. Brings up the compose stack via subprocess (no eval, env as explicit dict).
 5. Verifies readiness via urllib.request poll on /health.

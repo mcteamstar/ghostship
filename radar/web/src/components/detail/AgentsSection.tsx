@@ -2,7 +2,7 @@ import { type ReactNode, useId } from "react";
 import type { AgentTask, AgentsPayload, Crew } from "../../api/types";
 import { PERSONA_AGENTS } from "../../api/types";
 import { fmtUptime, shortId } from "../../format";
-import type { Section } from "../../detail/useCrewDetail";
+import type { Section } from "../../api/types";
 import { FailedSection } from "./states";
 
 /** The persona an agent name stands for, or null for any other name (case-insensitive). */

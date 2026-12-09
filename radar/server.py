@@ -18,9 +18,9 @@ from urllib.parse import urlsplit
 
 # httpx2 is the httpx-compatible HTTP client used in the ghostship stack.
 try:
-    import httpx
-except ImportError:
     import httpx2 as httpx  # type: ignore[no-redef]
+except ImportError:
+    import httpx  # type: ignore[no-redef]
 
 from starlette.applications import Starlette
 from starlette.requests import Request
