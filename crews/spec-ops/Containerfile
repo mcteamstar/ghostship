@@ -16,9 +16,9 @@ USER root
 # apt-get is unavailable. nodesource provides an RPM setup script for RHEL-
 # compatible distributions. Chromium is not in AL2023 repos; playwright
 # installs its own arch-specific binary via PLAYWRIGHT_BROWSERS_PATH below.
-# TODO: re-add SHA256 verification of the nodesource setup script once the
-# RPM setup script hash is pinned (was done for the Debian script previously).
+ARG NODESOURCE_SETUP_SHA256="10ccdafc20e22a8f0dfb372959a7abdf0c579b3480ed58dc7c9aa71c2f28b210"
 RUN curl -fsSL https://rpm.nodesource.com/setup_24.x -o /tmp/nodesource_setup.sh && \
+    echo "${NODESOURCE_SETUP_SHA256}  /tmp/nodesource_setup.sh" | sha256sum -c - && \
     bash /tmp/nodesource_setup.sh && \
     rm -f /tmp/nodesource_setup.sh && \
     dnf install -y nodejs && \

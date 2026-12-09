@@ -64,7 +64,7 @@ RUN python3 /tmp/patch_codex_container_boundary.py && rm /tmp/patch_codex_contai
 # s-nail provides the `mail` command. msmtp is not needed — sendmail-local
 # (installed below) handles all local delivery directly via maildeliver,
 # and we create the /usr/sbin/sendmail symlink manually.
-RUN dnf install -y s-nail && dnf clean all
+RUN dnf install -y s-nail hostname && dnf clean all
 
 # TRN-136: verify-admiral-sig uses cryptography's Ed25519 API from the KiroCrew
 # base image, which ships cryptography as a direct dependency. Don't pin over it.
