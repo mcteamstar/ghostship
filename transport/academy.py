@@ -605,7 +605,8 @@ class AcademyLoader:
             if "headers" in entry:
                 entry["poolable"] = False
             # Academy-selected servers are active in harnesses using this flag.
-            entry["disabled"] = False
+            # .agents v2.0.0 uses "enabled" (inverted) — "disabled" is deprecated.
+            entry["enabled"] = True
             servers[server_name] = entry
         return servers
 
@@ -613,7 +614,7 @@ class AcademyLoader:
         """Write resolved MCP entries into /home/kirocrew/.agents/mcp/.
 
         Replaces the old mcp.json delivery in ``_copy_agents()``.
-        After env-var substitution, each resolved entry gets ``"disabled": false``
+        After env-var substitution, each resolved entry gets ``"enabled": true``
         so academy-delivered servers are active in harnesses using that field.
         ``.agents/setup`` merges the shared catalogue into native harness configs;
         the selected agent also receives the composition server directly in its
