@@ -56,9 +56,11 @@ returns invalid immediately after revocation.
 ### Requirement: SecretRedactionFilter phantom exclusion is removed
 
 `scripts/security_scan.py` SHALL NOT contain an exclusion for
-`tests/unit/test_trn70_security.py`. The exclusion SHALL be removed once
-`test_security.py` exists.
+`tests/unit/test_trn70_security.py`.
 
 #### Scenario: security_scan.py no longer references a non-existent test file
 - **WHEN** `scripts/security_scan.py` is read
 - **THEN** the string `test_trn70_security.py` does not appear in it
+
+_Status: satisfied. `tests/unit/test_security.py` exists and `security_scan.py`
+contains no reference to `test_trn70_security.py`._
