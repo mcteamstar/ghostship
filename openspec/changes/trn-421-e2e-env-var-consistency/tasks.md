@@ -74,7 +74,7 @@
 
 ## 3. Update `isolated/run.sh`
 
-- [ ] 3.1 In the exports block (around line 206): rename `export GHOSTSHIP_API_KEY="$PORTAL_KEY"`
+- [x] 3.1 In the exports block (around line 206): rename `export GHOSTSHIP_API_KEY="$PORTAL_KEY"`
   → `export GHOSTSHIP_E2E_API_KEY="$PORTAL_KEY"`. Add
   `export GHOSTSHIP_E2E_PODMAN_INSTANCE="$MACHINE_NAME"` (the per-run prefix is already
   stored in `$MACHINE_NAME` / `$PREFIX`; this lets `env.py` derive the correct
