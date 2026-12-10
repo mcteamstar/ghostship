@@ -21,43 +21,43 @@ itself teaches.
 
 ## Kiro v3 (Powers) — preferred path
 
-Kiro v3 uses the Agent Plugins standard natively. Install ghostship as a
-Power and Kiro picks up the MCP connection and all three skills automatically
-— no symlinks or manual skill wiring needed.
-
-**Local dev (unauthenticated loopback, `localhost:64057`):**
+Kiro v3 uses the Agent Plugins standard natively. The Power is the quick path
+for getting the skills and an unauthenticated MCP endpoint in one step —
+install it and Kiro picks up both immediately, no manual wiring needed.
 
 ```bash
 kiro-cli powers install /path/to/ghostship/.claude-plugin
 ```
 
 This reads `plugin.json` from the directory, names the Power `"ghostship"`,
-copies the directory to `~/.kiro/powers/installed/ghostship/`, and registers
-the `ghostship` MCP server from `mcp.json`. The skills
-(`ghostship-admin`, `ghostship-capability`, `ghostship-command`) are
-available immediately in every Kiro session.
+copies it to `~/.kiro/powers/installed/ghostship/`, and registers the
+`ghostship` MCP server from `mcp.json` pointing at `localhost:64057`. The
+three skills (`ghostship-admin`, `ghostship-capability`, `ghostship-command`)
+are available immediately in every Kiro session.
 
-**Named instance (e.g. `corsair` for a local dev fleet):**
+**Named instance (e.g. `corsair`):**
 
 Maintain a separate `plugin.json` with `"name": "corsair"` and an `mcp.json`
-pointing at the corsair endpoint (`http://localhost:64057/mcp`). Install from
-that directory:
+pointing at the endpoint you want. Install from that directory:
 
 ```bash
 kiro-cli powers install /path/to/corsair-plugin
 ```
 
-The Power name comes from `plugin.json`'s `name` field, so two differently
-named Powers can coexist in the same Kiro installation — one for local dev,
-one for a remote fleet.
+**Uninstall:**
+
+```bash
+kiro-cli powers uninstall ghostship
+```
 
 **Remote / authenticated fleets (e.g. carrier with a Bearer token):**
 
-Powers cannot carry header overrides — `mcp.json` has no mechanism for auth
-headers, and the Agent Plugins spec forbids embedding secrets or
-environment-variable references in `headers` or `env`. A remote fleet that
-requires a Bearer token cannot be expressed as a Power and must be configured
-manually in `~/.kiro/settings/mcp.json`:
+Powers only work for `localhost` and `stdio` MCP servers — not for remote
+endpoints that require auth headers. The Agent Plugins spec forbids embedding
+secrets or environment-variable references in `headers` or `env`, so a
+remote fleet with a Bearer token cannot be expressed as a Power. Install the
+Power for the skills, then add the authenticated connection manually in
+`~/.kiro/settings/mcp.json`:
 
 ```json
 {
@@ -73,8 +73,6 @@ manually in `~/.kiro/settings/mcp.json`:
 ```
 
 The `ghostship-admin` skill's "Connect a client" section walks through this.
-Install the Power for the skills and use the manual MCP entry for the
-connection — they work independently.
 
 **Uninstall:**
 
