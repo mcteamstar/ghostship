@@ -1,6 +1,24 @@
 # Changelog
 
-## v0.15.0
+## v0.15.1
+
+- Upgrade new-crew base image to KiroCrew 0.15.0-rc.6 at multi-arch index digest
+  `sha256:7cdae540db22c6be01c0b9fb02d7e631693892b5d5e101da289c95eb59dad2b4`
+  (bundled Kiro CLI 2.37.1). KiroCrew 0.15.0 ships Bot chat fixes on Kiro CLI,
+  OpenAI Responses provider Bot tool fixes, and tighter MCP server isolation per
+  session. Base OS migrated from Debian to Amazon Linux 2023 (TRN-418).
+- Migrate admission and spec-ops Containerfiles from apt-get/Debian to dnf/AL2023.
+  Replaces `mailutils`/`msmtp` with `s-nail`/`hostname`, NodeSource Debian script
+  with RPM equivalent (SHA256 pinned), system Chromium with playwright's own
+  arch-specific binary at `PLAYWRIGHT_BROWSERS_PATH=/opt/playwright` with 21
+  system library dependencies (TRN-418).
+- Fix MCP server activation for `.agents` v2.0.0: use `enabled: true` instead of
+  the deprecated `disabled: false` key in academy-staged MCP catalogue entries
+  (TRN-417, TRN-418).
+- Pin `.agents` to stable release `v2.0.0` in the spec-ops Containerfile default
+  (`ARG AGENTS_REF="v2.0.0"`), replacing the floating `main` reference (TRN-417).
+- Add `--browser chromium` flag and `PLAYWRIGHT_BROWSERS_PATH` env to the
+  playwright MCP server config so it uses the baked chromium binary on AL2023.
 
 - Advance new-crew base image to KiroCrew 0.14.3 at multi-arch index digest
   `sha256:81581a6f110985a12a0435090f2cdb1f5bca9f2f9ec001067cbd9a6bd3ab3947`
