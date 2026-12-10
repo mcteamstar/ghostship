@@ -51,6 +51,31 @@ The Power name comes from `plugin.json`'s `name` field, so two differently
 named Powers can coexist in the same Kiro installation — one for local dev,
 one for a remote fleet.
 
+**Remote / authenticated fleets (e.g. carrier with a Bearer token):**
+
+Powers cannot carry header overrides — `mcp.json` has no mechanism for auth
+headers, and the Agent Plugins spec forbids embedding secrets or
+environment-variable references in `headers` or `env`. A remote fleet that
+requires a Bearer token cannot be expressed as a Power and must be configured
+manually in `~/.kiro/settings/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "carrier": {
+      "url": "https://starport.example.ts.net/mcp",
+      "headers": {
+        "Authorization": "Bearer <your-token>"
+      }
+    }
+  }
+}
+```
+
+The `ghostship-admin` skill's "Connect a client" section walks through this.
+Install the Power for the skills and use the manual MCP entry for the
+connection — they work independently.
+
 **Uninstall:**
 
 ```bash
