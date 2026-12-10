@@ -606,6 +606,9 @@ class AcademyLoader:
                 entry["poolable"] = False
             # Academy-selected servers are active in harnesses using this flag.
             # .agents v2.0.0 uses "enabled" (inverted) — "disabled" is deprecated.
+            # Always True: inclusion in the academy catalogue IS the enable decision.
+            # Operators control which servers reach a crew by configuring the
+            # academy catalogue; every server that reaches this point is wanted.
             entry["enabled"] = True
             servers[server_name] = entry
         return servers
