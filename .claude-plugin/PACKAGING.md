@@ -52,19 +52,15 @@ kiro-cli powers uninstall ghostship
 
 **Remote / authenticated fleets (e.g. carrier with a Bearer token):**
 
-Powers only work for `localhost` and `stdio` MCP servers. Remote ghostship
-instances cannot be expressed as a Power for two reasons:
+Powers can express unauthenticated HTTPS remote MCP servers — Kiro accepts
+them. The constraint is specifically auth: Powers can't inject headers, so a
+remote ghostship instance that requires a Bearer token cannot be a Power.
+Kiro also requires HTTPS (not plain HTTP) for authenticated remote
+connections.
 
-1. **Powers can't inject auth headers** — the Agent Plugins spec forbids
-   secrets or env-variable references in `headers` or `env`.
-2. **Kiro requires HTTPS for authenticated remote connections** — a plain
-   `http://` remote URL with auth headers is rejected; it must be `https://`.
-   Unauthenticated HTTPS remote is technically conformant in a Power, but
-   ghostship remote deployments always require auth — so this path doesn't
-   exist in practice.
-
-Install the Power for the skills, then add the authenticated connection
-manually in `~/.kiro/settings/mcp.json`:
+Since ghostship remote deployments always require auth, the Power path covers
+localhost and stdio only in practice. Install the Power for the skills, then
+add the authenticated connection manually in `~/.kiro/settings/mcp.json`:
 
 ```json
 {
