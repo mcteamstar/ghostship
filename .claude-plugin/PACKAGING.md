@@ -25,7 +25,15 @@ Kiro v3 uses the Agent Plugins standard natively. The Power is the quick path
 for getting the skills and an unauthenticated MCP endpoint in one step —
 install it and Kiro picks up both immediately, no manual wiring needed.
 
-Kiro's Powers marketplace is curated, so installation is by local path:
+Kiro's Powers marketplace is curated, so installation is by local path.
+Clone the repo and point at the plugin directory:
+
+```bash
+git clone https://github.com/mcteamstar/ghostship /tmp/ghostship
+kiro-cli powers install /tmp/ghostship/.claude-plugin
+```
+
+Or if you already have the repo checked out:
 
 ```bash
 kiro-cli powers install /path/to/ghostship/.claude-plugin

@@ -63,7 +63,8 @@ Builds crew images, starts the transport and Caddy proxy on port 64057. Caddy is
 **Kiro (via Power):**
 
 ```bash
-kiro-cli powers install /path/to/ghostship/.claude-plugin
+git clone https://github.com/mcteamstar/ghostship /tmp/ghostship
+kiro-cli powers install /tmp/ghostship/.claude-plugin
 ```
 
 The power registers the `ghostship` MCP server and wires all three skills automatically. The `ghostship-admin` skill walks you through the rest. See [`.claude-plugin/PACKAGING.md`](.claude-plugin/PACKAGING.md) for named-instance setup and remote fleet config.
