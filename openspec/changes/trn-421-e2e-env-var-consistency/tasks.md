@@ -2,7 +2,7 @@
 
 ## 1. Create `tests/e2e/env.py`
 
-- [ ] 1.1 Create `tests/e2e/env.py` with all five user-facing variable declarations.
+- [x] 1.1 Create `tests/e2e/env.py` with all five user-facing variable declarations.
   Required imports: `os`, `platform`, `subprocess`, and `import httpx2 as httpx` (needed
   for the `_TRANSPORT_REACHABLE` probe moved from `helpers.py`).
   - `E2E_URL` from `GHOSTSHIP_E2E_URL`, default `http://localhost:64057`
