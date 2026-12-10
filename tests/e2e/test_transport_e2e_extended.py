@@ -12,11 +12,9 @@ import unittest
 
 import httpx2 as httpx
 
+from tests.e2e import env
 from tests.e2e.helpers import (
     GHOSTSHIP_E2E_URL,
-    GHOSTSHIP_API_KEY,
-    GHOSTSHIP_E2E_BACKEND,
-    GHOSTSHIP_PODMAN_SOCKET,
     _SKIP_REASON,
     _TRANSPORT_REACHABLE,
     mcp_call as _mcp_call,
@@ -339,12 +337,12 @@ class TestResponseSchemas(unittest.TestCase):
         self.assertIsInstance(result["acp_profile"], str)
         self.assertTrue(result["acp_profile"], "acp_profile must be a non-empty string")
 
-    @unittest.skipUnless(GHOSTSHIP_E2E_BACKEND, "GHOSTSHIP_E2E_BACKEND not set")
+    @unittest.skipUnless(env.E2E_BACKEND, "no agent backend configured for this run")
     def test_shared_crew_uses_requested_backend(self):
         crews = _mcp_call("crews").get("crews", [])
         crew = next((c for c in crews if c.get("crew_id") == SHARED_CREW_ID), None)
         self.assertIsNotNone(crew, f"{SHARED_CREW_ID} missing from crews()")
-        self.assertEqual(crew.get("acp_backend"), GHOSTSHIP_E2E_BACKEND)
+        self.assertEqual(crew.get("acp_backend"), env.E2E_BACKEND)
 
     def test_crews_response_shape(self):
         result = _mcp_call("crews")
@@ -386,12 +384,12 @@ class TestResponseSchemas(unittest.TestCase):
         self.assertEqual(result["method"], "POST")
 
 
-# ── 5. Auth extended (requires GHOSTSHIP_API_KEY) ─────────────────────────────
+# ── 5. Auth extended (requires GHOSTSHIP_E2E_API_KEY) ────────────────────────
 
 
 @unittest.skipUnless(
-    GHOSTSHIP_E2E_URL and GHOSTSHIP_API_KEY,
-    "GHOSTSHIP_E2E_URL and GHOSTSHIP_API_KEY both required",
+    GHOSTSHIP_E2E_URL and env.E2E_API_KEY,
+    "GHOSTSHIP_E2E_URL and GHOSTSHIP_E2E_API_KEY both required",
 )
 class TestAuthExtended(unittest.TestCase):
     """Verify auth gate applies across all major tools, not just /health."""
@@ -438,8 +436,8 @@ class TestAuthProfilesEndpoints(unittest.TestCase):
 
     def _headers(self) -> dict:
         h = {}
-        if GHOSTSHIP_API_KEY:
-            h["Authorization"] = f"Bearer {GHOSTSHIP_API_KEY}"
+        if env.E2E_API_KEY:
+            h["Authorization"] = f"Bearer {env.E2E_API_KEY}"
         return h
 
     def _get_profiles(self, backend: str) -> httpx.Response:
@@ -497,8 +495,8 @@ class TestAuthProfilesEndpoints(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    GHOSTSHIP_E2E_URL and GHOSTSHIP_API_KEY,
-    "GHOSTSHIP_E2E_URL and GHOSTSHIP_API_KEY both required",
+    GHOSTSHIP_E2E_URL and env.E2E_API_KEY,
+    "GHOSTSHIP_E2E_URL and GHOSTSHIP_E2E_API_KEY both required",
 )
 class TestAuthProfilesWithApiKey(unittest.TestCase):
     """GET /login/{backend}/profiles requires auth in keyed deployments."""
@@ -528,15 +526,16 @@ class TestAuthProfilesWithApiKey(unittest.TestCase):
 
 @unittest.skipUnless(_TRANSPORT_REACHABLE, _SKIP_REASON)
 @unittest.skipUnless(
-    os.path.exists(GHOSTSHIP_PODMAN_SOCKET),
-    f"GHOSTSHIP_PODMAN_SOCKET not reachable at {GHOSTSHIP_PODMAN_SOCKET} — "
-    "set GHOSTSHIP_PODMAN_SOCKET to the transport's Podman socket path or run on the transport host",
+    os.path.exists(env.E2E_PODMAN_SOCKET),
+    f"Podman socket not reachable at {env.E2E_PODMAN_SOCKET} — "
+    "set GHOSTSHIP_E2E_PODMAN_INSTANCE to the Podman instance name or run on the transport host",
 )
 class TestCaptainStatusStoppedCrew(unittest.TestCase):
     """captain status works on stopped crews without waking them.
 
     Requires a live transport at GHOSTSHIP_E2E_URL and a reachable Podman
-    socket at GHOSTSHIP_PODMAN_SOCKET. The test launches a crew, stops the
+    socket (env.E2E_PODMAN_SOCKET, derived from GHOSTSHIP_E2E_PODMAN_INSTANCE).
+    The test launches a crew, stops the
     container directly via the Podman REST API (not via captain stop, which
     only pauses the cron job), and asserts that captain(action="status")
     returns HTTP 200 with subject arrays present and the container still

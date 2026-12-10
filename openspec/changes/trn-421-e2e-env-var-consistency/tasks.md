@@ -26,7 +26,7 @@
 
 ## 2. Update the Python e2e layer
 
-- [ ] 2.1 Update `tests/e2e/helpers.py` to import all variables from `tests.e2e.env`
+- [x] 2.1 Update `tests/e2e/helpers.py` to import all variables from `tests.e2e.env`
   instead of reading `os.environ` directly. Remove `_default_podman_socket()`,
   `GA_MACHINE_NAME` read, and `_TRANSPORT_REACHABLE` probe (all moved to `env.py`).
   Update `mcp_call` to inject `E2E_BACKEND` and `E2E_BACKEND_PROFILE` from `env`;
@@ -37,7 +37,7 @@
   note the new user-facing variable name is `GHOSTSHIP_E2E_PODMAN_INSTANCE`.
   Verify: `python3 -m pytest tests/e2e --collect-only -q` collects without import errors.
 
-- [ ] 2.2 Update `tests/e2e/test_transport_e2e.py`: replace `GHOSTSHIP_API_KEY` import
+- [x] 2.2 Update `tests/e2e/test_transport_e2e.py`: replace `GHOSTSHIP_API_KEY` import
   and all string references with `GHOSTSHIP_E2E_API_KEY` (via `helpers` re-export or
   direct `env` import). Rename `TestKiroAuthCycle` → `TestBackendReauthCycle`; replace
   the `GHOSTSHIP_E2E_KIRO_AUTH` skip guard with one requiring both `E2E_BACKEND_REAUTH`
@@ -50,7 +50,7 @@
   Verify: `grep -n "GHOSTSHIP_API_KEY\|KIRO_AUTH" tests/e2e/test_transport_e2e.py`
   returns nothing.
 
-- [ ] 2.3 Update `tests/e2e/test_transport_e2e_extended.py`: replace `GHOSTSHIP_API_KEY`
+- [x] 2.3 Update `tests/e2e/test_transport_e2e_extended.py`: replace `GHOSTSHIP_API_KEY`
   and `GHOSTSHIP_E2E_BACKEND` string references. The `@skipUnless` guard and
   `crew.get("acp_backend") == GHOSTSHIP_E2E_BACKEND` assertion must use the parsed
   `E2E_BACKEND` value (backend name only, not `backend:profile`). Update the
@@ -61,7 +61,7 @@
   Verify: `grep -n "GHOSTSHIP_API_KEY\|GHOSTSHIP_E2E_BACKEND\|GHOSTSHIP_PODMAN_SOCKET" tests/e2e/test_transport_e2e_extended.py`
   returns nothing.
 
-- [ ] 2.4 Update `tests/e2e/isolated/test_service.py`: rename
+- [x] 2.4 Update `tests/e2e/isolated/test_service.py`: rename
   `os.environ["GHOSTSHIP_API_KEY"]` → `os.environ["GHOSTSHIP_E2E_API_KEY"]` (kept as a
   direct `os.environ` read rather than routing through `env.py` — test_service.py
   requires the key to be present and env.py's default of `""` would mask a missing
