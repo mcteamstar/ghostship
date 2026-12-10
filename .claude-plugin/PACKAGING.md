@@ -35,6 +35,23 @@ copies it to `~/.kiro/powers/installed/ghostship/`, and registers the
 three skills (`ghostship-admin`, `ghostship-capability`, `ghostship-command`)
 are available immediately in every Kiro session.
 
+**Why this only works for localhost and stdio:**
+
+There are two separate constraints at play:
+
+1. **Powers can't provide auth headers** — the Agent Plugins spec forbids
+   secrets or env-variable references in `mcp.json`'s `headers` or `env`.
+   This is a Powers/Agent Plugins limitation.
+
+2. **Kiro rejects non-localhost plain HTTP in MCP config generally** — this
+   applies whether you use a Power or configure manually in
+   `~/.kiro/settings/mcp.json`. `http://localhost` is accepted; any other
+   plain HTTP address (public or non-loopback) is rejected. HTTPS works for
+   any address.
+
+Together these mean: a Power is the right path for `localhost:64057` and
+`stdio` only. For anything beyond that, configure manually.
+
 **Named instance (e.g. `corsair`):**
 
 Maintain a separate `plugin.json` with `"name": "corsair"` and an `mcp.json`
@@ -52,15 +69,10 @@ kiro-cli powers uninstall ghostship
 
 **Remote / authenticated fleets (e.g. carrier with a Bearer token):**
 
-Powers can express unauthenticated HTTPS remote MCP servers — Kiro accepts
-them. The constraint is specifically auth: Powers can't inject headers, so a
-remote ghostship instance that requires a Bearer token cannot be a Power.
-Kiro also requires HTTPS (not plain HTTP) for authenticated remote
-connections.
-
-Since ghostship remote deployments always require auth, the Power path covers
-localhost and stdio only in practice. Install the Power for the skills, then
-add the authenticated connection manually in `~/.kiro/settings/mcp.json`:
+Powers can't inject auth headers, and Kiro requires HTTPS for any
+non-loopback connection. A real remote ghostship instance (always HTTPS,
+always Bearer token) cannot be a Power. Install the Power for the skills,
+then add the authenticated connection manually in `~/.kiro/settings/mcp.json`:
 
 ```json
 {
