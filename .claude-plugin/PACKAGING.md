@@ -19,6 +19,44 @@ one shared `skills/` tree with no divergent content. See
 [`skills/EXTERNAL_SKILLS.md`](skills/EXTERNAL_SKILLS.md) for what the skill
 itself teaches.
 
+## Kiro v3 (Powers) — preferred path
+
+Kiro v3 uses the Agent Plugins standard natively. Install ghostship as a
+Power and Kiro picks up the MCP connection and all three skills automatically
+— no symlinks or manual skill wiring needed.
+
+**Local dev (unauthenticated loopback, `localhost:64057`):**
+
+```bash
+kiro-cli powers install /path/to/ghostship/.claude-plugin
+```
+
+This reads `plugin.json` from the directory, names the Power `"ghostship"`,
+copies the directory to `~/.kiro/powers/installed/ghostship/`, and registers
+the `ghostship` MCP server from `mcp.json`. The skills
+(`ghostship-admin`, `ghostship-capability`, `ghostship-command`) are
+available immediately in every Kiro session.
+
+**Named instance (e.g. `corsair` for a local dev fleet):**
+
+Maintain a separate `plugin.json` with `"name": "corsair"` and an `mcp.json`
+pointing at the corsair endpoint (`http://localhost:64057/mcp`). Install from
+that directory:
+
+```bash
+kiro-cli powers install /path/to/corsair-plugin
+```
+
+The Power name comes from `plugin.json`'s `name` field, so two differently
+named Powers can coexist in the same Kiro installation — one for local dev,
+one for a remote fleet.
+
+**Uninstall:**
+
+```bash
+kiro-cli powers uninstall ghostship
+```
+
 ## Installing the Claude Code plugin
 
 ```bash
