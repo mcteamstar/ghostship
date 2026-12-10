@@ -46,8 +46,8 @@ There are two separate constraints at play:
 2. **Kiro rejects non-localhost plain HTTP in MCP config generally** — this
    applies whether you use a Power or configure manually in
    `~/.kiro/settings/mcp.json`. `http://localhost` is accepted; any other
-   plain HTTP address (public or non-loopback) is rejected. HTTPS works for
-   any address.
+   plain HTTP address is rejected at the Kiro layer even if the server is
+   reachable. HTTPS works for any address.
 
 Together these mean: a Power is the right path for `localhost:64057` and
 `stdio` only. For anything beyond that, configure manually.
