@@ -39,18 +39,18 @@ are available immediately in every Kiro session.
 
 There are two separate constraints at play:
 
-1. **Powers can't provide auth headers** — the Agent Plugins spec forbids
-   secrets or env-variable references in `mcp.json`'s `headers` or `env`.
-   This is a Powers/Agent Plugins limitation.
+1. **Powers don't let you provide headers** — the Agent Plugins spec forbids
+   secrets or env-variable references in `mcp.json`'s `headers` or `env`,
+   so auth headers cannot be injected via a Power.
 
-2. **Kiro rejects non-localhost plain HTTP in MCP config generally** — this
-   applies whether you use a Power or configure manually in
-   `~/.kiro/settings/mcp.json`. `http://localhost` is accepted; any other
-   plain HTTP address is rejected at the Kiro layer even if the server is
-   reachable. HTTPS works for any address.
+2. **HTTP remote MCP servers are only valid for localhost** — Kiro rejects
+   plain HTTP for any non-localhost address at its own layer, even if the
+   server is reachable. This applies with or without auth, and whether
+   configured via a Power or manually in `~/.kiro/settings/mcp.json`. HTTPS
+   works for any address.
 
-Together these mean: a Power is the right path for `localhost:64057` and
-`stdio` only. For anything beyond that, configure manually.
+Together: a Power covers `localhost` and `stdio`. Anything else needs HTTPS,
+and anything that needs auth headers needs manual config.
 
 **Named instance (e.g. `corsair`):**
 
