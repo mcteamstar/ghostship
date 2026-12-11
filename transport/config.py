@@ -351,11 +351,11 @@ class Config:
     # digest — resolves correctly on amd64 (Linux) and arm64 (macOS).
     # 2026-11-05: bumped v0.11.2 → v0.12.0 stable (TRN-299). Multi-arch index
     # digest — resolves correctly on amd64 (Linux) and arm64 (macOS).
-    # 2026-12-11: pinned KiroCrew v0.15.0-rc.8.
-    # Index:  sha256:3cca830743aa5a4dcd836989a00e19f6812dff97870ab40fae551f37f1cb1e7e
-    # amd64:  sha256:be525d7bf729cc66383bb54351559a26d265be6ed42fdbecf453e2778303b4f4
-    # arm64:  sha256:8c999a6c0582c24b96a174458e71a0159670b51f153345bd1c0cf715257aa97b
-    kc_base_image: str = "ghcr.io/kirodotdev/kirocrew@sha256:3cca830743aa5a4dcd836989a00e19f6812dff97870ab40fae551f37f1cb1e7e"
+    # 2026-12-11: pinned KiroCrew v0.15.0 stable.
+    # Index:  sha256:61f623458cef3193fb9810af8db0d089a87ed102489da456aacc9be3b5fe9464
+    # amd64:  sha256:e5c0e6def867ed9cdd12cce5651512e1e5fe04df2a23282061457203b7b5f9e0
+    # arm64:  sha256:5e58f09afe9b6597873ad36169569ce3bc460217c6c6eba0313d699aa0634921
+    kc_base_image: str = "ghcr.io/kirodotdev/kirocrew@sha256:61f623458cef3193fb9810af8db0d089a87ed102489da456aacc9be3b5fe9464"
 
     # ── Crew lifecycle ───────────────────────────────────────────────────────
     ga_max_crews: int = 100
