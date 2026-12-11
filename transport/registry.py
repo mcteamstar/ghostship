@@ -490,7 +490,7 @@ class CrewRegistry:
     def __enter__(self) -> "CrewRegistry":
         _registry_lock.acquire()
         try:
-            self._reg = _load_registry()
+            self._reg = self._load()
         except Exception:
             _registry_lock.release()
             raise
@@ -504,7 +504,7 @@ class CrewRegistry:
     ) -> None:
         try:
             if exc_type is None and self._reg is not None:
-                _save_registry(self._reg)
+                self._save(self._reg)
         finally:
             self._reg = None
             _registry_lock.release()
