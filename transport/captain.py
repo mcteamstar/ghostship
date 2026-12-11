@@ -360,10 +360,28 @@ def _resolve_order_template(
     return body
 
 
-def _format_captain_mail(body: str, signing_secret: str | None = None, supersedes_id: str | None = None) -> tuple[str, str]:
+def _generate_message_id() -> str:
+    """Generate a fresh Message-ID for a captain order (TRN-423).
+
+    Split out of _format_captain_mail so the ID can be generated inside the
+    registry critical section without holding the lock for the full format.
+    """
+    import uuid as _uuid
+    return f"<{_uuid.uuid4()}@localhost>"
+
+
+def _format_captain_mail(
+    body: str,
+    signing_secret: str | None = None,
+    supersedes_id: str | None = None,
+    message_id: str | None = None,
+) -> tuple[str, str]:
     """Render one Admiral standing order as a full RFC 5322 message.
 
     Returns (formatted_message, message_id).
+
+    When message_id is provided it is used verbatim; otherwise a fresh ID is
+    generated via _generate_message_id().
 
     Source convention: From: admiral@localhost is the only authorised source
     of standing orders; persona messages in the captain mailbox are crew
@@ -377,7 +395,6 @@ def _format_captain_mail(body: str, signing_secret: str | None = None, supersede
     previous order's Message-ID is included.
     """
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-    import uuid as _uuid
 
     body = body.rstrip("\r\n")
     # Derive subject from first non-empty line, truncated to ~72 chars.
@@ -389,7 +406,8 @@ def _format_captain_mail(body: str, signing_secret: str | None = None, supersede
             break
     subject = first_line[:72] if first_line else "Standing order"
 
-    message_id = f"<{_uuid.uuid4()}@localhost>"
+    if message_id is None:
+        message_id = _generate_message_id()
     header_ts = datetime.now(timezone.utc).strftime("%a, %d %b %Y %H:%M:%S +0000")
 
     headers = [
@@ -458,39 +476,58 @@ def _append_captain_mail(
     Generates a Message-ID, optionally adds Supersedes referencing the
     previous order, and signs with HMAC if the crew has a signing secret.
 
-    Lock discipline (D-05): the first lock acquisition reads signing_secret
-    and supersedes_id atomically.  _format_captain_mail (pure computation) runs
-    outside the lock.  The second acquisition writes last_captain_message_id.
-    container_exec_checked (I/O) always runs outside any lock.
+    Lock discipline (D-05, TRN-423): a single lock acquisition reads
+    supersedes_id, generates the new message_id, and writes
+    last_captain_message_id tentatively — closing the fork race window where
+    two concurrent orders could both supersede the same prior ID.
+    _format_captain_mail and container_exec_checked (pure computation / I/O)
+    always run outside the lock.  If delivery raises, a second narrow lock
+    acquisition rolls the registry back to the pre-call value (only when no
+    concurrent order has since advanced the head), so a failed delivery never
+    leaves a phantom Message-ID at the head of the chain.
     """
-    # Read signing secret and last message-id from registry in one atomic block
+    # Read supersedes_id, generate the new Message-ID, and write it
+    # tentatively — all in one critical section (TRN-423).
     signing_secret: str | None = None
     supersedes_id: str | None = None
+    message_id: str | None = None
     if crew_id:
         with registry:
             crew_entry = registry._reg["crews"].get(crew_id, {})
             supersedes_id = crew_entry.get("last_captain_message_id")
+            message_id = _generate_message_id()
+            if crew_id in registry._reg["crews"]:
+                # Tentative intent write: a concurrent caller must chain from
+                # this ID, not from the same supersedes_id (no forks).
+                registry._reg["crews"][crew_id]["last_captain_message_id"] = message_id
         # Read the admiral_secret from the per-crew secrets file written by
         # lifecycle._finish_crew_setup.
         signing_secret = _read_crew_secret(crew_id)
 
     # Pure computation — outside any lock
-    message, message_id = _format_captain_mail(
-        body, signing_secret=signing_secret, supersedes_id=supersedes_id
+    message, _message_id = _format_captain_mail(
+        body, signing_secret=signing_secret, supersedes_id=supersedes_id,
+        message_id=message_id,
     )
-
-    # Store the new Message-ID for the next order's Supersedes header
-    if crew_id:
-        with registry:
-            if crew_id in registry._reg["crews"]:
-                registry._reg["crews"][crew_id]["last_captain_message_id"] = message_id
 
     # Pipe through sendmail inside the container for Maildir delivery (I/O — outside lock)
     payload = base64.b64encode(message.encode("utf-8")).decode("ascii")
-    podman.container_exec_checked(
-        container,
-        ["python3", f"{SCRIPTS_DIR}/append_captain_mail.py", payload],
-    )
+    try:
+        podman.container_exec_checked(
+            container,
+            ["python3", f"{SCRIPTS_DIR}/append_captain_mail.py", payload],
+        )
+    except Exception:
+        # Delivery failed — roll the tentative write back so the registry
+        # never carries a phantom Message-ID (TRN-423).  Only roll back when
+        # this call's ID is still at the head; a concurrent successful order
+        # may already have advanced it.
+        if crew_id and message_id is not None:
+            with registry:
+                crew_entry = registry._reg["crews"].get(crew_id)
+                if crew_entry is not None and crew_entry.get("last_captain_message_id") == message_id:
+                    crew_entry["last_captain_message_id"] = supersedes_id
+        raise
 
 
 def _mail_count(
