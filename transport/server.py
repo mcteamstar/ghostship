@@ -1688,7 +1688,7 @@ async def _handle_internal_crews_get(request: Request) -> Response:
         payload = _build_internal_fleet_payload(podman)
     except Exception as exc:
         logger.error("_handle_internal_crews_get: %s", exc)
-        return JSONResponse({"error": str(exc)}, status_code=500)
+        return JSONResponse({"error": "internal error"}, status_code=500)
 
     return JSONResponse(payload)
 
@@ -1768,6 +1768,8 @@ async def _handle_internal_crew_mail_activity_get(request: Request) -> Response:
 async def _handle_internal_crew_bots_get(request: Request) -> Response:
     """Project saved member enrollment without connecting to the crew."""
     crew_id = request.url.path.split("/")[3]
+    if not crew_id or not CREW_ID_RE.fullmatch(crew_id):
+        return JSONResponse({"error": "invalid crew_id"}, status_code=400)
     try:
         crew = _get_crew(crew_id)
     except KeyError:
@@ -2078,7 +2080,7 @@ async def _handle_internal_crew_mail_subjects_get(request: Request) -> Response:
         return JSONResponse({"error": f"crew '{crew_id}' not found"}, status_code=404)
     except Exception as exc:
         logger.error("_handle_internal_crew_mail_subjects_get: registry error: %s", exc)
-        return JSONResponse({"error": str(exc)}, status_code=500)
+        return JSONResponse({"error": "internal error"}, status_code=500)
 
     try:
         try:
@@ -2107,6 +2109,8 @@ async def _handle_internal_crew_mail_history_get(request: Request) -> Response:
     from starlette.concurrency import run_in_threadpool
 
     crew_id = request.url.path.split("/")[3]
+    if not crew_id or not CREW_ID_RE.fullmatch(crew_id):
+        return JSONResponse({"error": "invalid crew_id"}, status_code=400)
     try:
         info = _get_crew(crew_id)
     except KeyError:
@@ -2178,6 +2182,8 @@ async def _handle_internal_crew_auth_refresh_post(request: Request) -> Response:
     # parts: ["internal", "crews", "<crew_id>", "auth", "refresh"]
     if len(parts) != 5 or not parts[2]:
         return JSONResponse({"error": "invalid path"}, status_code=400)
+    if not CREW_ID_RE.fullmatch(parts[2]):
+        return JSONResponse({"error": "invalid crew_id"}, status_code=400)
     return await _run_crew_auth_refresh(parts[2])
 
 

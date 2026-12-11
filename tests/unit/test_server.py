@@ -1259,3 +1259,71 @@ class TestInternalCrewIdValidation(unittest.TestCase):
         body = json.loads(response.body)
         self.assertEqual(body, {"error": "internal error"})
         self.assertNotIn("secret", body["error"])
+
+
+# ── TRN-425 review extensions: remaining internal crew routes ────────────────
+
+class TestInternalCrewIdValidationReviewExtensions(unittest.TestCase):
+    """The delta spec covers *all* /internal/crews/{crew_id}/ handlers and all
+    internal-route 500 bodies; the review found five sites the original commit
+    missed. These tests pin the extended fixes."""
+
+    def _request(self, path: str):
+        from starlette.requests import Request
+
+        async def _receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        return Request(_make_scope("GET", path), _receive)
+
+    def test_bots_get_rejects_invalid_crew_id(self):
+        from transport import server
+
+        with patch.object(server, "_get_crew") as get_crew:
+            response = _run(server._handle_internal_crew_bots_get(
+                self._request("/internal/crews/bad?crew/bots")))
+        self.assertEqual(response.status_code, 400)
+        get_crew.assert_not_called()
+
+    def test_mail_history_get_rejects_invalid_crew_id(self):
+        from transport import server
+
+        with patch.object(server, "_get_crew") as get_crew:
+            response = _run(server._handle_internal_crew_mail_history_get(
+                self._request("/internal/crews/bad?crew/mail-history")))
+        self.assertEqual(response.status_code, 400)
+        get_crew.assert_not_called()
+
+    def test_internal_auth_refresh_rejects_invalid_crew_id(self):
+        from transport import server
+
+        with patch.object(server, "_run_crew_auth_refresh") as refresh:
+            response = _run(server._handle_internal_crew_auth_refresh_post(
+                self._request("/internal/crews/bad?crew/auth/refresh")))
+        self.assertEqual(response.status_code, 400)
+        refresh.assert_not_called()
+
+    def test_mail_subjects_registry_error_does_not_leak_exception_text(self):
+        from transport import server
+
+        with patch.object(server, "_get_crew",
+                          side_effect=RuntimeError("secret file path /var/secret/registry")):
+            response = _run(server._handle_internal_crew_mail_subjects_get(
+                self._request("/internal/crews/test-crew/mail-subjects")))
+        self.assertEqual(response.status_code, 500)
+        body = json.loads(response.body)
+        self.assertEqual(body, {"error": "internal error"})
+        self.assertNotIn("secret", body["error"])
+
+    def test_internal_crews_get_error_does_not_leak_exception_text(self):
+        from transport import server
+
+        secret = "secret registry path /var/secret/registry"
+        with patch("transport.tools._build_internal_fleet_payload",
+                   side_effect=RuntimeError(secret)):
+            response = _run(server._handle_internal_crews_get(
+                self._request("/internal/crews")))
+        self.assertEqual(response.status_code, 500)
+        body = json.loads(response.body)
+        self.assertEqual(body, {"error": "internal error"})
+        self.assertNotIn("secret", body["error"])
