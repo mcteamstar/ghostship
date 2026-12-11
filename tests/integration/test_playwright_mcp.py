@@ -14,8 +14,8 @@ COMMAND = [
     "npx",
     "--yes",
     "@playwright/mcp@latest",
-    "--executable-path",
-    "/usr/bin/chromium",
+    "--browser",
+    "chromium",
     "--headless",
     "--no-sandbox",
 ]
@@ -68,97 +68,97 @@ def _send(proc: subprocess.Popen, message: dict) -> None:
 
 def main() -> None:
     env = os.environ.copy()
-    env["PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD"] = "1"
+    # Point Playwright at the baked-in browser under /opt/playwright — the same
+    # path the admission Containerfile installs chromium at. This proves the
+    # configured PLAYWRIGHT_BROWSERS_PATH supplies Chromium rather than a
+    # first-use download.
+    env["PLAYWRIGHT_BROWSERS_PATH"] = "/opt/playwright"
 
-    # An empty browser cache proves the configured executable path, rather than a
-    # first-use Playwright browser download, supplies Chromium.
-    with tempfile.TemporaryDirectory(prefix="empty-playwright-browsers-") as browser_cache:
-        env["PLAYWRIGHT_BROWSERS_PATH"] = browser_cache
-        with tempfile.TemporaryFile() as stderr:
-            proc = subprocess.Popen(
-                COMMAND,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=stderr,
-                env=env,
+    with tempfile.TemporaryFile() as stderr:
+        proc = subprocess.Popen(
+            COMMAND,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=stderr,
+            env=env,
+        )
+        try:
+            _send(proc, {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2024-11-05",
+                    "capabilities": {},
+                    "clientInfo": {"name": "ghostship-image-smoke", "version": "1"},
+                },
+            })
+            _receive(proc, 1, stderr)
+            _send(proc, {"jsonrpc": "2.0", "method": "notifications/initialized"})
+            _send(proc, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+            tools = _receive(proc, 2, stderr)["result"]["tools"]
+            tool_names = {tool["name"] for tool in tools}
+            required = {"browser_navigate", "browser_snapshot"}
+            missing = required - tool_names
+            if missing:
+                raise AssertionError(
+                    f"Playwright MCP is missing tools: {sorted(missing)}"
+                )
+
+            _send(proc, {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "browser_navigate",
+                    "arguments": {
+                        "url": "data:text/html,<title>TRN-369-smoke</title><h1>local-page-ok</h1>"
+                    },
+                },
+            })
+            navigation = _receive(proc, 3, stderr)["result"]
+            if navigation.get("isError"):
+                raise RuntimeError(f"Browser navigation failed: {navigation['content']}")
+            navigation_text = "\n".join(
+                item.get("text", "")
+                for item in navigation.get("content", [])
+                if item.get("type") == "text"
             )
+            if "TRN-369-smoke" not in navigation_text:
+                raise AssertionError(f"Unexpected navigation result: {navigation_text}")
+
+            _send(proc, {
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {"name": "browser_snapshot", "arguments": {}},
+            })
+            snapshot = _receive(proc, 4, stderr)["result"]
+            if snapshot.get("isError"):
+                raise RuntimeError(f"Browser snapshot failed: {snapshot['content']}")
+            snapshot_text = "\n".join(
+                item.get("text", "")
+                for item in snapshot.get("content", [])
+                if item.get("type") == "text"
+            )
+            if (
+                "TRN-369-smoke" not in snapshot_text
+                or "local-page-ok" not in snapshot_text
+            ):
+                raise AssertionError(f"Unexpected page snapshot: {snapshot_text}")
+
+            print("Playwright MCP opened a local page with the baked-in chromium.")
+        finally:
+            proc.terminate()
             try:
-                _send(proc, {
-                    "jsonrpc": "2.0",
-                    "id": 1,
-                    "method": "initialize",
-                    "params": {
-                        "protocolVersion": "2024-11-05",
-                        "capabilities": {},
-                        "clientInfo": {"name": "ghostship-image-smoke", "version": "1"},
-                    },
-                })
-                _receive(proc, 1, stderr)
-                _send(proc, {"jsonrpc": "2.0", "method": "notifications/initialized"})
-                _send(proc, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-                tools = _receive(proc, 2, stderr)["result"]["tools"]
-                tool_names = {tool["name"] for tool in tools}
-                required = {"browser_navigate", "browser_snapshot"}
-                missing = required - tool_names
-                if missing:
-                    raise AssertionError(
-                        f"Playwright MCP is missing tools: {sorted(missing)}"
-                    )
-
-                _send(proc, {
-                    "jsonrpc": "2.0",
-                    "id": 3,
-                    "method": "tools/call",
-                    "params": {
-                        "name": "browser_navigate",
-                        "arguments": {
-                            "url": "data:text/html,<title>TRN-369-smoke</title><h1>local-page-ok</h1>"
-                        },
-                    },
-                })
-                navigation = _receive(proc, 3, stderr)["result"]
-                if navigation.get("isError"):
-                    raise RuntimeError(f"Browser navigation failed: {navigation['content']}")
-                navigation_text = "\n".join(
-                    item.get("text", "")
-                    for item in navigation.get("content", [])
-                    if item.get("type") == "text"
-                )
-                if "TRN-369-smoke" not in navigation_text:
-                    raise AssertionError(f"Unexpected navigation result: {navigation_text}")
-
-                _send(proc, {
-                    "jsonrpc": "2.0",
-                    "id": 4,
-                    "method": "tools/call",
-                    "params": {"name": "browser_snapshot", "arguments": {}},
-                })
-                snapshot = _receive(proc, 4, stderr)["result"]
-                if snapshot.get("isError"):
-                    raise RuntimeError(f"Browser snapshot failed: {snapshot['content']}")
-                snapshot_text = "\n".join(
-                    item.get("text", "")
-                    for item in snapshot.get("content", [])
-                    if item.get("type") == "text"
-                )
-                if (
-                    "TRN-369-smoke" not in snapshot_text
-                    or "local-page-ok" not in snapshot_text
-                ):
-                    raise AssertionError(f"Unexpected page snapshot: {snapshot_text}")
-
-                print("Playwright MCP opened a local page with /usr/bin/chromium.")
-            finally:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=5)
-                if proc.stdin:
-                    proc.stdin.close()
-                if proc.stdout:
-                    proc.stdout.close()
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+            if proc.stdin:
+                proc.stdin.close()
+            if proc.stdout:
+                proc.stdout.close()
 
 
 if __name__ == "__main__":

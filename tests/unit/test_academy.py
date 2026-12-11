@@ -227,7 +227,7 @@ def test_stage_steering_destination_is_agents_context(tmp_path: Path) -> None:
 # ── _stage_mcp tests ──────────────────────────────────────────────────────────
 
 def test_stage_mcp_writes_servers_json_with_disabled_false(tmp_path: Path) -> None:
-    """MCP entries are written to .agents/mcp/servers.json with disabled=false."""
+    """MCP entries are written to .agents/mcp/servers.json with enabled=true."""
     import transport.academy as academy
 
     mcp_dir = tmp_path / "mcp"
@@ -261,7 +261,7 @@ def test_stage_mcp_writes_servers_json_with_disabled_false(tmp_path: Path) -> No
     assert isinstance(servers, dict)
     assert list(servers) == ["playwright"]
     entry = servers["playwright"]
-    assert entry["disabled"] is False
+    assert entry["enabled"] is True
     assert entry["command"] == "npx"
 
 
@@ -295,17 +295,17 @@ def test_spec_ops_playwright_configuration_is_delivered() -> None:
     )
     servers = json.loads(mcp_archive["servers.json"][0])
     assert list(servers) == ["playwright"]
-    assert servers["playwright"]["disabled"] is False
+    assert servers["playwright"]["enabled"] is True
     assert servers["playwright"]["command"] == "npx"
     assert servers["playwright"]["args"] == [
         "--yes",
         "@playwright/mcp@latest",
-        "--executable-path",
-        "/usr/bin/chromium",
+        "--browser",
+        "chromium",
         "--headless",
         "--no-sandbox",
     ]
-    assert servers["playwright"]["env"] == {"PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD": "1"}
+    assert servers["playwright"]["env"] == {"PLAYWRIGHT_BROWSERS_PATH": "/opt/playwright"}
     assert json.loads(mcp_archive["codex.servers.json"][0]) == {
         "playwright": {"enabled": True}
     }
@@ -324,13 +324,13 @@ def test_spec_ops_playwright_configuration_is_delivered() -> None:
             "args": [
                 "--yes",
                 "@playwright/mcp@latest",
-                "--executable-path",
-                "/usr/bin/chromium",
+                "--browser",
+                "chromium",
                 "--headless",
                 "--no-sandbox",
             ],
-            "env": {"PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD": "1"},
-            "disabled": False,
+            "env": {"PLAYWRIGHT_BROWSERS_PATH": "/opt/playwright"},
+            "enabled": True,
         }
     }
     for agent_path in (repo_root / "academy/agents").glob("*.json"):

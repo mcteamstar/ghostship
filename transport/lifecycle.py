@@ -1427,6 +1427,13 @@ def _patch_crew_config(
             "timeout_secs": 300,
             "watchdog_rss_max_mb": 2000,
         },
+        # KiroCrew 0.15.0 added a spawn approval gate for subagents — a
+        # spawn is refused immediately when no dashboard client is connected to
+        # answer the prompt. Ghostship crews run headless with no dashboard
+        # session, so enable automatic subagent spawn approval via
+        # hooks.auto_approve_subagent_spawn (see KiroCrew admission/pump.py).
+        # This is safe: the crew container itself is the execution boundary.
+        "hooks": {"auto_approve_subagent_spawn": True},
         "telemetry": {"beacon_enabled": False},
         "auto_update": False,
         # Long SDD runs (Spectre → Ghost → Banshee → Reaper) can exceed the
