@@ -69,8 +69,9 @@
   `os.environ["PODMAN_SOCK"]` directly — add the necessary `sys.path` / import preamble
   if not already present (test_service.py already does `sys.path.insert(0, REPO_ROOT)`
   so `from tests.e2e import env` will work).
-  Verify: `grep -n "GHOSTSHIP_API_KEY\|PODMAN_SOCK" tests/e2e/isolated/test_service.py`
-  returns nothing.
+  Verify: `grep -n "GHOSTSHIP_API_KEY\|os.environ\[.PODMAN_SOCK.\]" tests/e2e/isolated/test_service.py`
+  returns nothing. (A bare `PODMAN_SOCK` grep would false-positive on the mandated
+  `env.E2E_PODMAN_SOCKET` symbol name.)
 
 ## 3. Update `isolated/run.sh`
 
@@ -130,8 +131,13 @@
 - [x] 6.1 Run `bash scripts/run.sh --unit` and confirm it passes — no unit test should
   reference or depend on the renamed variables.
 
-- [x] 6.2 Run `python3 -m pytest tests/e2e -p no:xdist --co -q` with no transport
-  running and confirm all tests collect and skip cleanly (zero failures, zero errors).
+- [x] 6.2 Run `python3 -m pytest tests/e2e --ignore=tests/e2e/isolated -p no:xdist --co -q`
+  with no transport running and confirm all tests collect and skip cleanly (zero failures,
+  zero errors). The `--ignore` matches the official `scripts/run.sh --e2e` lane:
+  `tests/e2e/isolated/test_service.py` is run directly by `isolated/run.sh` with the
+  required vars injected and hard-reads `os.environ["GHOSTSHIP_E2E_URL"]`, so collecting
+  it without the isolated lane's environment fails (pre-existing, reproduces on base
+  71fe75e0).
 
 ## Workflow follow-up
 

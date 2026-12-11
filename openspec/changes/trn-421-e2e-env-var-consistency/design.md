@@ -143,11 +143,14 @@ meaningful concept; path derivation is mechanical.
 
 These are set by `isolated/run.sh` for its own consumption. They are currently exported,
 leaking into child processes including `npm run e2e`. The fix: remove the top-level
-`export GHOSTSHIP_E2E_BACKEND_KEY=...` line and pass both variables as inline env on the
-`python3 test_service.py` invocation only:
+`export GHOSTSHIP_E2E_BACKEND_KEY=...` line and pass `GHOSTSHIP_E2E_BACKEND_KEY` as
+inline env on the `python3 test_service.py` invocation only. `PODMAN_SOCK` needs no
+injection at all -- `test_service.py` now reads the socket from `env.E2E_PODMAN_SOCKET`
+(derived from the exported `GHOSTSHIP_E2E_PODMAN_INSTANCE`), so `PODMAN_SOCK` remains a
+plain unexported shell local used only by `run.sh` itself:
 
 ```bash
-PODMAN_SOCK="$PODMAN_SOCK" GHOSTSHIP_E2E_BACKEND_KEY="$BACKEND_KEY" \
+GHOSTSHIP_E2E_BACKEND_KEY="$BACKEND_KEY" \
   python3 tests/e2e/isolated/test_service.py
 ```
 
