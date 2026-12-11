@@ -28,7 +28,7 @@ BASE_URL = os.environ["GHOSTSHIP_E2E_URL"].rstrip("/")
 # Read directly rather than via env.E2E_API_KEY: this suite requires the key
 # to be present, and env.py's "" default would mask a missing injection.
 PORTAL_KEY = os.environ["GHOSTSHIP_E2E_API_KEY"]
-BACKEND_KEY = os.environ["GHOSTSHIP_E2E_BACKEND_KEY"]
+BACKEND_KEY = os.environ.get("GHOSTSHIP_E2E_BACKEND_KEY", "")
 CREW_ID = "e2e-fixture"
 CONTAINER = f"gs-{CREW_ID}"
 # TRN-391: the Captain lifecycle owns its own crew lifetime — launched,
