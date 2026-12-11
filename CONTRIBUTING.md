@@ -80,9 +80,13 @@ The runner reports failures and continues through the remaining suites.
 
 The crew-image checks and the fresh install/start smoke test require Podman.
 They are part of the release verification workflow described in RELEASING.md.
-Use `scripts/run.sh --e2e` with `GHOSTSHIP_E2E_URL` to test an existing
-instance. The isolated CI lane uses `tests/e2e/isolated/run.sh` on Linux with
-Podman and a disposable Ghostship installation.
+Use `scripts/run.sh --e2e` to test an existing instance; see
+[tests/e2e/README.md](tests/e2e/README.md) for the full environment variable
+reference (`GHOSTSHIP_E2E_URL`, `GHOSTSHIP_E2E_API_KEY`,
+`GHOSTSHIP_E2E_BACKEND`, `GHOSTSHIP_E2E_BACKEND_REAUTH`, and
+`GHOSTSHIP_E2E_PODMAN_INSTANCE`). The isolated CI lane uses
+`tests/e2e/isolated/run.sh` on Linux with Podman and a disposable Ghostship
+installation.
 
 ## Radar UI (frontend)
 
