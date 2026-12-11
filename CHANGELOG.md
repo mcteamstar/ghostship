@@ -19,6 +19,18 @@
   (`ARG AGENTS_REF="v2.0.0"`), replacing the floating `main` reference (TRN-417).
 - Add `--browser chromium` flag and `PLAYWRIGHT_BROWSERS_PATH` env to the
   playwright MCP server config so it uses the baked chromium binary on AL2023.
+- Consolidate e2e test environment variables into a single source of truth
+  (`tests/e2e/env.py`). Renames `GHOSTSHIP_API_KEY` → `GHOSTSHIP_E2E_API_KEY`
+  for test use (production CLI variable unchanged), merges
+  `GHOSTSHIP_E2E_BACKEND` + `GHOSTSHIP_E2E_BACKEND_PROFILE` into
+  `GHOSTSHIP_E2E_BACKEND=backend[:profile]`, replaces `GHOSTSHIP_E2E_KIRO_AUTH`
+  with `GHOSTSHIP_E2E_BACKEND_REAUTH`, and consolidates `GHOSTSHIP_PODMAN_SOCKET`
+  + `GA_MACHINE_NAME` into `GHOSTSHIP_E2E_PODMAN_INSTANCE`. Documents all
+  variables in `tests/e2e/README.md` (TRN-421).
+- Add warm-up dispatch in e2e `setUpModule` to eliminate cold-start transient
+  failures on fresh image installs.
+- Document Kiro Powers as the preferred plugin install path; remove `.kiro/skills`
+  and `.claude/skills` symlinks from the repository (TRN-420).
 
 - Advance new-crew base image to KiroCrew 0.14.3 at multi-arch index digest
   `sha256:81581a6f110985a12a0435090f2cdb1f5bca9f2f9ec001067cbd9a6bd3ab3947`
