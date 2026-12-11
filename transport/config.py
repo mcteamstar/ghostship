@@ -351,13 +351,11 @@ class Config:
     # digest — resolves correctly on amd64 (Linux) and arm64 (macOS).
     # 2026-11-05: bumped v0.11.2 → v0.12.0 stable (TRN-299). Multi-arch index
     # digest — resolves correctly on amd64 (Linux) and arm64 (macOS).
-    # 2026-12-10: pinned KiroCrew v0.15.0-rc.6 (TRN-418), Kiro CLI 2.37.1.
-    # Index:  sha256:7cdae540db22c6be01c0b9fb02d7e631693892b5d5e101da289c95eb59dad2b4
-    # amd64:  sha256:f89190592f075b76f0180be44892023a07575d6af367640639978e853daa0236
-    # arm64:  sha256:537b799ac06acc486a8995557cf896dafa6e0ecc3f5cf0e1062a3d78c229aa4b
-    # Kiro CLI same as 0.14.3 (2.37.1); DB schema unchanged — seed_kiro_db.py not updated.
-    # Native path-based scratch sealing still fails under rootless SELinux; keep patch.
-    kc_base_image: str = "ghcr.io/kirodotdev/kirocrew@sha256:7cdae540db22c6be01c0b9fb02d7e631693892b5d5e101da289c95eb59dad2b4"
+    # 2026-12-11: pinned KiroCrew v0.15.0-rc.8.
+    # Index:  sha256:3cca830743aa5a4dcd836989a00e19f6812dff97870ab40fae551f37f1cb1e7e
+    # amd64:  sha256:be525d7bf729cc66383bb54351559a26d265be6ed42fdbecf453e2778303b4f4
+    # arm64:  sha256:8c999a6c0582c24b96a174458e71a0159670b51f153345bd1c0cf715257aa97b
+    kc_base_image: str = "ghcr.io/kirodotdev/kirocrew@sha256:3cca830743aa5a4dcd836989a00e19f6812dff97870ab40fae551f37f1cb1e7e"
 
     # ── Crew lifecycle ───────────────────────────────────────────────────────
     ga_max_crews: int = 100

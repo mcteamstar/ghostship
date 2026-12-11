@@ -2,8 +2,8 @@
 
 ## v0.15.1
 
-- Upgrade new-crew base image to KiroCrew 0.15.0-rc.6 at multi-arch index digest
-  `sha256:7cdae540db22c6be01c0b9fb02d7e631693892b5d5e101da289c95eb59dad2b4`
+- Upgrade new-crew base image to KiroCrew 0.15.0-rc.8 at multi-arch index digest
+  `sha256:3cca830743aa5a4dcd836989a00e19f6812dff97870ab40fae551f37f1cb1e7e`
   (bundled Kiro CLI 2.37.1). KiroCrew 0.15.0 ships Bot chat fixes on Kiro CLI,
   OpenAI Responses provider Bot tool fixes, and tighter MCP server isolation per
   session. Base OS migrated from Debian to Amazon Linux 2023 (TRN-418).
