@@ -93,7 +93,7 @@
 
 ## 4. Update the Radar Playwright layer
 
-- [ ] 4.1 Update `radar/web/playwright.config.ts`: rename `process.env.GHOSTSHIP_API_KEY`
+- [x] 4.1 Update `radar/web/playwright.config.ts`: rename `process.env.GHOSTSHIP_API_KEY`
   → `process.env.GHOSTSHIP_E2E_API_KEY`; align default URL from `http://127.0.0.1:64057`
   to `http://localhost:64057`.
   Update `radar/web/e2e/portal.spec.ts`: rename `process.env.GHOSTSHIP_API_KEY` →

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-const apiKey = process.env.GHOSTSHIP_API_KEY;
+const apiKey = process.env.GHOSTSHIP_E2E_API_KEY;
 const crewId = "e2e-fixture";
 const mailSubject = "Ghostship E2E synthetic subject";
 const mailBody = "SYNTHETIC_MAIL_BODY_SHOULD_NOT_RENDER";
@@ -8,7 +8,7 @@ const attachmentName = "SYNTHETIC_ATTACHMENT_NAME_SHOULD_NOT_RENDER.txt";
 const attachment = "SYNTHETIC_ATTACHMENT_SHOULD_NOT_RENDER";
 
 async function signIn(page: Page) {
-  if (!apiKey) throw new Error("GHOSTSHIP_API_KEY is required for isolated Radar E2E");
+  if (!apiKey) throw new Error("GHOSTSHIP_E2E_API_KEY is required for isolated Radar E2E");
 
   await page.goto("/");
   const apiKeyInput = page.getByRole("textbox", { name: "API Key" });
