@@ -1203,3 +1203,59 @@ class TestGuardedBotNavigation(unittest.TestCase):
             ))
         self.assertEqual(result, ("alpha", "members", running))
         wake.assert_called_once_with(crew, "alpha")
+
+
+# ── Internal crew route crew_id validation (TRN-425) ──────────────────────────
+
+class TestInternalCrewIdValidation(unittest.TestCase):
+    """Invalid ``crew_id`` in /internal/crews/ paths must return 400 before
+    any registry lookup, and registry 500s must not leak exception detail."""
+
+    def _request(self, path: str, body: bytes = b""):
+        from starlette.requests import Request
+
+        async def _receive():
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        scope = _make_scope("POST", path)
+        return Request(scope, _receive)
+
+    def test_agents_get_rejects_invalid_crew_id(self):
+        from transport import server
+
+        with patch.object(server, "_get_crew") as get_crew:
+            response = _run(server._handle_internal_crew_agents_get(
+                self._request("/internal/crews/bad?crew/agents")))
+        self.assertEqual(response.status_code, 400)
+        get_crew.assert_not_called()
+
+    def test_mail_subjects_get_rejects_invalid_crew_id(self):
+        from transport import server
+
+        with patch.object(server, "_get_crew") as get_crew:
+            response = _run(server._handle_internal_crew_mail_subjects_get(
+                self._request("/internal/crews/bad?crew/mail-subjects")))
+        self.assertEqual(response.status_code, 400)
+        get_crew.assert_not_called()
+
+    def test_report_grant_post_rejects_invalid_crew_id(self):
+        from transport import server
+
+        with patch.object(server, "_get_crew") as get_crew:
+            response = _run(server._handle_internal_crew_bots_report_grant_post(
+                self._request("/internal/crews/bad?crew/bots/banshee/report-grant",
+                              body=json.dumps({"bot_id": "b1", "slug": "banshee-abc123"}).encode())))
+        self.assertEqual(response.status_code, 400)
+        get_crew.assert_not_called()
+
+    def test_agents_get_registry_error_does_not_leak_exception_text(self):
+        from transport import server
+
+        with patch.object(server, "_get_crew",
+                          side_effect=RuntimeError("secret file path /var/secret/registry")):
+            response = _run(server._handle_internal_crew_agents_get(
+                self._request("/internal/crews/test-crew/agents")))
+        self.assertEqual(response.status_code, 500)
+        body = json.loads(response.body)
+        self.assertEqual(body, {"error": "internal error"})
+        self.assertNotIn("secret", body["error"])

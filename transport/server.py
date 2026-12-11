@@ -1814,7 +1814,8 @@ def _report_grant_parts(request: Request) -> tuple[str, str] | None:
     if len(parts) < 6 or parts[0] != "internal" or parts[1] != "crews" or parts[3] != "bots":
         return None
     crew_id, role = parts[2], parts[4]
-    if not crew_id or not _REPORT_GRANT_ROLE_RE.fullmatch(role):
+    if (not crew_id or not CREW_ID_RE.fullmatch(crew_id)
+            or not _REPORT_GRANT_ROLE_RE.fullmatch(role)):
         return None
     return crew_id, role
 
@@ -2025,6 +2026,8 @@ async def _handle_internal_crew_agents_get(request: Request) -> Response:
     if len(parts) < 4 or not parts[2]:
         return JSONResponse({"error": "invalid path"}, status_code=400)
     crew_id = parts[2]
+    if not CREW_ID_RE.fullmatch(crew_id):
+        return JSONResponse({"error": "invalid crew_id"}, status_code=400)
 
     try:
         info = _get_crew(crew_id)
@@ -2032,7 +2035,7 @@ async def _handle_internal_crew_agents_get(request: Request) -> Response:
         return JSONResponse({"error": f"crew '{crew_id}' not found"}, status_code=404)
     except Exception as exc:
         logger.error("_handle_internal_crew_agents_get: registry error: %s", exc)
-        return JSONResponse({"error": str(exc)}, status_code=500)
+        return JSONResponse({"error": "internal error"}, status_code=500)
 
     if info.get("status", "unknown") != "running":
         return JSONResponse({"agents": []})
@@ -2066,6 +2069,8 @@ async def _handle_internal_crew_mail_subjects_get(request: Request) -> Response:
     if len(parts) < 4 or not parts[2]:
         return JSONResponse({"error": "invalid path"}, status_code=400)
     crew_id = parts[2]
+    if not CREW_ID_RE.fullmatch(crew_id):
+        return JSONResponse({"error": "invalid crew_id"}, status_code=400)
 
     try:
         info = _get_crew(crew_id)
