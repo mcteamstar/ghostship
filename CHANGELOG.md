@@ -29,6 +29,12 @@
   variables in `tests/e2e/README.md` (TRN-421).
 - Add warm-up dispatch in e2e `setUpModule` to eliminate cold-start transient
   failures on fresh image installs.
+- Set `hooks.auto_approve_subagent_spawn: true` in crew config for KiroCrew 0.15.0
+  compatibility. KiroCrew 0.15.0 introduced a spawn approval gate that rejects
+  headless subagent spawns when no dashboard client is connected; this opt-in
+  re-enables auto-approval for server deployments where the crew container is
+  the execution boundary (analogous to the existing `dangerously_skip_permissions`
+  and `sandbox: off` settings).
 - Document Kiro Powers as the preferred plugin install path; remove `.kiro/skills`
   and `.claude/skills` symlinks from the repository (TRN-420).
 
