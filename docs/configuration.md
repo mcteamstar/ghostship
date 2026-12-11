@@ -57,7 +57,7 @@ These variables are written into the transport container's environment by `insta
 | `GA_DASHBOARD_PORT_RANGE_START` | `64058` | First host port in the dashboard proxy port range. Config-file-only. |
 | `GA_DASHBOARD_PORT_RANGE_SIZE` | `64` | Number of host ports in the dashboard proxy port range. Config-file-only. |
 | `GA_PICKUP_MAX_POLL_SECS` | `30` | Cap, in seconds, on one polling round of `pickup(..., timeout_secs=N)`. A capped round returns `"reason": "timeout"`; call again to keep waiting. |
-| `KC_BASE_IMAGE` | _(Containerfile default, currently `ghcr.io/kirodotdev/kirocrew@sha256:81581a6f110985a12a0435090f2cdb1f5bca9f2f9ec001067cbd9a6bd3ab3947` — the pinned KiroCrew v0.14.3 multi-arch index digest; bundled Kiro CLI 2.37.1)_ | KiroCrew base image for the crew build. `install.sh` passes it as a build arg only when set; otherwise the admission Containerfile's `ARG` default applies. |
+| `KC_BASE_IMAGE` | _(Containerfile default, currently `ghcr.io/kirodotdev/kirocrew@sha256:61f623458cef3193fb9810af8db0d089a87ed102489da456aacc9be3b5fe9464` — the pinned KiroCrew v0.15.0 multi-arch index digest; bundled Kiro CLI 2.37.1)_ | KiroCrew base image for the crew build. `install.sh` passes it as a build arg only when set; otherwise the admission Containerfile's `ARG` default applies. |
 | `GA_DASHBOARD_DEFAULT` | `false` | When `true`, every `launch()` call allocates a dashboard by default. Equivalent to always passing `dashboard=True`. Explicit `dashboard=False` on a `launch()` call overrides this. |
 | `GA_ORDERS_DIR` | _(unset)_ | Path on the **host** to an operator-managed directory of additional standing-order template `.md` files. Must be an absolute path (error otherwise). When set and the path exists, it is bind-mounted read-only at `/mnt/orders` inside the container; the container receives `GA_ORDERS_DIR=/mnt/orders`. A warning is logged if the path is set but missing. Config-file-only. |
 | `GA_PORTAL_TLS_MODE` | `off` | TLS mode for Caddy-owned listeners. See [portal.md](portal.md) for mode descriptions. Unrecognised values fall back to `off` with a WARNING. |
@@ -72,7 +72,7 @@ Archive parsing also limits extended metadata to 64 KiB per parser read, 4 MiB t
 
 **Git identity and Claude attribution are separate.** `GA_GIT_AUTHOR_NAME` and `GA_GIT_AUTHOR_EMAIL` (or `crew.git.author.name` and `crew.git.author.email` in `config/ghostship.yaml`) set the author and committer identity of crew commits. They do not control attribution text. Claude crews add no `Co-Authored-By` trailer to commits and no "Generated with Claude Code" text to PR descriptions. The claude toolchain bakes that setting into the crew image as a Claude Code managed setting, so no config is needed. Existing claude crews keep the image they launched with, so relaunch them after `ghostship upgrade`.
 
-KiroCrew 0.14.3's MCP backend sharing is explicitly disabled in each crew's
+KiroCrew 0.15.0's MCP backend sharing is explicitly disabled in each crew's
 generated configuration. Playwright is also kept direct in the native harness
 configuration, outside the gateway's separately sandboxed backend path. This
 avoids nested sandbox remount failures under rootless Podman; the crew container
@@ -101,7 +101,7 @@ The following variables are functional but not listed in `config/ghostship.yaml.
 |:---------|:--------|:------------|
 | `KC_IMAGE` | `localhost/spec-ops:latest` | Crew container image. Set when building or tagging the image under a different name. |
 | `GA_MACHINE_NAME` | `ghost-academy` | Dedicated machine/service name. Only needed when running two ghostship instances side-by-side on the same host. |
-| `images.agents_ref` | _(unset, uses `main`)_ | Branch, tag or full commit SHA of `mcteamstar/.agents` baked into the crew image (`machine.images.agents_ref`). Academy content is staged via `.agents/setup <backend>` at crew launch. Set a tag or SHA for reproducible builds. The baked commit is recorded in `/home/kirocrew/.agents-commit`. A changed value forces a crew image rebuild. |
+| `images.agents_ref` | _(unset, uses `v2.0.0`)_ | Branch, tag or full commit SHA of `mcteamstar/.agents` baked into the crew image (`machine.images.agents_ref`). Academy content is staged via `.agents/setup <backend>` at crew launch. Set a tag or SHA for reproducible builds. The baked commit is recorded in `/home/kirocrew/.agents-commit`. A changed value forces a crew image rebuild. |
 
 > **Network topology:** Two static Podman networks; `ga-transport` joins both.
 
@@ -430,9 +430,9 @@ To add packages, edit `crews/spec-ops/Containerfile` (which extends `localhost/b
 FROM localhost/base-admission:latest
 
 USER root
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+RUN dnf install -y \
     your-package \
-    && apt-get clean && rm -rf /var/lib/apt/lists/*
+    && dnf clean all
 ```
 
 The new image is built at install time. Existing crews use the old image until nuked and re-called-down.
@@ -466,20 +466,22 @@ Each JSON object conforms to the kiro-cli `mcpServers` entry format: at minimum 
   "args": [
     "--yes",
     "@playwright/mcp@latest",
-    "--executable-path",
-    "/usr/bin/chromium",
+    "--browser",
+    "chromium",
     "--headless",
     "--no-sandbox"
   ],
   "env": {
-    "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD": "1"
+    "PLAYWRIGHT_BROWSERS_PATH": "/opt/playwright"
   }
 }
 ```
 
-The `spec-ops` image installs Debian Chromium at `/usr/bin/chromium`. The
-Playwright MCP uses that image-owned executable, so the mounted crew home cannot
-hide it and Playwright does not download a browser on first use. `--no-sandbox`
+The `spec-ops` image pre-installs Playwright's own arch-specific Chromium build
+into `/opt/playwright` (Amazon Linux 2023 has no system Chromium package), exposed
+to every process via `PLAYWRIGHT_BROWSERS_PATH=/opt/playwright`, so the Playwright
+MCP discovers it automatically and does not download a browser on first use.
+`--no-sandbox`
 disables Chromium's nested browser sandbox, which cannot start inside the
 existing crew/Codex sandbox; the outer crew container restrictions remain in
 place.

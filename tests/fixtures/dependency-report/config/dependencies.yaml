@@ -34,6 +34,14 @@ components:
     version_policy: Exact fixture pin.
     compatibility: {status: unknown, evidence: null}
     review: {owner: Fixture maintainers, last_reviewed: 2026-11-08, outcome: lookup-unknown, next_review: 2026-12-08, evidence: fixture}
+  - id: fixture-dnf-group
+    name: Fixture dnf OS package group
+    category: grouped OS inputs
+    declarations: [{kind: dnf_group, path: Containerfile}]
+    source: {type: manual}
+    version_policy: Unversioned packages resolved by inherited distribution repositories; installed versions unknown.
+    compatibility: {status: unknown, evidence: null}
+    review: {owner: Fixture maintainers, last_reviewed: 2026-12-11, outcome: installed-packages-unknown, next_review: 2027-01-10, evidence: fixture}
   - id: manual-unknown
     name: Inherited host image packages
     category: inherited OS inputs
