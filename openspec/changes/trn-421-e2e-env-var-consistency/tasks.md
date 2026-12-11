@@ -121,16 +121,16 @@
 
   Verify: the documented run command `GHOSTSHIP_E2E_URL=http://localhost:64057 bash scripts/run.sh --e2e` works against a live local transport.
 
-- [ ] 5.2 Update `CONTRIBUTING.md` e2e section to reference `tests/e2e/README.md` for
+- [x] 5.2 Update `CONTRIBUTING.md` e2e section to reference `tests/e2e/README.md` for
   the full variable reference.
   Verify: the link resolves and the section no longer lists only `GHOSTSHIP_E2E_URL`.
 
 ## 6. Verification
 
-- [ ] 6.1 Run `bash scripts/run.sh --unit` and confirm it passes — no unit test should
+- [x] 6.1 Run `bash scripts/run.sh --unit` and confirm it passes — no unit test should
   reference or depend on the renamed variables.
 
-- [ ] 6.2 Run `python3 -m pytest tests/e2e -p no:xdist --co -q` with no transport
+- [x] 6.2 Run `python3 -m pytest tests/e2e -p no:xdist --co -q` with no transport
   running and confirm all tests collect and skip cleanly (zero failures, zero errors).
 
 ## Workflow follow-up
