@@ -51,7 +51,7 @@ def setUpModule():  # noqa: N802
         result = _mcp_call("launch", crew_id=SHARED_CREW_ID)
         if result.get("status") == "ready":
             _SHARED_LAUNCH_RESULT.update(result)
-            return
+            break
         if attempt == 0:
             import time as _time
             try:
@@ -59,10 +59,25 @@ def setUpModule():  # noqa: N802
             except Exception:
                 pass
             _time.sleep(15)
-    raise unittest.SkipTest(
-        f"setUpModule: shared crew {SHARED_CREW_ID} did not launch after 2 attempts — "
-        f"skipping module: {result}"
-    )
+    else:
+        raise unittest.SkipTest(
+            f"setUpModule: shared crew {SHARED_CREW_ID} did not launch after 2 attempts — "
+            f"skipping module: {result}"
+        )
+    # Warm up the backend — the first dispatch on a cold image (e.g. after a
+    # fresh install) can error before the agent runtime is fully ready. A
+    # cheap probe task here ensures all tests in this module see a warm crew.
+    warm = _mcp_call("dispatch", crew_id=SHARED_CREW_ID, agent="ghost",
+                     task="Say the word READY.")
+    task_id = warm.get("task_id")
+    if task_id:
+        import time as _time2
+        deadline = _time2.time() + 90
+        while _time2.time() < deadline:
+            s = _mcp_call("pickup", crew_id=SHARED_CREW_ID, task_id=task_id)
+            if s.get("done"):
+                break
+            _time2.sleep(5)
 
 
 def tearDownModule():  # noqa: N802

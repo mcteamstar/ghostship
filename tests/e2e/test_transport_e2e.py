@@ -59,6 +59,19 @@ def setUpModule():  # noqa: N802
         raise unittest.SkipTest(
             f"setUpModule: shared crew {SHARED_CREW_ID} did not launch — skipping module: {result}"
         )
+    # Warm up the backend — the first dispatch on a cold image (e.g. after a
+    # fresh install) can error before the agent runtime is fully ready. A
+    # cheap probe task here ensures all tests in this module see a warm crew.
+    warm = _mcp_call("dispatch", crew_id=SHARED_CREW_ID, agent="ghost",
+                     task="Say the word READY.")
+    task_id = warm.get("task_id")
+    if task_id:
+        deadline = time.time() + 90
+        while time.time() < deadline:
+            s = _mcp_call("pickup", crew_id=SHARED_CREW_ID, task_id=task_id)
+            if s.get("done"):
+                break
+            time.sleep(5)
 
 
 def tearDownModule():  # noqa: N802
