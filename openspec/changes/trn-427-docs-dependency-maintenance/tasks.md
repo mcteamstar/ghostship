@@ -34,6 +34,10 @@
   Update `next_review` dates for all 32 overdue entries to today + 30 days.
   Verify: `python3 scripts/dependency_check.py validate` exits 0.
 
+- [x] 3.2 Sync `docs/dependencies.md` with the updated inventory: shared-agent-assets
+  note (`tracks main` -> pinned `v2.0.0`) and the package-group note (APT -> APT and DNF).
+  Verify: `grep -n "tracks the maintainer-controlled\|^- APT package groups" docs/dependencies.md` returns nothing.
+
 ## Workflow follow-up
 
 - Archive this change once all tasks are verified.
