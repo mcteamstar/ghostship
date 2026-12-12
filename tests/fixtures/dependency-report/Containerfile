@@ -1,0 +1,7 @@
+# Fixture: exercises dnf-install parsing (dnf_group discovery) in dependency_check.py.
+FROM localhost/base-admission:latest
+
+RUN dnf install -y \
+      fixture-lib \
+      fixture-tools --nodocs && \
+    dnf clean all
