@@ -259,6 +259,16 @@ npm run typecheck
 npm run build
 npm run e2e
 
+# MCP transport-layer coverage against the same disposable stack (TRN-426).
+# GHOSTSHIP_E2E_URL, GHOSTSHIP_E2E_API_KEY, and GHOSTSHIP_E2E_PODMAN_INSTANCE
+# are already exported above. Tests that need real AI backend behaviour
+# (steer, backend reauth) are excluded explicitly.
+python3 -m pytest tests/e2e \
+  --ignore=tests/e2e/isolated \
+  -p no:xdist \
+  -k "not steer and not reauth" \
+  -q
+
 # Ensure assertion failures in each required service flow remain non-zero at
 # the command boundary, so the PR job cannot silently accept them. TRN-391
 # adds the Captain lifecycle and seeded-file flows to the required set.
