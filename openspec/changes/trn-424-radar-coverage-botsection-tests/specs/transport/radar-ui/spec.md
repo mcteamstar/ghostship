@@ -1,6 +1,6 @@
 # transport/radar-ui Delta Spec (TRN-424)
 
-## Changed Requirements
+## ADDED Requirements
 
 ### Requirement: BotsSection openBot flow is tested
 
