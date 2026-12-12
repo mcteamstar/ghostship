@@ -1196,7 +1196,7 @@ def test_dashboard_delete_missing_crew_returns_404_json(monkeypatch):
     monkeypatch.setattr(server, "_caddy_portal", portal)
     gate = Mock()
     monkeypatch.setattr(server, "_dashboard_gate", gate)
-    request = Request(_make_scope("DELETE", "/crews/alpha/dashboard"), _receive)
+    request = Request(_make_scope("DELETE", f"/crews/{crew_id}/dashboard"), _receive)
 
     response = _run(server._handle_crew_dashboard_delete(request))
 
