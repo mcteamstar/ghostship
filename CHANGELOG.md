@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.16.0
+
+- (in development)
+
 ## v0.15.1
 
 - Upgrade new-crew base image to KiroCrew 0.15.0 stable at multi-arch index digest
