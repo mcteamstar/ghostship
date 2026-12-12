@@ -22,7 +22,7 @@ from tests.fakes import FakePodmanClient
 from transport.config import Config
 from transport.credentials import CredentialStore
 
-from tests.unit.test_lifecycle import _patch_registry_backing
+from tests.unit.test_lifecycle import _seed_registry_backing
 
 
 class _EnvRecordingPodman(FakePodmanClient):
@@ -50,7 +50,7 @@ class _LaunchHarness(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.store = CredentialStore(self._tmp.name)
-        self.crews = _patch_registry_backing(self, reg_mod, {})
+        self.crews = _seed_registry_backing(reg_mod, {})
         self.finish_calls: list[dict] = []
         self.login_calls: list[str] = []
 
@@ -165,7 +165,7 @@ class TestBackendRejected(_LaunchHarness):
         self.assertEqual(result["enabled"], ["claude", "kiro"])
         self.assertFalse(self.podman.was_called("container_create"))
         self.assertFalse(self.podman.was_called("volume_create"))
-        self.assertEqual(self.crews, {})
+        self.assertEqual(dict(self.crews), {})
         self.assertEqual(self.login_calls, [])
 
     def test_disabled_backend(self):

@@ -17,6 +17,7 @@ from unittest.mock import patch
 import httpx2 as httpx
 
 from tests.fakes import FakePodmanClient
+from tests.unit.registry_helpers import seed_registry
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
@@ -111,10 +112,9 @@ class TestBuildCrewsPayloadEmptyFleet(unittest.TestCase):
 
     def _run_with_empty_registry(self) -> dict:
         _build_crews_payload = _import_build_crews_payload()
-        _reg_mod = _import_registry_module()
         podman = FakePodmanClient()
-        with patch.object(_reg_mod, "_load_registry", return_value={"crews": {}}):
-            return _build_crews_payload(podman)
+        # No registry file is seeded — the registry loads empty.
+        return _build_crews_payload(podman)
 
     def test_crews_list_is_empty(self):
         result = self._run_with_empty_registry()
@@ -136,9 +136,7 @@ class TestBuildCrewsPayloadEmptyFleet(unittest.TestCase):
 
     def test_no_podman_still_returns_valid_shape(self):
         _build_crews_payload = _import_build_crews_payload()
-        _reg_mod = _import_registry_module()
-        with patch.object(_reg_mod, "_load_registry", return_value={"crews": {}}):
-            result = _build_crews_payload(None)
+        result = _build_crews_payload(None)
         self.assertEqual(result["crews"], [])
         self.assertIsNone(result["host_memory_available_gb"])
 
@@ -174,6 +172,7 @@ class TestBuildCrewsPayloadRunningCrew(unittest.TestCase):
                 }
             }
         }
+        seed_registry(self._reg_mod, self._registry_data["crews"])
 
     def _call(self) -> dict:
         from transport import lifecycle
@@ -190,8 +189,7 @@ class TestBuildCrewsPayloadRunningCrew(unittest.TestCase):
                 restore_crew=lambda crew, *_: crew,
                 removed_crew=object(),
             )
-            with patch.object(self._reg_mod, "_load_registry", return_value=self._registry_data), \
-                 patch.object(lifecycle, "_gateway_client", gateway):
+            with patch.object(lifecycle, "_gateway_client", gateway):
                 return self._build_crews_payload(self._podman)
 
     def test_returns_one_crew(self):
@@ -238,10 +236,10 @@ class TestBuildCrewsPayloadStoppedCrew(unittest.TestCase):
                 }
             }
         }
+        seed_registry(self._reg_mod, self._registry_data["crews"])
 
     def _call(self) -> dict:
-        with patch.object(self._reg_mod, "_load_registry", return_value=self._registry_data):
-            return self._build_crews_payload(self._podman)
+        return self._build_crews_payload(self._podman)
 
     def test_status_is_stopped(self):
         result = self._call()
@@ -280,10 +278,10 @@ class TestBuildCrewsPayloadDashboardUrl(unittest.TestCase):
                 }
             }
         }
+        seed_registry(self._reg_mod, self._registry_data["crews"])
 
     def _call(self) -> dict:
-        with patch.object(self._reg_mod, "_load_registry", return_value=self._registry_data):
-            return self._build_crews_payload(self._podman)
+        return self._build_crews_payload(self._podman)
 
     def test_dashboard_url_not_none(self):
         result = self._call()
@@ -301,9 +299,9 @@ class TestFleetCompCompatibility(unittest.TestCase):
         _build_internal_fleet_payload = _import_build_internal_fleet_payload()
         _reg_mod = _import_registry_module()
         registry_data = {"crews": {"alpha": {"container": "gs-alpha", "status": "stopped", **info}}}
-        with patch.object(_reg_mod, "_load_registry", return_value=registry_data):
-            mcp_payload = _build_crews_payload(None)
-            rest_payload = _build_internal_fleet_payload(None)
+        seed_registry(_reg_mod, registry_data["crews"])
+        mcp_payload = _build_crews_payload(None)
+        rest_payload = _build_internal_fleet_payload(None)
         return mcp_payload["crews"][0], rest_payload["crews"][0]
 
     def test_legacy_only_field_is_returned_as_equal_aliases(self):
@@ -360,8 +358,8 @@ class TestHandleInternalCrewsGet(unittest.TestCase):
             resp = await handler(req)
             await resp(scope, _receive, send)
 
-        with patch.object(_reg_mod, "_load_registry", return_value=registry_data), \
-             patch("transport.tools._get_podman", side_effect=RuntimeError("no podman in test")):
+        seed_registry(_reg_mod, registry_data.get("crews", {}))
+        with patch("transport.tools._get_podman", side_effect=RuntimeError("no podman in test")):
             _run(_invoke())
         return messages, _body_of(messages)
 
@@ -408,8 +406,8 @@ class TestInternalCrewsLastCheckinAt(unittest.TestCase):
         _build_internal_fleet_payload = _import_build_internal_fleet_payload()
         _reg_mod = _import_registry_module()
         podman = FakePodmanClient()
-        with patch.object(_reg_mod, "_load_registry", return_value=registry_data), \
-             patch("transport.lifecycle._probe_gateway", return_value=False):
+        seed_registry(_reg_mod, registry_data.get("crews", {}))
+        with patch("transport.lifecycle._probe_gateway", return_value=False):
             return _build_internal_fleet_payload(podman)
 
     def test_internal_crews_includes_last_checkin_at(self):

@@ -580,26 +580,25 @@ class TestCaptainStandingView(unittest.TestCase):
         from transport.captain import _captain_standing_view
         job = {"enabled": True, "id": "job-1"}
 
-        # Patch _load_registry to return a registry with our captain schedule
-        # so we don't touch the filesystem (avoids deadlock with _registry_lock).
-        fake_reg = {
-            "crews": {
-                "test-crew": {
-                    "schedules": [
-                        {
-                            "type": "captain",
-                            "last_checkin_at": "2026-10-15T05:00:00Z",
-                            "current_task_id": "task-abc",
-                        }
-                    ]
-                }
+        # Seed the registry file with our captain schedule (the context
+        # manager reads and writes the instance path — TRN-422).
+        import transport.registry as reg_mod
+        from tests.unit.registry_helpers import seed_registry
+
+        seed_registry(reg_mod, {
+            "test-crew": {
+                "schedules": [
+                    {
+                        "type": "captain",
+                        "last_checkin_at": "2026-10-15T05:00:00Z",
+                        "current_task_id": "task-abc",
+                    }
+                ]
             }
-        }
-        with patch("transport.registry._load_registry", return_value=fake_reg), \
-             patch("transport.registry._save_registry"):
-            result = _captain_standing_view(
-                self.CREW_ID, "status", job, self._podman(), self.CONTAINER
-            )
+        })
+        result = _captain_standing_view(
+            self.CREW_ID, "status", job, self._podman(), self.CONTAINER
+        )
 
         self.assertEqual(result["last_checkin_at"], "2026-10-15T05:00:00Z")
         self.assertEqual(result["current_task_id"], "task-abc")

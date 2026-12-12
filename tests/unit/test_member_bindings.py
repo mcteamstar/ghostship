@@ -2,23 +2,21 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+import transport.registry as reg_mod
+from tests.unit.registry_helpers import seed_registry
 from transport import lifecycle
 
 
 def test_gateway_enrollment_rejects_malformed_and_duplicate_bindings():
     original = {"cookie": "fixture", "enrolled_agents": ["legacy"]}
-    crews = {"alpha": original.copy()}
+    crews = seed_registry(reg_mod, {"alpha": original.copy()})
     replies = [
         {"member": "ghost", "slug": "ghost", "slot_key": "custom:ghost"},
         {"member": "raven", "slug": "raven", "slot_key": "custom:shared"},
         {"member": "wraith", "slug": "wraith", "slot_key": "custom:shared"},
         {"member": "wrong-role", "slug": "sweepy", "slot_key": "custom:other"},
     ]
-    with (
-        patch("transport.registry._load_registry", return_value={"crews": crews}),
-        patch("transport.registry._save_registry"),
-        patch.object(lifecycle, "_crew_api", side_effect=replies),
-    ):
+    with patch.object(lifecycle, "_crew_api", side_effect=replies):
         bindings = lifecycle._enroll_crew_members(
             original, "alpha", ["ghost.json", "raven.json", "wraith.json", "sweepy.json"],
         )
@@ -54,8 +52,7 @@ def test_failed_member_enrollment_can_recover_without_blocking_other_roles(monke
     ghost = {"member": "ghost", "slug": "ghost", "slot_key": "member-ghost"}
     banshee = {"member": "banshee", "slug": "banshee", "slot_key": "member-banshee"}
     gateway = Mock(side_effect=[ghost, {}, ghost, banshee])
-    monkeypatch.setattr("transport.registry._load_registry", lambda: {"crews": crews})
-    monkeypatch.setattr("transport.registry._save_registry", Mock())
+    seed_registry(reg_mod, {"alpha": crew})
     monkeypatch.setattr(lifecycle, "_get_crew", lambda name: crews[name])
     monkeypatch.setattr(lifecycle, "_get_podman", Mock())
     monkeypatch.setattr(
@@ -76,19 +73,20 @@ def test_failed_member_enrollment_can_recover_without_blocking_other_roles(monke
 def test_enrollment_rejects_response_from_superseded_cookie(monkeypatch):
     crew = {"cookie": "old", "container": "gs-alpha"}
     record = {**crew, "member_bindings": {"ghost": {"slot_key": "replacement"}}}
-    monkeypatch.setattr("transport.registry._load_registry", lambda: {"crews": {"alpha": record}})
-    monkeypatch.setattr("transport.registry._save_registry", Mock())
+    crews = seed_registry(reg_mod, {"alpha": record})
 
     def enroll(target, *_):
         assert target["cookie"] == "old"
-        record["cookie"] = "new"
+        # Persist a cookie rotation to the registry file, as a concurrent
+        # recovery would.
+        crews["alpha"] = {**crews["alpha"], "cookie": "new"}
         return {"member": "ghost", "slug": "ghost", "slot_key": "stale"}
 
     monkeypatch.setattr(lifecycle, "_crew_api", enroll)
     with pytest.raises(lifecycle.CrewUnresponsiveError, match="gateway changed.*Retry"):
         lifecycle._enroll_crew_members(crew, "alpha", ["ghost.json"])
     assert "member_bindings" not in crew
-    assert record["member_bindings"]["ghost"]["slot_key"] == "replacement"
+    assert crews["alpha"]["member_bindings"]["ghost"]["slot_key"] == "replacement"
 
 
 def test_cached_route_is_read_after_recovery_releases_lock(monkeypatch):

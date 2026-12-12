@@ -19,7 +19,7 @@
 
 ## 3. Verification
 
-- [ ] 3.1 Run `bash scripts/run.sh --unit` and confirm it passes.
+- [x] 3.1 Run `bash scripts/run.sh --unit` and confirm it passes.
 
 ## Workflow follow-up
 

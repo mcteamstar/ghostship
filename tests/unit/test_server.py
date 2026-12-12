@@ -1142,11 +1142,12 @@ def test_dashboard_enable_retains_pending_port_and_retries(monkeypatch):
     from starlette.requests import Request
     from transport import server
 
+    import transport.registry as reg_mod
+    from tests.unit.registry_helpers import seed_registry
+
     crew_id = "alpha"
     record = {"cookie": "fixture", "status": "running"}
-    reg = {"crews": {crew_id: record}}
-    monkeypatch.setattr("transport.registry._load_registry", lambda: reg)
-    monkeypatch.setattr("transport.registry._save_registry", lambda _: None)
+    crews = seed_registry(reg_mod, {crew_id: record})
 
     async def resolve(*_args, **_kwargs):
         return crew_id, "dashboard", record
@@ -1162,13 +1163,13 @@ def test_dashboard_enable_retains_pending_port_and_retries(monkeypatch):
 
     failed = _run(server._handle_crew_dashboard_post(request))
     assert failed.status_code == 502
-    assert record["dashboard_route_pending"]
-    assert record["dashboard_port"] == 64058
+    assert crews[crew_id]["dashboard_route_pending"]
+    assert crews[crew_id]["dashboard_port"] == 64058
     gate.register_port.assert_not_called()
 
     recovered = _run(server._handle_crew_dashboard_post(request))
     assert recovered.status_code == 200
-    assert "dashboard_route_pending" not in record
+    assert "dashboard_route_pending" not in crews[crew_id]
     portal.allocate_port.assert_called_once()
     gate.register_port.assert_called_once_with(crew_id, 64058)
 
