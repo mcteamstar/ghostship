@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "build": "vite build",
     "test": "vitest run",
+    "coverage": "vitest run --coverage",
     "e2e": "playwright test"
   },
   "dependencies": {
@@ -29,6 +30,7 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.0",
+    "@vitest/coverage-v8": "5.1.2",
     "axe-core": "4.14.1",
     "jsdom": "31.0.1",
     "typescript": "6.0.3",
