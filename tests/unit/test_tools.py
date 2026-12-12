@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 from unittest.mock import MagicMock, patch
 
 import transport.registry as _reg_mod
-from transport.registry import registry
+from tests.unit.registry_helpers import seed_registry
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
@@ -36,15 +36,13 @@ def _fake_crew_dict(crew_id: str, *, running: bool = False) -> dict:
 
 
 def _patch_registry(test, crews: dict):
-    """Install a persistent registry backing so with-registry blocks see it."""
-    backing = {"crews": crews}
-    p_load = patch.object(_reg_mod, "_load_registry", return_value=backing)
-    p_save = patch.object(_reg_mod, "_save_registry")
-    p_load.start()
-    p_save.start()
-    test.addCleanup(p_load.stop)
-    test.addCleanup(p_save.stop)
-    return backing["crews"]
+    """Seed the real registry file so with-registry blocks see it.
+
+    CrewRegistry reads and writes its instance path (TRN-422); the conftest
+    points REGISTRY_PATH at a per-test tmp dir. Returns a read-through view
+    of the crews map for assertions.
+    """
+    return seed_registry(_reg_mod, crews)
 
 
 # ── Launch comp compatibility ────────────────────────────────────────────────
@@ -142,7 +140,6 @@ class TestNuke(unittest.TestCase):
         self.crews = _patch_registry(self, {
             self.crew_id: _fake_crew_dict(self.crew_id, running=False),
         })
-        registry._reg = {"crews": self.crews}
 
     def _call(self, confirm=False):
         try:
@@ -216,12 +213,10 @@ class TestNukeLockOrder(unittest.TestCase):
         self.crew_id = "lock-order-crew"
         self.crew_dict = dict(_fake_crew_dict(self.crew_id))
         self.crew_dict["dashboard_port"] = 9876
-        # _patch_registry returns the live 'crews' sub-dict; the pop() that
-        # nuke() performs inside the with-registry block mutates this same
-        # object, so checking it inside the deregister_crew side-effect tells
-        # us whether the pop happened before or after the Caddy call.
+        # _patch_registry returns a read-through view of the registry file;
+        # checking it inside the deregister_crew side-effect tells us whether
+        # the pop nuke() performs happened before or after the Caddy call.
         self.crews = _patch_registry(self, {self.crew_id: dict(self.crew_dict)})
-        registry._reg = {"crews": self.crews}
 
     def _call(self):
         try:
@@ -361,7 +356,6 @@ class TestSchedule(unittest.TestCase):
         self.crews = _patch_registry(self, {
             self.crew_id: _fake_crew_dict(self.crew_id),
         })
-        registry._reg = {"crews": self.crews}
 
         with (
             patch("transport.tools._require_crew",
@@ -482,7 +476,6 @@ class TestResourceJobs(unittest.TestCase):
     def test_empty_registry_returns_no_crews_message(self):
         """When no crews exist, returns a 'no running crews' message."""
         _patch_registry(self, {})
-        registry._reg = {"crews": {}}
         result = self._call()
         self.assertIsInstance(result, str)
         self.assertIn("No", result)
@@ -502,7 +495,6 @@ class TestResourceJobs(unittest.TestCase):
             "next_fire_at": 9999999999.0,
         }]
         _patch_registry(self, {crew_id: crew_dict})
-        registry._reg = {"crews": {crew_id: crew_dict}}
         result = self._call()
         self.assertIn("my-job", result)
         self.assertIn("job-123", result)
@@ -523,7 +515,6 @@ class TestSupplyStoppedCrew(unittest.TestCase):
     def test_crew_not_found_returns_error(self):
         """supply to non-existent crew returns error dict."""
         _patch_registry(self, {})
-        registry._reg = {"crews": {}}
         with patch("transport.tools._require_crew",
                    side_effect=KeyError("crew not found")):
             result = self._call(path="repo", crew_id="missing")
@@ -533,7 +524,6 @@ class TestSupplyStoppedCrew(unittest.TestCase):
         """supply when crew was nuked during restart returns error dict."""
         crew_id = "nuked-crew"
         _patch_registry(self, {crew_id: _fake_crew_dict(crew_id)})
-        registry._reg = {"crews": {crew_id: _fake_crew_dict(crew_id)}}
 
         try:
             from lifecycle import _NUKED_DURING_RESTART  # container flat /app/
@@ -565,7 +555,6 @@ class TestEvacStoppedCrew(unittest.TestCase):
     def test_crew_not_found_returns_error(self):
         """evac from non-existent crew returns error dict."""
         _patch_registry(self, {})
-        registry._reg = {"crews": {}}
         with patch("transport.tools._ensure_crew_running",
                    side_effect=KeyError("not found")):
             result = self._call(path="repo/file.txt", crew_id="ghost-crew")
