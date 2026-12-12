@@ -1,7 +1,7 @@
 export const REMEMBERED_API_KEY_STORAGE_KEY = "gs_api_key";
 export const SESSION_EXPIRED_EVENT = "radar:session-expired";
 
-export type CurrentLocation = Pick<Location, "pathname" | "search" | "hash">;
+type CurrentLocation = Pick<Location, "pathname" | "search" | "hash">;
 
 /** Returns the key saved for this origin, or null when storage is unavailable. */
 export function readRememberedApiKey(): string | null {

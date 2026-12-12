@@ -88,7 +88,7 @@ then add the authenticated connection manually in `~/.kiro/settings/mcp.json`:
 {
   "mcpServers": {
     "carrier": {
-      "url": "https://starport.example.ts.net/mcp",
+      "url": "https://<deploy-host>/mcp",
       "headers": {
         "Authorization": "Bearer <your-token>"
       }

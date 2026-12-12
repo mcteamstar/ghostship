@@ -2,7 +2,7 @@
 
 ## T1 — Get v0.11.1 digest
 
-- [x] 1.1 On corsair or starport, run `podman manifest inspect ghcr.io/kirodotdev/kirocrew:v0.11.1`
+- [x] 1.1 On corsair or <deploy-host>, run `podman manifest inspect ghcr.io/kirodotdev/kirocrew:v0.11.1`
   **DONE:** Obtained via GHCR registry API (tag `0.11.1` without `v` prefix; podman not available in subagent env). Multi-arch index digest fetched via Content-Digest header.
 - [x] 1.2 Extract the multi-arch index digest (top-level `digest` field, `sha256:...`)
   **DONE:** `sha256:828ad5140a050414ef5bc9dd5c27e71bb92947ec31c8d2365eee7fa5eecbc587`
@@ -48,5 +48,5 @@
   **DONE:** Added v0.11.0 entry with WAL fix, shell reader security fix, CVE list, migration note.
 - [ ] 6.4 Push `release/0.11.0`, open PR to main, merge squash
 - [ ] 6.5 Tag `v0.11.0` on main
-- [ ] 6.6 Bump deploy repo submodule to v0.11.0, deploy starport
+- [ ] 6.6 Bump deploy repo submodule to v0.11.0, deploy <deploy-host>
 - [ ] 6.7 Create GitHub release for v0.11.0

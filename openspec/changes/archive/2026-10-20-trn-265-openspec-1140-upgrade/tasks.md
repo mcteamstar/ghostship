@@ -19,4 +19,4 @@
 
 ## Workflow follow-up
 
-- Deploy to starport (`ghostship upgrade`) to rebuild the spec-ops image with the new openspec version
+- Deploy to <deploy-host> (`ghostship upgrade`) to rebuild the spec-ops image with the new openspec version

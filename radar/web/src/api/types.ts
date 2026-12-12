@@ -71,7 +71,6 @@ export interface MailActivityPayload {
 
 /** The six persona agents that get an accent colour on task cards. */
 export const PERSONA_AGENTS = ["ghost", "spectre", "banshee", "wraith", "reaper", "raven"] as const;
-export type PersonaAgent = (typeof PERSONA_AGENTS)[number];
 
 /** Mailboxes in display order, as the transport lists them. */
 export const MAILBOX_ORDER = [

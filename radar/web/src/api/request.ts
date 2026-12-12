@@ -6,7 +6,7 @@
 
 import { signalSessionExpired } from "../auth/rememberedKey";
 
-export type RequestErrorKind =
+type RequestErrorKind =
   | "session-expired"
   | "transport-unreachable"
   | "network"
@@ -40,7 +40,7 @@ export const MAIL_ACTIVITY_TIMEOUT_MS = 35_000;
  * Owns the signal of one request: the caller's cancel, plus the timeout. Call
  * `dispose` once the body has been read so the timer does not outlive the request.
  */
-export class RequestGuard {
+class RequestGuard {
   readonly signal: AbortSignal;
   private readonly controller = new AbortController();
   private readonly caller: AbortSignal | undefined;
@@ -91,7 +91,7 @@ export class RequestGuard {
  * session expiry too. Any other body that is not JSON, such as an empty 200, is an
  * ordinary failed request, never a session expiry.
  */
-export async function readJsonResponse<T>(response: Response, guard?: RequestGuard): Promise<T> {
+async function readJsonResponse<T>(response: Response, guard?: RequestGuard): Promise<T> {
   if (response.type === "opaqueredirect" || response.redirected) {
     signalSessionExpired();
     throw new RequestError("session-expired", "Session expired", null);

@@ -13,7 +13,7 @@ export type RefreshStatus =
   | "credential_missing"
   | "refresh_failed";
 
-export type Tone = "ok" | "info" | "warn" | "error";
+type Tone = "ok" | "info" | "warn" | "error";
 
 interface OutcomeDefinition {
   tone: Tone;
@@ -63,7 +63,7 @@ const OUTCOME_STATUSES: ReadonlySet<string> = new Set(Object.keys(REFRESH_OUTCOM
  * (radar/server.py), so this one only fires when the server or the proxy in front of it
  * has stopped answering. The gap keeps a slow but legitimate answer from being cut off.
  */
-export const REFRESH_TIMEOUT_MS = 75_000;
+const REFRESH_TIMEOUT_MS = 75_000;
 
 /** After this long without an answer the button says the request is still working. */
 export const SLOW_NOTE_MS = 10_000;
@@ -75,15 +75,15 @@ export type RefreshNotice =
   | { kind: "timed-out"; seconds: number }
   | { kind: "unknown" };
 
-export const SESSION_EXPIRED: RefreshNotice = { kind: "session-expired" };
-export const RESULT_UNKNOWN: RefreshNotice = { kind: "unknown" };
-export const NETWORK_FAILURE: RefreshNotice = {
+const SESSION_EXPIRED: RefreshNotice = { kind: "session-expired" };
+const RESULT_UNKNOWN: RefreshNotice = { kind: "unknown" };
+const NETWORK_FAILURE: RefreshNotice = {
   kind: "did-not-complete",
   reason: "Network error. Check your connection, then retry.",
 };
 
 /** Why a refresh did not complete, from the HTTP status Radar answered with. */
-export function failureReason(status: number): string {
+function failureReason(status: number): string {
   if (status === 403) return "Radar rejected the request (same-origin check).";
   if (status === 502 || status === 503 || status === 504) {
     return "Radar could not get a result from ga-transport. Check that it is running, then retry.";
@@ -96,7 +96,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Maps a parsed response body to a notice. An unknown or malformed body is RESULT_UNKNOWN. */
-export function noticeFromBody(body: unknown): RefreshNotice {
+function noticeFromBody(body: unknown): RefreshNotice {
   if (!isRecord(body)) return RESULT_UNKNOWN;
   const status = body.status;
   if (typeof status !== "string" || !OUTCOME_STATUSES.has(status)) return RESULT_UNKNOWN;
@@ -107,7 +107,7 @@ export function noticeFromBody(body: unknown): RefreshNotice {
 }
 
 /** Maps the Response of the refresh POST to a notice. Never rejects. */
-export async function noticeFromResponse(response: Response): Promise<RefreshNotice> {
+async function noticeFromResponse(response: Response): Promise<RefreshNotice> {
   // The portal answers an expired session with a redirect to the login page. Fetch
   // is set to "manual", so that arrives as an opaque redirect, not as a result.
   if (response.type === "opaqueredirect" || response.redirected) {

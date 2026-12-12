@@ -51,7 +51,7 @@
 
 ## 7. Update adjutant (separate repo)
 
-- [ ] 7.1 Check the deploy repo `hyperv/starport/pre-deploy.sh` for any rsync/copy paths referencing `scripts/`. Update to `bin/` and commit.
+- [ ] 7.1 Check the deploy repo `hyperv/<deploy-host>/pre-deploy.sh` for any rsync/copy paths referencing `scripts/`. Update to `bin/` and commit.
 
 ## 8. Integration check
 

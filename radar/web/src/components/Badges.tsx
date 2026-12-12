@@ -1,4 +1,4 @@
-import { CircleAlert, Flag, TriangleAlert } from "lucide-react";
+import { CircleAlert, Flag } from "lucide-react";
 import type { CaptainState } from "../api/types";
 import { captainIsStale } from "../fleet/crewState";
 
@@ -7,19 +7,6 @@ export function StatusBadge({ status }: { status: string }) {
     status === "running" ? "badge-running" : status === "stopped" ? "badge-stopped" : "badge-unknown";
   const label = status === "running" ? "Active" : status === "stopped" ? "Asleep" : status || "Unknown";
   return <span className={`badge ${tone}`}>{label}</span>;
-}
-
-export function GatewayWarning() {
-  return (
-    <span className="badge badge-warn" title="Gateway unreachable">
-      <TriangleAlert aria-hidden="true" size={14} />
-    </span>
-  );
-}
-
-export function AgentCountBadge({ count }: { count: number }) {
-  if (count === 0) return null;
-  return <span className="agent-count">{count} active</span>;
 }
 
 export function CaptainBadge({ captain }: { captain: CaptainState | null | undefined }) {

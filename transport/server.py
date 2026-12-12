@@ -1635,16 +1635,24 @@ async def _handle_crew_dashboard_delete(request: Request) -> Response:
     if existing_port is None:
         return JSONResponse({"dashboard_url": None})
 
-    with registry:
-        registry._reg["crews"][crew_id]["dashboard_route_pending"] = True
+    try:
+        with registry:
+            registry._reg["crews"][crew_id]["dashboard_route_pending"] = True
+    except KeyError:
+        # Concurrent nuke removed the crew between the lookup and the pop.
+        return JSONResponse(
+            {"dashboard_url": None, "error": f"Crew '{crew_id}' not found."},
+            status_code=404,
+        )
     if _caddy_portal.deregister_crew(crew_id) is False:
         return JSONResponse({"error": "Caddy dashboard removal was not confirmed"}, status_code=502)
     with registry:
         _dashboard_gate.release_port(int(existing_port))
         _caddy_portal.release_port(int(existing_port))
-        crew_entry = registry._reg["crews"][crew_id]
-        crew_entry.pop("dashboard_port", None)
-        crew_entry.pop("dashboard_route_pending", None)
+        crew_entry = registry._reg["crews"].get(crew_id)
+        if crew_entry is not None:
+            crew_entry.pop("dashboard_port", None)
+            crew_entry.pop("dashboard_route_pending", None)
 
     logger.info(
         "DELETE /crews/%s/dashboard — released UI port %d",
