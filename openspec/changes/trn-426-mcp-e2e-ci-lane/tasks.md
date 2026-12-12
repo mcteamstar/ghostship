@@ -25,9 +25,11 @@
 
 ## 3. Verification
 
-- [ ] 3.1 Confirm the full isolated CI lane passes end-to-end by checking a PR
-  with this change that the `isolated-e2e` job succeeds and the pytest output is
-  visible in the job log.
+- Deferred to admiral (outside crew): confirm the full isolated CI lane passes
+  end-to-end by checking a PR with this change that the `isolated-e2e` job
+  succeeds and the pytest output is visible in the job log. The crew worktree
+  has no push remote or gh credentials, so the PR and CI verification happen
+  after evac.
 
 ## Workflow follow-up
 
