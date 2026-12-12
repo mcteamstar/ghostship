@@ -12,9 +12,9 @@ For keyed installs, Transport also validates the original `gs_session` before it
 
 **Crew containers** — on-demand KiroCrew instances (`localhost/spec-ops:latest`), named `gs-<id>`. Each has a workspace volume (`gs-vol-<id>`) and a home volume (`gs-home-<id>`). Created by `launch`, torn down by `nuke`. All join `ga-starboard` so the transport can reach them by name (`http://gs-<id>:5476`).
 
-**Crew image** (`crews/spec-ops/Containerfile`) — extends the KiroCrew v0.14.3 base image pinned to multi-arch index digest `sha256:81581a6f110985a12a0435090f2cdb1f5bca9f2f9ec001067cbd9a6bd3ab3947` (bundled Kiro CLI 2.37.1). Built locally at install time as `localhost/spec-ops:latest` in three stages. Both architecture schemas match the existing seed; upstream scratch sealing still fails with `EACCES` under rootless Podman with SELinux enforcing, so Ghostship retains its descriptor-based scratch override:
+**Crew image** (`crews/spec-ops/Containerfile`) — extends the KiroCrew v0.15.0 base image pinned to multi-arch index digest `sha256:61f623458cef3193fb9810af8db0d089a87ed102489da456aacc9be3b5fe9464` (bundled Kiro CLI 2.37.1). Built locally at install time as `localhost/spec-ops:latest` in three stages. Both architecture schemas match the existing seed; upstream scratch sealing still fails with `EACCES` under rootless Podman with SELinux enforcing, so Ghostship retains its descriptor-based scratch override:
 
-1. **`base-admission`** — mail stack and auth layer: installs `mailutils`, `msmtp-mta`, provisions Maildir structure, adds `maildeliver` and `verify-admiral-sig`.
+1. **`base-admission`** — mail stack and auth layer: installs `s-nail`, `hostname`, provisions Maildir structure, adds `maildeliver` and `verify-admiral-sig`.
 2. **`spec-ops` comp** — adds Node.js 24 LTS and the `openspec` CLI. Optional backend toolchains (`claude`, `codex`) are layered here when enabled.
 3. **`base-graduation`** — pre-seeds the kiro-cli SQLite DB schema so auth injection works at launch without running migrations.
 
@@ -174,7 +174,7 @@ inside its container; the rootless Podman container is the boundary.
 Claude crews run under KiroCrew's hook gate (`default` mode). Codex crews use
 `INITIAL_AGENT_MODE=agent-full-access` and KiroCrew `agent.sandbox=off` to
 avoid nested sandbox setup inside rootless Podman. A narrowly scoped TRN-396
-patch bypasses KiroCrew 0.14.3's Codex startup floor for this explicit mode;
+patch bypasses KiroCrew 0.15.0's Codex startup floor for this explicit mode;
 Codex can read credentials in its crew home, and the rootless Podman container
 is the OS execution boundary. Podman's mounts, rootless identity, seccomp
 policy and capabilities remain in force.

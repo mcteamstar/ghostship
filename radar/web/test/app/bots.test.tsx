@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../src/App";
 import { crew, fleet, jsonResponse, routeFetch } from "../support/fixtures";
 
@@ -138,5 +138,75 @@ describe("BotsSection — reports (TRN-413)", () => {
     await waitFor(() =>
       expect(screen.getByText(/could not fetch reports/i)).toBeInTheDocument(),
     );
+  });
+});
+
+describe("BotsSection — openBot (TRN-424)", () => {
+  let assign: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    // jsdom's Location methods are non-configurable, so the whole location is
+    // replaced; the file-level afterEach restores it via vi.unstubAllGlobals().
+    assign = vi.fn();
+    vi.stubGlobal("location", { hash: "", search: "", pathname: "/", assign });
+  });
+
+  it("navigates to the dashboard URL built from crew_id and the bot slug", async () => {
+    await openOverview();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open banshee" })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Open banshee" }));
+    await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
+    const url = new URL(String(assign.mock.calls[0][0]));
+    expect(url.origin).toBe("http://localhost:64059");
+    expect(url.pathname).toBe("/members");
+    expect(url.searchParams.get("member")).toBe("banshee-abc123");
+    expect(url.searchParams.get("gs_bot_crew")).toBe("alpha");
+    expect(url.searchParams.get("gs_bot_instance")).toBe("2026-12-07T10:00:00Z");
+    expect(url.searchParams.get("gs_bot_port")).toBe("64059");
+  });
+
+  it("shows the stale-roster notice when the bot is gone at click time", async () => {
+    let botsCalls = 0;
+    await openOverview({
+      "/api/crews/alpha/bots": () => {
+        botsCalls += 1;
+        // The re-read inside openBot sees a fleet where the bot no longer exists.
+        return botsCalls === 1 ? jsonResponse(BOT_ROSTER)
+          : jsonResponse({ ...BOT_ROSTER, bots: [] });
+      },
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open banshee" })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Open banshee" }));
+    await waitFor(() =>
+      expect(screen.getByText(/Crew dashboard changed/i)).toBeInTheDocument(),
+    );
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("shows an error notice when the re-read fetch fails", async () => {
+    let botsCalls = 0;
+    await openOverview({
+      "/api/crews/alpha/bots": () => {
+        botsCalls += 1;
+        return botsCalls === 1 ? jsonResponse(BOT_ROSTER)
+          : new Response("{}", { status: 503, headers: { "content-type": "application/json" } });
+      },
+    });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open banshee" })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Open banshee" }));
+    await waitFor(() =>
+      expect(screen.getByText(/Could not open this Bot/i)).toBeInTheDocument(),
+    );
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("launches a single navigation when Open is clicked twice rapidly", async () => {
+    await openOverview();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open banshee" })).toBeInTheDocument());
+    const button = screen.getByRole("button", { name: "Open banshee" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.getByText("banshee")).toBeInTheDocument());
+    expect(assign).toHaveBeenCalledTimes(1);
   });
 });

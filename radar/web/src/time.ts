@@ -5,7 +5,7 @@ export const STALE_AFTER_MS = 15_000;
 /** Fleet data older than this is critically stale, but only while the last fetch is failing. */
 export const CRITICAL_AFTER_MS = 30_000;
 
-export type StaleLevel = "stale" | "critical";
+type StaleLevel = "stale" | "critical";
 
 /**
  * How old the shown fleet data is, while the latest fetch has failed.

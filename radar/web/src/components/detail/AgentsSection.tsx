@@ -45,7 +45,7 @@ function TaskCard({ task }: { task: AgentTask }) {
  * their own count. The disclosure is a native details element, so it works from the
  * keyboard and the pointer. Its tasks stay in the DOM when it is closed.
  */
-export function AgentGroups({ tasks }: { tasks: AgentTask[] }) {
+function AgentGroups({ tasks }: { tasks: AgentTask[] }) {
   const runningTitle = useId();
   const running = tasks.filter((task) => !task.done);
   const finished = tasks.filter((task) => task.done);

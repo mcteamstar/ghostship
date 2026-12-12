@@ -1,73 +1,35 @@
 """Shared helpers for the Ghost Academy e2e test suite."""
 
 import json
-import os
-import platform
-import subprocess
 import time
 
 import httpx2 as httpx
 
-GHOSTSHIP_E2E_URL = os.environ.get("GHOSTSHIP_E2E_URL", "http://localhost:64057").rstrip("/")
-GHOSTSHIP_API_KEY = os.environ.get("GHOSTSHIP_API_KEY", "")
-GHOSTSHIP_E2E_KIRO_AUTH = os.environ.get("GHOSTSHIP_E2E_KIRO_AUTH", "") not in ("", "0", "false")
+# Environment variables are declared once in tests.e2e.env; this module
+# re-exports the names the test modules consume.
+from tests.e2e import env
+
+GHOSTSHIP_E2E_URL = env.E2E_URL
+GHOSTSHIP_E2E_API_KEY = env.E2E_API_KEY
 # Optional agent backend ("kiro", "claude", "codex") for every crew the suite
 # launches. Unset means the transport default (backends.default).
-GHOSTSHIP_E2E_BACKEND = os.environ.get("GHOSTSHIP_E2E_BACKEND", "").strip() or None
+GHOSTSHIP_E2E_BACKEND = env.E2E_BACKEND
 # Optional agent backend profile (e.g. "supply") for every crew the suite
 # launches. Pairs with GHOSTSHIP_E2E_BACKEND.
-GHOSTSHIP_E2E_BACKEND_PROFILE = os.environ.get("GHOSTSHIP_E2E_BACKEND_PROFILE", "").strip() or None
+GHOSTSHIP_E2E_BACKEND_PROFILE = env.E2E_BACKEND_PROFILE
 
-# Podman socket used by the transport — needed for tests that must stop a
-# container directly (no transport MCP tool exposes a stop-without-nuke path).
-# Override via GHOSTSHIP_PODMAN_SOCKET when pointing at a remote or
-# non-default socket path.
-_LINUX_DEFAULT_SOCKET = "/run/user/1000/ghost-academy/podman.sock"
+# Compatibility alias — the user-facing variable is now
+# GHOSTSHIP_E2E_PODMAN_INSTANCE (an instance name; env.py derives the socket
+# path from it). Kept so existing imports of GHOSTSHIP_PODMAN_SOCKET, e.g.
+# test_transport_e2e_extended.py's @skipUnless(os.path.exists(...)) guard,
+# keep working.
+GHOSTSHIP_PODMAN_SOCKET = env.E2E_PODMAN_SOCKET
 
-
-def _default_podman_socket() -> str:
-    """The transport's Podman API socket for this host.
-
-    On macOS the dedicated machine forwards its API socket to a host path that
-    `podman machine inspect` reports; it is the same (rootless) instance the
-    transport and crews run in. Elsewhere, or if the lookup fails, use the
-    Linux default.
-    """
-    if platform.system() == "Darwin":
-        machine = os.environ.get("GA_MACHINE_NAME", "ghost-academy")
-        try:
-            out = subprocess.run(
-                ["podman", "machine", "inspect", machine,
-                 "--format", "{{.ConnectionInfo.PodmanSocket.Path}}"],
-                capture_output=True, text=True, timeout=10,
-            )
-            path = out.stdout.strip()
-            if out.returncode == 0 and path:
-                return path
-        except (OSError, subprocess.SubprocessError):
-            pass
-    return _LINUX_DEFAULT_SOCKET
+_TRANSPORT_REACHABLE = env._TRANSPORT_REACHABLE
+_SKIP_REASON = f"portal not reachable at {env.E2E_URL}"
 
 
-GHOSTSHIP_PODMAN_SOCKET = os.environ.get("GHOSTSHIP_PODMAN_SOCKET") or _default_podman_socket()
-
-# Probe reachability once at import time so @skipUnless guards work in CI
-# without a live portal. GHOSTSHIP_E2E_URL defaults to localhost:64057 so
-# tests run automatically when a local portal is up; set the env var
-# explicitly to point at a remote host.
-def _portal_reachable(url: str) -> bool:
-    try:
-        resp = httpx.get(f"{url}/health", timeout=3.0)
-        return resp.status_code == 200
-    except Exception:
-        return False
-
-
-_TRANSPORT_REACHABLE = _portal_reachable(GHOSTSHIP_E2E_URL)
-_SKIP_REASON = f"portal not reachable at {GHOSTSHIP_E2E_URL}"
-
-
-def mcp_call(tool: str, *, api_key: str = GHOSTSHIP_API_KEY, **kwargs) -> dict:
+def mcp_call(tool: str, *, api_key: str = env.E2E_API_KEY, **kwargs) -> dict:
     """POST a JSON-RPC tool call to /mcp, parse the SSE envelope, return result dict.
 
     The transport uses Streamable HTTP (MCP spec): a plain POST returns an SSE
@@ -75,10 +37,10 @@ def mcp_call(tool: str, *, api_key: str = GHOSTSHIP_API_KEY, **kwargs) -> dict:
     response. This helper peels off the SSE envelope and returns the parsed
     result dict, or ``{"error": <text>}`` when ``isError: true``.
     """
-    if tool == "launch" and GHOSTSHIP_E2E_BACKEND and "backend" not in kwargs:
-        kwargs["backend"] = GHOSTSHIP_E2E_BACKEND
-    if tool == "launch" and GHOSTSHIP_E2E_BACKEND_PROFILE and "profile" not in kwargs:
-        kwargs["profile"] = GHOSTSHIP_E2E_BACKEND_PROFILE
+    if tool == "launch" and env.E2E_BACKEND and "backend" not in kwargs:
+        kwargs["backend"] = env.E2E_BACKEND
+    if tool == "launch" and env.E2E_BACKEND_PROFILE and "profile" not in kwargs:
+        kwargs["profile"] = env.E2E_BACKEND_PROFILE
 
     headers = {"Content-Type": "application/json"}
     if api_key:
@@ -140,7 +102,8 @@ def is_error(result: dict) -> bool:
 # These talk directly to the Podman socket used by the transport.  They are
 # needed for tests that must manipulate container state in ways that have no
 # MCP tool equivalent (e.g. stopping a container without nuking it).
-# They require GHOSTSHIP_PODMAN_SOCKET to be reachable from the test runner.
+# They require the Podman socket (env.E2E_PODMAN_SOCKET, derived from
+# GHOSTSHIP_E2E_PODMAN_INSTANCE) to be reachable from the test runner.
 
 
 # Versioned libpod prefix, matching transport/podman.py. Some Podman sockets

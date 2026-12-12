@@ -54,7 +54,6 @@ export HOME="$E2E_HOME"
 export XDG_CONFIG_HOME="$HOME/.config"
 export XDG_DATA_HOME="$E2E_DATA"
 export XDG_RUNTIME_DIR
-export PODMAN_SOCK
 export GA_RESOURCE_PREFIX="$PREFIX"
 export GA_COMPOSE_PROJECT_NAME="$PREFIX"
 export GA_DEDICATED_MACHINE=true
@@ -204,8 +203,10 @@ PY
 )
 BASE_URL="http://127.0.0.1:$PORT"
 export GHOSTSHIP_E2E_URL="$BASE_URL"
-export GHOSTSHIP_API_KEY="$PORTAL_KEY"
-export GHOSTSHIP_E2E_BACKEND_KEY="$BACKEND_KEY"
+export GHOSTSHIP_E2E_API_KEY="$PORTAL_KEY"
+# Per-run prefixed instance name — tests/e2e/env.py derives this run's socket
+# path (/run/user/<uid>/<instance>/podman.sock) from it on Linux.
+export GHOSTSHIP_E2E_PODMAN_INSTANCE="$MACHINE_NAME"
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$ROOT_BASE/ms-playwright}"
 
 cat > "$CONFIG" <<EOF
@@ -246,7 +247,8 @@ for attempt in {1..60}; do
 done
 curl --fail --silent --show-error --max-time 15 "$BASE_URL/health" >/dev/null
 
-python3 tests/e2e/isolated/test_service.py
+GHOSTSHIP_E2E_BACKEND_KEY="$BACKEND_KEY" \
+  python3 tests/e2e/isolated/test_service.py
 
 echo "Installing Radar browser dependencies"
 cd "$REPO_DIR/radar/web"
@@ -256,6 +258,17 @@ fi
 npm run typecheck
 npm run build
 npm run e2e
+
+# MCP transport-layer coverage against the same disposable stack (TRN-426).
+# GHOSTSHIP_E2E_URL, GHOSTSHIP_E2E_API_KEY, and GHOSTSHIP_E2E_PODMAN_INSTANCE
+# are already exported above. Tests that need real AI backend behaviour
+# (steer, backend reauth) are excluded explicitly.
+cd "$REPO_DIR"
+python3 -m pytest tests/e2e \
+  --ignore=tests/e2e/isolated \
+  -p no:xdist \
+  -k "not steer and not reauth" \
+  -q
 
 # Ensure assertion failures in each required service flow remain non-zero at
 # the command boundary, so the PR job cannot silently accept them. TRN-391

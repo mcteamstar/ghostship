@@ -8,7 +8,7 @@
 
 ### D1 — Tag detection with `git describe --tags --exact-match`
 
-If HEAD is not exactly on a tag (dev checkout, between releases, deploy repo submodule pinned mid-release), this command exits non-zero. We catch that and skip the pull — just rebuild. This is the correct behaviour for `starport` and for any developer running off a branch.
+If HEAD is not exactly on a tag (dev checkout, between releases, deploy repo submodule pinned mid-release), this command exits non-zero. We catch that and skip the pull — just rebuild. This is the correct behaviour for `<deploy-host>` and for any developer running off a branch.
 
 ### D2 — Latest tag via `git tag --list 'v*' --sort=-version:refname`
 

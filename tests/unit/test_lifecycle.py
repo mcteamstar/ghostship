@@ -19,8 +19,8 @@ Design (see change design.md):
 - D2: ``threading.Thread`` for concurrency tests.
 - D3: patch ``lifecycle.GA_MAX_ACTIVE_CREWS`` / ``lifecycle.GA_MIN_FREE_MEM_GB``
       for the gate tests.
-- D4: real ``CrewRegistry`` backed by the conftest ``_load_registry`` /
-      ``_save_registry`` patches; pre-seed ``registry._reg["crews"]`` directly.
+- D4: real ``CrewRegistry`` backed by the conftest tmp registry file; tests
+      seed the file directly via ``tests.unit.registry_helpers`` (TRN-422).
 - D5: monkey-patch ``FakePodmanClient`` methods for fault-isolation tests.
 
 ``ensure_running`` resolves its collaborators lazily at call time: it uses the
@@ -38,6 +38,7 @@ from types import SimpleNamespace
 from unittest.mock import patch, MagicMock
 
 from tests.fakes import FakePodmanClient
+from tests.unit.registry_helpers import seed_registry
 
 
 # ── Shared helpers ────────────────────────────────────────────────────────────
@@ -46,28 +47,16 @@ CREW_ID = "test"
 CONTAINER = "gs-test"
 
 
-def _patch_registry_backing(test, reg_mod, crews):
-    """Make ``with registry:`` observe and mutate a persistent ``crews`` map.
+def _seed_registry_backing(reg_mod, crews):
+    """Seed the real registry file so ``with registry:`` observes ``crews``.
 
-    ``CrewRegistry.__enter__`` sets ``self._reg = _load_registry()`` and
-    ``__exit__`` calls ``_save_registry(self._reg)``. The autouse
-    ``_block_registry_io`` fixture already stubs both, but it returns a FRESH
-    ``{"crews": {}}`` each enter, so a seeded entry would be discarded and
-    status writes made inside a ``with`` block would be lost on exit.
-
-    This patches ``_load_registry`` to return ONE stable backing dict on every
-    enter (so writes made against ``self._reg`` persist across blocks) and keeps
-    ``_save_registry`` a no-op. The patch is registered for teardown via the
-    test's ``addCleanup``. Returns the backing ``crews`` dict for assertions.
+    ``CrewRegistry`` reads and writes its instance path on every enter/exit
+    (TRN-422), and the conftest points ``REGISTRY_PATH`` at a per-test tmp
+    directory, so writes made by the code under test persist across context
+    blocks on their own. Returns a read-through view of the crews map for
+    assertions.
     """
-    backing = {"crews": crews}
-    p_load = patch.object(reg_mod, "_load_registry", return_value=backing)
-    p_save = patch.object(reg_mod, "_save_registry")
-    p_load.start()
-    p_save.start()
-    test.addCleanup(p_load.stop)
-    test.addCleanup(p_save.stop)
-    return backing["crews"]
+    return seed_registry(reg_mod, crews)
 
 
 def _tracked_startup_event_type(waiter_entered, timeout):
@@ -312,7 +301,7 @@ class _EnsureRunningBase(unittest.TestCase):
             registry=reg_mod.registry, podman=self.podman, cfg=life.cfg,
         )
 
-        self.crews = _patch_registry_backing(self, reg_mod, {
+        self.crews = _seed_registry_backing(reg_mod, {
             CREW_ID: {
                 "container": CONTAINER,
                 "volume": "gs-vol-test",
@@ -337,6 +326,10 @@ class _EnsureRunningBase(unittest.TestCase):
             patch.object(life, "_enroll_crew_members"),
             patch.object(life, "_reseed_crew_schedules"),
             patch.object(reg_mod, "_touch_crew"),
+            # The real check_in_background spawns a daemon thread whose
+            # registry write can outlive the test and clobber the next
+            # test's registry file; these tests don't exercise it.
+            patch("transport.kiro_signin.check_in_background"),
         ]
         for p in self._patchers:
             p.start()
@@ -965,7 +958,7 @@ class TestActiveLimit(unittest.TestCase):
         )
 
     def _seed(self, crews):
-        return _patch_registry_backing(self, self.reg_mod, crews)
+        return _seed_registry_backing(self.reg_mod, crews)
 
     def test_limit_exceeded_raises(self):
         self.podman.add_container("gs-other", running=True)
@@ -1052,7 +1045,7 @@ class TestCrossCrewStartAdmission(unittest.TestCase):
         self.launcher = CrewLauncher(
             registry=reg_mod.registry, podman=self.podman, cfg=life.cfg,
         )
-        self.crews = _patch_registry_backing(self, reg_mod, {
+        self.crews = _seed_registry_backing(reg_mod, {
             cid: {
                 "container": f"gs-{cid}", "volume": f"vol-{cid}",
                 "home_volume": f"home-{cid}", "cookie": f"old-{cid}",
@@ -1076,6 +1069,10 @@ class TestCrossCrewStartAdmission(unittest.TestCase):
             patch.object(life, "_enroll_crew_members"),
             patch.object(life, "_reseed_crew_schedules"),
             patch.object(reg_mod, "_touch_crew"),
+            # The real check_in_background spawns a daemon thread whose
+            # registry write can outlive the test and clobber the next
+            # test's registry file; these tests don't exercise it.
+            patch("transport.kiro_signin.check_in_background"),
         ]
         for p in self._patchers:
             p.start()
@@ -1737,9 +1734,10 @@ class TestRefreshCookieAtomic(unittest.TestCase):
         self.podman = FakePodmanClient()
         self.podman.add_container("gs-test", running=True)
 
-        # Stable backing dict so registry writes persist across context-manager
-        # enters (same helper used by _EnsureRunningBase).
-        self.crews = _patch_registry_backing(self, reg_mod, {
+        # Registry writes persist across context-manager enters because the
+        # registry saves to its (conftest tmp) file on every clean exit —
+        # same helper used by _EnsureRunningBase.
+        self.crews = _seed_registry_backing(reg_mod, {
             CREW_ID: {
                 "container": "gs-test",
                 "cookie": "old-cookie",
@@ -1802,7 +1800,7 @@ class TestReconcileRegistryTimestampGuard(unittest.TestCase):
         self._patchers: list = []
 
     def _seed(self, crews: dict) -> dict:
-        return _patch_registry_backing(self, self.reg_mod, crews)
+        return _seed_registry_backing(self.reg_mod, crews)
 
     def _stop_all(self):
         for p in self._patchers:
@@ -1827,22 +1825,20 @@ class TestReconcileRegistryTimestampGuard(unittest.TestCase):
 
     def test_concurrent_reregistration_skips_deletion(self):
         """H-2: if created_at changed between snapshot and write-back, don't delete."""
-        import copy
         CREW_X = "crew-x"
         ORIGINAL_CREATED_AT = "2026-01-01T00:00:00+00:00"
         NEW_CREATED_AT = "2026-10-01T12:00:00+00:00"
 
-        # Seed the backing dict with deep copies so the snapshot shallow-copy
-        # in _reconcile_registry does not alias the live entries. Without this,
-        # mutating the backing dict during the loop also mutates the snapshot's
-        # info dict and defeats the timestamp guard test.
+        # The registry file is the shared state: the snapshot in
+        # _reconcile_registry is a JSON round-trip away from the file, so the
+        # mid-loop mutation below cannot alias the snapshot's info dicts.
         entry = {
             "container": "gs-crew-x",
             "cookie": "abc",
             "status": "stopped",
             "created_at": ORIGINAL_CREATED_AT,
         }
-        crews = self._seed({CREW_X: copy.deepcopy(entry)})
+        crews = self._seed({CREW_X: entry})
 
         from transport.lifecycle import _reconcile_registry
 
@@ -1860,8 +1856,9 @@ class TestReconcileRegistryTimestampGuard(unittest.TestCase):
             result = original_exists(name)
             if name == "gs-crew-x" and not _mutated[0]:
                 _mutated[0] = True
-                # Update the LIVE backing dict entry's created_at.
-                crews[CREW_X]["created_at"] = NEW_CREATED_AT
+                # Persist a concurrent re-registration to the registry file so
+                # the reconcile write-back's fresh load observes it.
+                crews[CREW_X] = {**crews[CREW_X], "created_at": NEW_CREATED_AT}
             return result
 
         self.podman.container_exists = _exists_and_update
@@ -1979,17 +1976,7 @@ class TestReconcileRegistry(unittest.TestCase):
             self.launcher._startup_generation.clear()
 
     def _seed(self, crews):
-        from transport.registry import registry
-
-        self.backing = {"crews": crews}
-        p_load = patch.object(self.reg_mod, "_load_registry", return_value=self.backing)
-        p_save = patch.object(self.reg_mod, "_save_registry")
-        p_load.start()
-        p_save.start()
-        self.addCleanup(p_load.stop)
-        self.addCleanup(p_save.stop)
-        registry._reg = self.backing
-        return crews
+        return _seed_registry_backing(self.reg_mod, crews)
 
     def _run_reconcile(self):
         with (
@@ -2132,7 +2119,6 @@ class TestReseedCrewSchedules(unittest.TestCase):
     def test_future_captain_schedule_stays_dormant_on_unrelated_wake(self):
         """An unrelated wake does not dispatch a future Captain check-in."""
         import transport.registry as _reg_mod
-        from transport.registry import registry
 
         crew_id = "reseed-crew"
         container = f"gs-{crew_id}"
@@ -2155,28 +2141,22 @@ class TestReseedCrewSchedules(unittest.TestCase):
             "status": "running",
             "schedules": [captain_schedule],
         }
-        backing = {"crews": {crew_id: crew_dict}}
+        seed_registry(_reg_mod, {crew_id: crew_dict})
 
+        # Gateway cron listing returns empty (no crons yet)
+        mock_dispatch = MagicMock(return_value="new-task-001")
         with (
-            patch.object(_reg_mod, "_load_registry", return_value=backing),
-            patch.object(_reg_mod, "_save_registry"),
+            patch("transport.lifecycle._crew_api", return_value=[]),
+            patch("transport.captain._captain_jobs", return_value=[]),
+            patch("transport.captain_engine._dispatch_captain_checkin",
+                  mock_dispatch),
         ):
-            registry._reg = backing
-            # Gateway cron listing returns empty (no crons yet)
-            mock_dispatch = MagicMock(return_value="new-task-001")
-            with (
-                patch("transport.lifecycle._crew_api", return_value=[]),
-                patch("transport.captain._captain_jobs", return_value=[]),
-                patch("transport.captain_engine._dispatch_captain_checkin",
-                      mock_dispatch),
-            ):
-                self._call(crew_dict, crew_id, crew_dict)
+            self._call(crew_dict, crew_id, crew_dict)
         mock_dispatch.assert_not_called()
 
     def test_gateway_only_crons_are_listed_when_a_crew_wakes(self):
         """Wake-time gateway inspection still runs when no tracked jobs exist."""
         import transport.registry as _reg_mod
-        from transport.registry import registry
 
         crew_id = "gateway-only-crew"
         crew_dict = {
@@ -2186,19 +2166,14 @@ class TestReseedCrewSchedules(unittest.TestCase):
             "status": "running",
             "schedules": [],
         }
-        backing = {"crews": {crew_id: crew_dict}}
+        seed_registry(_reg_mod, {crew_id: crew_dict})
         with (
-            patch.object(_reg_mod, "_load_registry", return_value=backing),
-            patch.object(_reg_mod, "_save_registry"),
+            patch("transport.lifecycle._crew_api", return_value={
+                "jobs": [{"id": "gateway-only-job", "enabled": True}],
+            }) as crew_api,
+            patch("transport.captain._captain_jobs", side_effect=lambda payload: payload["jobs"]),
         ):
-            registry._reg = backing
-            with (
-                patch("transport.lifecycle._crew_api", return_value={
-                    "jobs": [{"id": "gateway-only-job", "enabled": True}],
-                }) as crew_api,
-                patch("transport.captain._captain_jobs", side_effect=lambda payload: payload["jobs"]),
-            ):
-                self._call(crew_dict, crew_id, crew_dict)
+            self._call(crew_dict, crew_id, crew_dict)
 
         crew_api.assert_called_once_with(crew_dict, "GET", "/api/crons")
         self.assertEqual(crew_dict["schedules"], [])
@@ -2206,7 +2181,6 @@ class TestReseedCrewSchedules(unittest.TestCase):
     def test_missing_schedule_entry_skipped_without_error(self):
         """No schedules in registry → returns without error."""
         import transport.registry as _reg_mod
-        from transport.registry import registry
 
         crew_id = "no-schedule-crew"
         crew_dict = {
@@ -2216,14 +2190,9 @@ class TestReseedCrewSchedules(unittest.TestCase):
             "status": "running",
             "schedules": [],
         }
-        backing = {"crews": {crew_id: crew_dict}}
-        with (
-            patch.object(_reg_mod, "_load_registry", return_value=backing),
-            patch.object(_reg_mod, "_save_registry"),
-        ):
-            registry._reg = backing
-            # Should complete without raising
-            self._call(crew_dict, crew_id, crew_dict)
+        seed_registry(_reg_mod, {crew_id: crew_dict})
+        # Should complete without raising
+        self._call(crew_dict, crew_id, crew_dict)
 
 
 class TestMintCookieAndRefreshCookie(unittest.TestCase):
@@ -2271,7 +2240,6 @@ class TestMintCookieAndRefreshCookie(unittest.TestCase):
         the registry entry should reflect the new cookie value.
         """
         import transport.registry as _reg_mod
-        from transport.registry import registry
 
         crew_id = "refresh-crew"
         crew_dict = {
@@ -2281,7 +2249,7 @@ class TestMintCookieAndRefreshCookie(unittest.TestCase):
             "status": "running",
             "cookie": "old-cookie",
         }
-        backing = {"crews": {crew_id: crew_dict}}
+        crews = seed_registry(_reg_mod, {crew_id: crew_dict})
 
         try:
             from lifecycle import _refresh_cookie  # container flat /app/
@@ -2294,24 +2262,19 @@ class TestMintCookieAndRefreshCookie(unittest.TestCase):
             from transport import lifecycle as _life
 
         with (
-            patch.object(_reg_mod, "_load_registry", return_value=backing),
-            patch.object(_reg_mod, "_save_registry"),
+            patch.object(_life, "_get_podman",
+                         return_value=MagicMock()),
+            patch.object(_life, "_to_crew", return_value=MagicMock(
+                container=f"gs-{crew_id}",
+                gateway_url=MagicMock(return_value="http://gs-crew:5476"),
+                cookie="old-cookie",
+                internal_cookie=None,
+            )),
+            patch.object(_life, "_mint_cookie", return_value="NEW-COOKIE-XYZ"),
+            patch.object(_life, "_prepare_internal_session", return_value=False),
         ):
-            registry._reg = backing
-            with (
-                patch.object(_life, "_get_podman",
-                             return_value=MagicMock()),
-                patch.object(_life, "_to_crew", return_value=MagicMock(
-                    container=f"gs-{crew_id}",
-                    gateway_url=MagicMock(return_value="http://gs-crew:5476"),
-                    cookie="old-cookie",
-                    internal_cookie=None,
-                )),
-                patch.object(_life, "_mint_cookie", return_value="NEW-COOKIE-XYZ"),
-                patch.object(_life, "_prepare_internal_session", return_value=False),
-            ):
-                result = _refresh_cookie(crew_dict, crew_id)
+            result = _refresh_cookie(crew_dict, crew_id)
 
         # refresh must return True and update the registry entry
         self.assertTrue(result)
-        self.assertEqual(backing["crews"][crew_id].get("cookie"), "NEW-COOKIE-XYZ")
+        self.assertEqual(crews[crew_id].get("cookie"), "NEW-COOKIE-XYZ")

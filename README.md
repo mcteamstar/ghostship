@@ -62,13 +62,14 @@ Builds crew images, starts the transport and Caddy proxy on port 64057. Caddy is
 
 **Kiro (via Power):**
 
-Install the ghostship power from the Powers panel → Add Custom Power → Import from GitHub:
+```bash
+git clone https://github.com/mcteamstar/ghostship /tmp/ghostship
+kiro-cli powers install /tmp/ghostship/.claude-plugin
 ```
-https://github.com/mcteamstar/ghostship
-```
-The `ghostship-admin` skill walks you through the rest.
 
-**kiro-cli / Claude Code / opencode:** run `ghostship setup` after `./install.sh` — it registers the MCP server and installs skill symlinks automatically.
+The power registers the `ghostship` MCP server and wires all three skills automatically. The `ghostship-admin` skill walks you through the rest. See [`.claude-plugin/PACKAGING.md`](.claude-plugin/PACKAGING.md) for named-instance setup and remote fleet config.
+
+**kiro-cli / Claude Code / opencode:** run `ghostship setup` after `./install.sh` — it registers the MCP server and wires skills for Claude Code and opencode automatically.
 
 Then authenticate each enabled backend (the wizard offers this automatically):
 
@@ -103,14 +104,14 @@ Skills follow the [Agent Skills](https://agentskills.io) standard and work in Cl
 | `ghostship-admin` | Install, configure, and connect a ghostship transport. |
 | `ghostship-capability` | Configure agent personas, skills, crew comps, MCP catalogue. |
 
-The Claude Code plugin and Kiro Power installs handle skill wiring automatically. To install globally from a clone:
+The Claude Code plugin and Kiro Power installs handle skill wiring automatically. To install manually from a clone:
 
 ```bash
 # Claude Code
 ln -s "$(pwd)/.claude-plugin/skills/ghostship-command" ~/.claude/skills/ghostship-command
 
-# Kiro
-ln -s "$(pwd)/.claude-plugin/skills/ghostship-command" ~/.kiro/skills/ghostship-command
+# Kiro (Powers — preferred)
+kiro-cli powers install "$(pwd)/.claude-plugin"
 ```
 
 ## Ghost Academy

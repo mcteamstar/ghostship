@@ -3,7 +3,7 @@
 ## Required
 
 - [x] Get the 0.10.0 multi-arch index digest from `ghcr.io/kirodotdev/kirocrew:0.10.0`
-  **DONE:** `sha256:b6d0b9a3a666df30d99fcadc6a71ab83cbf4ed1c6521e1b81f0333c5553f3e90` (OCI index digest; resolves arm64 on corsair, amd64 on starport. Initial attempt used the amd64-specific digest from `podman inspect` on starport — corrected by fetching from registry Content-Digest header.)
+  **DONE:** `sha256:b6d0b9a3a666df30d99fcadc6a71ab83cbf4ed1c6521e1b81f0333c5553f3e90` (OCI index digest; resolves arm64 on corsair, amd64 on <deploy-host>. Initial attempt used the amd64-specific digest from `podman inspect` on <deploy-host> — corrected by fetching from registry Content-Digest header.)
 - [x] Verify `seed_kiro_db.py` migration schema against the 0.10.0 image layer (follow procedure in `crews/_base/graduation/Containerfile:30–45`)
   **DONE:** Migration count still (6, 5) — schema unchanged. kiro-cli 2.34.0 (was 2.32.0). `seed_kiro_db.py` logic unchanged; header comment updated.
 - [x] Update `ARG KC_BASE_IMAGE=` in `crews/_base/admission/Containerfile` to 0.10.0 index digest
@@ -16,7 +16,7 @@
 
 ## Discovered during implementation
 
-- **Wrong digest class** — `podman inspect` on starport returned the amd64-specific digest, not the OCI index. Using the index digest (fetched via registry Content-Digest header) is the correct approach, matching how 0.9.0 was pinned.
+- **Wrong digest class** — `podman inspect` on <deploy-host> returned the amd64-specific digest, not the OCI index. Using the index digest (fetched via registry Content-Digest header) is the correct approach, matching how 0.9.0 was pinned.
 - **Version label timing** — `VERSION` must be bumped before running `./install.sh` so the image label bakes in correctly.
 - **Gateway timeout** — even with the native arm64 fix, 120s is the right default for cold starts under emulation and is safer headroom on any slow host.
 
@@ -40,7 +40,7 @@
 
 - [x] Update ghostship submodule pointer in the deploy repo to new release branch
   **DONE:** deploy repo bumped submodule to `release/0.9.0` tip
-- [x] `cd ~/path/to/deploy-repo/hyperv && ./deploy.sh starport`
+- [x] `cd ~/path/to/deploy-repo/hyperv && ./deploy.sh <deploy-host>`
   **DONE:** Deployed 2026-10-27; transport and crew images rebuilt as `0.9.0` / `0.9.0-spec-ops`
 - [x] Verify carrier crews are healthy after restart
-  **DONE:** e2e against carrier — 25 passed, 2 skipped (expected), 2 errors (Podman socket locality — pass when run from starport)
+  **DONE:** e2e against carrier — 25 passed, 2 skipped (expected), 2 errors (Podman socket locality — pass when run from <deploy-host>)

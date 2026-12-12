@@ -580,26 +580,25 @@ class TestCaptainStandingView(unittest.TestCase):
         from transport.captain import _captain_standing_view
         job = {"enabled": True, "id": "job-1"}
 
-        # Patch _load_registry to return a registry with our captain schedule
-        # so we don't touch the filesystem (avoids deadlock with _registry_lock).
-        fake_reg = {
-            "crews": {
-                "test-crew": {
-                    "schedules": [
-                        {
-                            "type": "captain",
-                            "last_checkin_at": "2026-10-15T05:00:00Z",
-                            "current_task_id": "task-abc",
-                        }
-                    ]
-                }
+        # Seed the registry file with our captain schedule (the context
+        # manager reads and writes the instance path — TRN-422).
+        import transport.registry as reg_mod
+        from tests.unit.registry_helpers import seed_registry
+
+        seed_registry(reg_mod, {
+            "test-crew": {
+                "schedules": [
+                    {
+                        "type": "captain",
+                        "last_checkin_at": "2026-10-15T05:00:00Z",
+                        "current_task_id": "task-abc",
+                    }
+                ]
             }
-        }
-        with patch("transport.registry._load_registry", return_value=fake_reg), \
-             patch("transport.registry._save_registry"):
-            result = _captain_standing_view(
-                self.CREW_ID, "status", job, self._podman(), self.CONTAINER
-            )
+        })
+        result = _captain_standing_view(
+            self.CREW_ID, "status", job, self._podman(), self.CONTAINER
+        )
 
         self.assertEqual(result["last_checkin_at"], "2026-10-15T05:00:00Z")
         self.assertEqual(result["current_task_id"], "task-abc")
@@ -661,6 +660,116 @@ class TestAppendCaptainMail(unittest.TestCase):
         with patch("transport.captain._read_crew_secret", return_value=None):
             _append_captain_mail(podman, self.CONTAINER, "order body", crew_id=self.CREW_ID)
         self.assertTrue(podman.was_called("container_exec_checked"))
+
+
+class TestAppendCaptainMailRace(unittest.TestCase):
+    """TRN-423: fork-free Supersedes chain and phantom-free registry state."""
+
+    CREW_ID = "test-crew"
+    CONTAINER = "gs-test-crew"
+    PRIOR_ID = "<prior-uuid@localhost>"
+
+    def setUp(self):
+        from transport.registry import registry
+        with registry:
+            registry._reg["crews"][self.CREW_ID] = {
+                "last_captain_message_id": self.PRIOR_ID,
+            }
+
+    def _payloads(self, podman) -> list[str]:
+        """Base64-decode every container_exec_checked mail payload sent."""
+        return [
+            base64.b64decode(call[2][-1]).decode("utf-8")
+            for call in podman.calls
+            if call[0] == "container_exec_checked"
+        ]
+
+    @staticmethod
+    def _header(message: str, name: str) -> str | None:
+        for line in message.splitlines():
+            if line.startswith(name + ":"):
+                return line[len(name) + 1:].strip()
+        return None
+
+    def test_concurrent_orders_form_linear_chain(self):
+        """Two concurrent orders must not both supersede the same prior ID."""
+        import time
+        from transport import captain as captain_mod
+
+        real_format = captain_mod._format_captain_mail
+        barrier = threading.Barrier(2)
+
+        def slow_format(*args, **kwargs):
+            # Widen the read→write window so a forked implementation would
+            # deterministically interleave both callers here.
+            barrier.wait(timeout=5)
+            time.sleep(0.05)
+            return real_format(*args, **kwargs)
+
+        podman = FakePodmanClient()
+        errors: list[BaseException] = []
+
+        def dispatch(body: str) -> None:
+            try:
+                captain_mod._append_captain_mail(
+                    podman, self.CONTAINER, body, crew_id=self.CREW_ID
+                )
+            except BaseException as exc:  # pragma: no cover — surfaced below
+                errors.append(exc)
+
+        with patch("transport.captain._read_crew_secret", return_value=None), \
+                patch.object(captain_mod, "_format_captain_mail", side_effect=slow_format):
+            threads = [
+                threading.Thread(target=dispatch, args=(f"order {i}",))
+                for i in range(2)
+            ]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=10)
+
+        self.assertEqual(errors, [], f"delivery threads raised: {errors}")
+        delivered = self._payloads(podman)
+        self.assertEqual(len(delivered), 2)
+
+        ids = [self._header(m, "Message-ID") for m in delivered]
+        supers = [self._header(m, "Supersedes") for m in delivered]
+        self.assertIsNotNone(ids[0])
+        self.assertIsNotNone(ids[1])
+        self.assertNotEqual(ids[0], ids[1])
+
+        # Linear chain: exactly one message supersedes the prior head, and
+        # the other supersedes the first one's Message-ID — never both
+        # superseding PRIOR_ID.
+        supersedes_prior = [i for i, s in enumerate(supers) if s == self.PRIOR_ID]
+        self.assertEqual(len(supersedes_prior), 1, f"forked chain: supersedes={supers}")
+        first = supersedes_prior[0]
+        other = 1 - first
+        self.assertEqual(supers[other], ids[first])
+
+        from transport.registry import registry
+        with registry:
+            head = registry._reg["crews"][self.CREW_ID]["last_captain_message_id"]
+        self.assertIn(head, ids)
+
+    def test_failed_delivery_leaves_last_message_id_unchanged(self):
+        """A delivery failure must not leave a phantom Message-ID behind."""
+        from transport.captain import _append_captain_mail
+        from transport.registry import registry
+
+        podman = FakePodmanClient()
+
+        def exploding_exec(*args, **kwargs):
+            raise RuntimeError("delivery failed")
+
+        with patch("transport.captain._read_crew_secret", return_value=None), \
+                patch.object(podman, "container_exec_checked", side_effect=exploding_exec):
+            with self.assertRaises(RuntimeError):
+                _append_captain_mail(podman, self.CONTAINER, "order body", crew_id=self.CREW_ID)
+
+        with registry:
+            head = registry._reg["crews"][self.CREW_ID].get("last_captain_message_id")
+        self.assertEqual(head, self.PRIOR_ID)
 
 
 # ── 9.1 _parse_order_front_matter ──────────────────────────────────────────────

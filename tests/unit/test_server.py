@@ -1142,11 +1142,12 @@ def test_dashboard_enable_retains_pending_port_and_retries(monkeypatch):
     from starlette.requests import Request
     from transport import server
 
+    import transport.registry as reg_mod
+    from tests.unit.registry_helpers import seed_registry
+
     crew_id = "alpha"
     record = {"cookie": "fixture", "status": "running"}
-    reg = {"crews": {crew_id: record}}
-    monkeypatch.setattr("transport.registry._load_registry", lambda: reg)
-    monkeypatch.setattr("transport.registry._save_registry", lambda _: None)
+    crews = seed_registry(reg_mod, {crew_id: record})
 
     async def resolve(*_args, **_kwargs):
         return crew_id, "dashboard", record
@@ -1162,15 +1163,47 @@ def test_dashboard_enable_retains_pending_port_and_retries(monkeypatch):
 
     failed = _run(server._handle_crew_dashboard_post(request))
     assert failed.status_code == 502
-    assert record["dashboard_route_pending"]
-    assert record["dashboard_port"] == 64058
+    assert crews[crew_id]["dashboard_route_pending"]
+    assert crews[crew_id]["dashboard_port"] == 64058
     gate.register_port.assert_not_called()
 
     recovered = _run(server._handle_crew_dashboard_post(request))
     assert recovered.status_code == 200
-    assert "dashboard_route_pending" not in record
+    assert "dashboard_route_pending" not in crews[crew_id]
     portal.allocate_port.assert_called_once()
     gate.register_port.assert_called_once_with(crew_id, 64058)
+
+
+def test_dashboard_delete_missing_crew_returns_404_json(monkeypatch):
+    """A concurrent nuke that removes the crew between the lookup and the pop
+    must surface as a 404 JSON response, not a KeyError-driven 500 (TRN-428)."""
+    from unittest.mock import Mock
+    from starlette.requests import Request
+    from transport import server
+
+    import transport.registry as reg_mod
+    from tests.unit.registry_helpers import seed_registry
+
+    crew_id = "alpha"
+    # Simulate the race: the lookup succeeded (patched below), but the registry
+    # no longer contains the crew by the time the handler pops its entry.
+    seed_registry(reg_mod, {})
+
+    monkeypatch.setattr(
+        server, "_require_crew", lambda cid: {"dashboard_port": 64058})
+    portal = Mock()
+    portal.deregister_crew.return_value = True
+    monkeypatch.setattr(server, "_caddy_portal", portal)
+    gate = Mock()
+    monkeypatch.setattr(server, "_dashboard_gate", gate)
+    request = Request(_make_scope("DELETE", f"/crews/{crew_id}/dashboard"), _receive)
+
+    response = _run(server._handle_crew_dashboard_delete(request))
+
+    assert response.status_code == 404
+    body = json.loads(response.body)
+    assert body["dashboard_url"] is None
+    portal.deregister_crew.assert_not_called()
 
 
 class TestGuardedBotNavigation(unittest.TestCase):
@@ -1203,3 +1236,127 @@ class TestGuardedBotNavigation(unittest.TestCase):
             ))
         self.assertEqual(result, ("alpha", "members", running))
         wake.assert_called_once_with(crew, "alpha")
+
+
+# ── Internal crew route crew_id validation (TRN-425) ──────────────────────────
+
+class TestInternalCrewIdValidation(unittest.TestCase):
+    """Invalid ``crew_id`` in /internal/crews/ paths must return 400 before
+    any registry lookup, and registry 500s must not leak exception detail."""
+
+    def _request(self, path: str, body: bytes = b""):
+        from starlette.requests import Request
+
+        async def _receive():
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        scope = _make_scope("POST", path)
+        return Request(scope, _receive)
+
+    def test_agents_get_rejects_invalid_crew_id(self):
+        from transport import server
+
+        with patch.object(server, "_get_crew") as get_crew:
+            response = _run(server._handle_internal_crew_agents_get(
+                self._request("/internal/crews/bad?crew/agents")))
+        self.assertEqual(response.status_code, 400)
+        get_crew.assert_not_called()
+
+    def test_mail_subjects_get_rejects_invalid_crew_id(self):
+        from transport import server
+
+        with patch.object(server, "_get_crew") as get_crew:
+            response = _run(server._handle_internal_crew_mail_subjects_get(
+                self._request("/internal/crews/bad?crew/mail-subjects")))
+        self.assertEqual(response.status_code, 400)
+        get_crew.assert_not_called()
+
+    def test_report_grant_post_rejects_invalid_crew_id(self):
+        from transport import server
+
+        with patch.object(server, "_get_crew") as get_crew:
+            response = _run(server._handle_internal_crew_bots_report_grant_post(
+                self._request("/internal/crews/bad?crew/bots/banshee/report-grant",
+                              body=json.dumps({"bot_id": "b1", "slug": "banshee-abc123"}).encode())))
+        self.assertEqual(response.status_code, 400)
+        get_crew.assert_not_called()
+
+    def test_agents_get_registry_error_does_not_leak_exception_text(self):
+        from transport import server
+
+        with patch.object(server, "_get_crew",
+                          side_effect=RuntimeError("secret file path /var/secret/registry")):
+            response = _run(server._handle_internal_crew_agents_get(
+                self._request("/internal/crews/test-crew/agents")))
+        self.assertEqual(response.status_code, 500)
+        body = json.loads(response.body)
+        self.assertEqual(body, {"error": "internal error"})
+        self.assertNotIn("secret", body["error"])
+
+
+# ── TRN-425 review extensions: remaining internal crew routes ────────────────
+
+class TestInternalCrewIdValidationReviewExtensions(unittest.TestCase):
+    """The delta spec covers *all* /internal/crews/{crew_id}/ handlers and all
+    internal-route 500 bodies; the review found five sites the original commit
+    missed. These tests pin the extended fixes."""
+
+    def _request(self, path: str):
+        from starlette.requests import Request
+
+        async def _receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        return Request(_make_scope("GET", path), _receive)
+
+    def test_bots_get_rejects_invalid_crew_id(self):
+        from transport import server
+
+        with patch.object(server, "_get_crew") as get_crew:
+            response = _run(server._handle_internal_crew_bots_get(
+                self._request("/internal/crews/bad?crew/bots")))
+        self.assertEqual(response.status_code, 400)
+        get_crew.assert_not_called()
+
+    def test_mail_history_get_rejects_invalid_crew_id(self):
+        from transport import server
+
+        with patch.object(server, "_get_crew") as get_crew:
+            response = _run(server._handle_internal_crew_mail_history_get(
+                self._request("/internal/crews/bad?crew/mail-history")))
+        self.assertEqual(response.status_code, 400)
+        get_crew.assert_not_called()
+
+    def test_internal_auth_refresh_rejects_invalid_crew_id(self):
+        from transport import server
+
+        with patch.object(server, "_run_crew_auth_refresh") as refresh:
+            response = _run(server._handle_internal_crew_auth_refresh_post(
+                self._request("/internal/crews/bad?crew/auth/refresh")))
+        self.assertEqual(response.status_code, 400)
+        refresh.assert_not_called()
+
+    def test_mail_subjects_registry_error_does_not_leak_exception_text(self):
+        from transport import server
+
+        with patch.object(server, "_get_crew",
+                          side_effect=RuntimeError("secret file path /var/secret/registry")):
+            response = _run(server._handle_internal_crew_mail_subjects_get(
+                self._request("/internal/crews/test-crew/mail-subjects")))
+        self.assertEqual(response.status_code, 500)
+        body = json.loads(response.body)
+        self.assertEqual(body, {"error": "internal error"})
+        self.assertNotIn("secret", body["error"])
+
+    def test_internal_crews_get_error_does_not_leak_exception_text(self):
+        from transport import server
+
+        secret = "secret registry path /var/secret/registry"
+        with patch("transport.tools._build_internal_fleet_payload",
+                   side_effect=RuntimeError(secret)):
+            response = _run(server._handle_internal_crews_get(
+                self._request("/internal/crews")))
+        self.assertEqual(response.status_code, 500)
+        body = json.loads(response.body)
+        self.assertEqual(body, {"error": "internal error"})
+        self.assertNotIn("secret", body["error"])

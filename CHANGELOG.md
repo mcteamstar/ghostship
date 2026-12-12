@@ -1,6 +1,42 @@
 # Changelog
 
-## v0.15.0
+## v0.15.1
+
+- Upgrade new-crew base image to KiroCrew 0.15.0 stable at multi-arch index digest
+  `sha256:61f623458cef3193fb9810af8db0d089a87ed102489da456aacc9be3b5fe9464`
+  (bundled Kiro CLI 2.37.1). KiroCrew 0.15.0 ships Bot chat fixes on Kiro CLI,
+  OpenAI Responses provider Bot tool fixes, and tighter MCP server isolation per
+  session. Base OS migrated from Debian to Amazon Linux 2023 (TRN-418).
+- Migrate admission and spec-ops Containerfiles from apt-get/Debian to dnf/AL2023.
+  Replaces `mailutils`/`msmtp` with `s-nail`/`hostname`, NodeSource Debian script
+  with RPM equivalent (SHA256 pinned), system Chromium with playwright's own
+  arch-specific binary at `PLAYWRIGHT_BROWSERS_PATH=/opt/playwright` with 21
+  system library dependencies (TRN-418).
+- Fix MCP server activation for `.agents` v2.0.0: use `enabled: true` instead of
+  the deprecated `disabled: false` key in academy-staged MCP catalogue entries
+  (TRN-417, TRN-418).
+- Pin `.agents` to stable release `v2.0.0` in the spec-ops Containerfile default
+  (`ARG AGENTS_REF="v2.0.0"`), replacing the floating `main` reference (TRN-417).
+- Add `--browser chromium` flag and `PLAYWRIGHT_BROWSERS_PATH` env to the
+  playwright MCP server config so it uses the baked chromium binary on AL2023.
+- Consolidate e2e test environment variables into a single source of truth
+  (`tests/e2e/env.py`). Renames `GHOSTSHIP_API_KEY` → `GHOSTSHIP_E2E_API_KEY`
+  for test use (production CLI variable unchanged), merges
+  `GHOSTSHIP_E2E_BACKEND` + `GHOSTSHIP_E2E_BACKEND_PROFILE` into
+  `GHOSTSHIP_E2E_BACKEND=backend[:profile]`, replaces `GHOSTSHIP_E2E_KIRO_AUTH`
+  with `GHOSTSHIP_E2E_BACKEND_REAUTH`, and consolidates `GHOSTSHIP_PODMAN_SOCKET`
+  + `GA_MACHINE_NAME` into `GHOSTSHIP_E2E_PODMAN_INSTANCE`. Documents all
+  variables in `tests/e2e/README.md` (TRN-421).
+- Add warm-up dispatch in e2e `setUpModule` to eliminate cold-start transient
+  failures on fresh image installs.
+- Set `hooks.auto_approve_subagent_spawn: true` in crew config for KiroCrew 0.15.0
+  compatibility. KiroCrew 0.15.0 introduced a spawn approval gate that rejects
+  headless subagent spawns when no dashboard client is connected; this opt-in
+  re-enables auto-approval for server deployments where the crew container is
+  the execution boundary (analogous to the existing `dangerously_skip_permissions`
+  and `sandbox: off` settings).
+- Document Kiro Powers as the preferred plugin install path; remove `.kiro/skills`
+  and `.claude/skills` symlinks from the repository (TRN-420).
 
 - Advance new-crew base image to KiroCrew 0.14.3 at multi-arch index digest
   `sha256:81581a6f110985a12a0435090f2cdb1f5bca9f2f9ec001067cbd9a6bd3ab3947`

@@ -19,6 +19,92 @@ one shared `skills/` tree with no divergent content. See
 [`skills/EXTERNAL_SKILLS.md`](skills/EXTERNAL_SKILLS.md) for what the skill
 itself teaches.
 
+## Kiro v3 (Powers) — preferred path
+
+Kiro v3 uses the Agent Plugins standard natively. The Power is the quick path
+for getting the skills and an unauthenticated MCP endpoint in one step —
+install it and Kiro picks up both immediately, no manual wiring needed.
+
+Kiro's Powers marketplace is curated, so installation is by local path.
+Clone the repo and point at the plugin directory:
+
+```bash
+git clone https://github.com/mcteamstar/ghostship /tmp/ghostship
+kiro-cli powers install /tmp/ghostship/.claude-plugin
+```
+
+Or if you already have the repo checked out:
+
+```bash
+kiro-cli powers install /path/to/ghostship/.claude-plugin
+```
+
+This reads `plugin.json` from the directory, names the Power `"ghostship"`,
+copies it to `~/.kiro/powers/installed/ghostship/`, and registers the
+`ghostship` MCP server from `mcp.json` pointing at `localhost:64057`. The
+three skills (`ghostship-admin`, `ghostship-capability`, `ghostship-command`)
+are available immediately in every Kiro session.
+
+**Why this only works for localhost and stdio:**
+
+There are two separate constraints at play:
+
+1. **Powers don't let you provide headers** — the Agent Plugins spec forbids
+   secrets or env-variable references in `mcp.json`'s `headers` or `env`,
+   so auth headers cannot be injected via a Power.
+
+2. **HTTP remote MCP servers are only valid for localhost** — Kiro rejects
+   plain HTTP for any non-localhost address at its own layer, even if the
+   server is reachable. This applies with or without auth, and whether
+   configured via a Power or manually in `~/.kiro/settings/mcp.json`. HTTPS
+   works for any address.
+
+Together: a Power covers `localhost` and `stdio`. Anything else needs HTTPS,
+and anything that needs auth headers needs manual config.
+
+**Named instance (e.g. `corsair`):**
+
+Maintain a separate `plugin.json` with `"name": "corsair"` and an `mcp.json`
+pointing at the endpoint you want. Install from that directory:
+
+```bash
+kiro-cli powers install /path/to/corsair-plugin
+```
+
+**Uninstall:**
+
+```bash
+kiro-cli powers uninstall ghostship
+```
+
+**Remote / authenticated fleets (e.g. carrier with a Bearer token):**
+
+Powers can't inject auth headers, and Kiro requires HTTPS for any
+non-loopback connection. A real remote ghostship instance (always HTTPS,
+always Bearer token) cannot be a Power. Install the Power for the skills,
+then add the authenticated connection manually in `~/.kiro/settings/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "carrier": {
+      "url": "https://<deploy-host>/mcp",
+      "headers": {
+        "Authorization": "Bearer <your-token>"
+      }
+    }
+  }
+}
+```
+
+The `ghostship-admin` skill's "Connect a client" section walks through this.
+
+**Uninstall:**
+
+```bash
+kiro-cli powers uninstall ghostship
+```
+
 ## Installing the Claude Code plugin
 
 ```bash

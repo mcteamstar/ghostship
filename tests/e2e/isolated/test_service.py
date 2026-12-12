@@ -22,10 +22,13 @@ if str(REPO_ROOT) not in sys.path:
 
 import httpx2 as httpx
 from transport.podman import PodmanClient
+from tests.e2e import env
 
 BASE_URL = os.environ["GHOSTSHIP_E2E_URL"].rstrip("/")
-PORTAL_KEY = os.environ["GHOSTSHIP_API_KEY"]
-BACKEND_KEY = os.environ["GHOSTSHIP_E2E_BACKEND_KEY"]
+# Read directly rather than via env.E2E_API_KEY: this suite requires the key
+# to be present, and env.py's "" default would mask a missing injection.
+PORTAL_KEY = os.environ["GHOSTSHIP_E2E_API_KEY"]
+BACKEND_KEY = os.environ.get("GHOSTSHIP_E2E_BACKEND_KEY", "")
 CREW_ID = "e2e-fixture"
 CONTAINER = f"gs-{CREW_ID}"
 # TRN-391: the Captain lifecycle owns its own crew lifetime — launched,
@@ -144,7 +147,7 @@ def _mail_tar() -> bytes:
 
 
 def _seed_mail() -> None:
-    socket_path = os.environ["PODMAN_SOCK"]
+    socket_path = env.E2E_PODMAN_SOCKET
     podman = PodmanClient(socket_path)
     podman.container_archive_put(
         CONTAINER, "/var/mail/ghost/new", _mail_tar()

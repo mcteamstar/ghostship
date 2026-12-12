@@ -1,15 +1,11 @@
 // Per-crew rules the fleet table and the detail panel share. Each one matches the
 // behaviour of the pre-React Radar, so they are checked against it in the tests.
 import { parseIntervalMs, parseTimestamp } from "../format";
-import type { AgentTask, CaptainState, Crew } from "../api/types";
+import type { CaptainState, Crew } from "../api/types";
 
 /** Comp shown for a crew. A crew with no comp is treated as spec-ops. */
 export function crewComp(crew: Crew): string {
   return crew.comp || crew.composition || "spec-ops";
-}
-
-export function isRunning(crew: Crew): boolean {
-  return crew.status === "running";
 }
 
 /**
@@ -18,11 +14,6 @@ export function isRunning(crew: Crew): boolean {
  */
 export function showsGatewayWarning(crew: Crew): boolean {
   return crew.status !== "stopped" && crew.gateway_healthy === false;
-}
-
-/** Tasks not yet done. This is the count on the "N active" badge. */
-export function activeAgents(agents: AgentTask[] | null | undefined): AgentTask[] {
-  return (agents ?? []).filter((agent) => !agent.done);
 }
 
 /**

@@ -50,19 +50,20 @@ field are required.
   "args": [
     "--yes",
     "@playwright/mcp@latest",
-    "--executable-path",
-    "/usr/bin/chromium",
+    "--browser",
+    "chromium",
     "--headless",
     "--no-sandbox"
   ],
   "env": {
-    "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD": "1"
+    "PLAYWRIGHT_BROWSERS_PATH": "/opt/playwright"
   }
 }
 ```
 
-The `spec-ops` image installs Debian Chromium at `/usr/bin/chromium`; this
-image-owned path remains visible when the crew home is mounted as a volume.
+The `spec-ops` image pre-installs Playwright's own arch-specific Chromium build
+into `/opt/playwright` (Amazon Linux 2023 has no system Chromium package), exposed
+to every process via `PLAYWRIGHT_BROWSERS_PATH=/opt/playwright`.
 `--no-sandbox` disables Chromium's nested browser sandbox, which cannot start
 inside the existing crew/Codex sandbox; the outer crew container restrictions
 remain in place.

@@ -11,27 +11,38 @@ FROM localhost/base-admission:latest
 
 USER root
 
-# Install Node.js 24 LTS via NodeSource — with integrity verification.
-# The setup script is downloaded first and its SHA-256 is checked before
-# execution.  Update NODESOURCE_SETUP_SHA256 when bumping Node.js versions
-# (compute with: curl -fsSL https://deb.nodesource.com/setup_24.x | sha256sum).
-ARG NODESOURCE_SETUP_SHA256="6e3d580f5bd7ccf2aa1e8df8d35c60d78e873c3ff8beb282c9bebd914904ad72"
-RUN apt-get update -qq && \
-    apt-get install -y -qq --no-install-recommends curl ca-certificates && \
-    curl -fsSL https://deb.nodesource.com/setup_24.x -o /tmp/nodesource_setup.sh && \
+# Install Node.js 24 LTS via NodeSource RPM — for Amazon Linux 2023 (AL2023).
+# KiroCrew 0.15.0 moved the base image from Debian to Amazon Linux 2023, so
+# apt-get is unavailable. nodesource provides an RPM setup script for RHEL-
+# compatible distributions. Chromium is not in AL2023 repos; playwright
+# installs its own arch-specific binary via PLAYWRIGHT_BROWSERS_PATH below.
+ARG NODESOURCE_SETUP_SHA256="10ccdafc20e22a8f0dfb372959a7abdf0c579b3480ed58dc7c9aa71c2f28b210"
+RUN curl -fsSL https://rpm.nodesource.com/setup_24.x -o /tmp/nodesource_setup.sh && \
     echo "${NODESOURCE_SETUP_SHA256}  /tmp/nodesource_setup.sh" | sha256sum -c - && \
     bash /tmp/nodesource_setup.sh && \
     rm -f /tmp/nodesource_setup.sh && \
-    apt-get install -y -qq --no-install-recommends nodejs chromium && \
-    apt-get clean && \
-    rm -rf /var/lib/apt/lists/*
+    dnf install -y nodejs && \
+    dnf clean all
 
 # OpenSpec CLI — spec-driven development (propose/explore/apply/archive).
-# Backs the openspec-* skills seeded from skills/ — those skills shell out
-# to this binary, so it must be present for them to actually work. Pinned to
-# match the version the skills/ SKILL.md files were generated with (see each
-# file's `metadata.generatedBy`) — bumping the skills means bumping this too.
 RUN npm install -g @fission-ai/openspec@2.1.0
+
+# Playwright chromium — system chromium is not available on Amazon Linux 2023.
+# Install playwright's own arch-specific binary into /opt/playwright so it is
+# accessible to all users. The playwright MCP server discovers it automatically
+# via PLAYWRIGHT_BROWSERS_PATH (no --executable-path needed).
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
+RUN npx playwright install chromium
+# System deps for the playwright chromium binary (AL2023 — ldd-verified against
+# chromium-1255/chrome-linux-arm64/chrome; same libs needed on amd64).
+RUN dnf install -y \
+      nspr nss \
+      atk at-spi2-atk at-spi2-core \
+      dbus-libs cups-libs \
+      libxcb libxkbcommon alsa-lib mesa-libgbm \
+      libX11 libXext libXcomposite libXdamage libXfixes libXrandr \
+      cairo pango && \
+    dnf clean all
 
 # Optional agent toolchains (TRN-202). install.sh passes AGENT_TOOLCHAINS: the
 # optional backends listed in GA_AGENT_BACKENDS (kiro is bundled in the base
@@ -61,17 +72,15 @@ LABEL org.ghostship.version=$VERSION
 # Bake mcteamstar/.agents into the image so AcademyLoader can exec
 # `.agents/setup` at launch time without any network call.
 # Fetch runs as root then chowns to kirocrew (D5 in design.md: kirocrew-owned).
-# AGENTS_REF defaults to the maintainer-controlled main branch. git fetch accepts
+# AGENTS_REF defaults to the pinned stable executor release. git fetch accepts
 # a branch, a tag or a full commit SHA, so machine.images.agents_ref can select a
 # versioned tag or exact commit. The commit actually baked in is recorded in
 # /home/kirocrew/.agents-commit; a changed AGENTS_REF value triggers a cache-less
 # rebuild via the org.ghostship.agents_ref label.
 ARG AGENTS_URL="https://github.com/mcteamstar/.agents.git"
-ARG AGENTS_REF="main"
-RUN apt-get update -qq && \
-    apt-get install -y -qq --no-install-recommends git && \
-    apt-get clean && rm -rf /var/lib/apt/lists/* && \
-    git init -q /home/kirocrew/.agents && \
+ARG AGENTS_REF="v2.0.0"
+# git is already installed in the KiroCrew 0.15.0+ AL2023 base image.
+RUN git init -q /home/kirocrew/.agents && \
     git -C /home/kirocrew/.agents fetch -q --depth 1 "${AGENTS_URL}" "${AGENTS_REF}" && \
     git -C /home/kirocrew/.agents checkout -q FETCH_HEAD && \
     git -C /home/kirocrew/.agents rev-parse HEAD > /home/kirocrew/.agents-commit && \

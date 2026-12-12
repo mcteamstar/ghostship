@@ -9,8 +9,9 @@ Covers:
 - _captain_do_stop: idempotency — second call does not raise.
 
 All tests use lightweight fakes or unittest.mock.patch — no full transport
-startup required. Registry state is provided by mutating registry._reg inside
-a ``with registry:`` block backed by the shared temporary data fixture.
+startup required. Registry state is seeded into the real (conftest tmp-backed)
+registry file, which the CrewRegistry context manager reads and writes via its
+instance path (TRN-422).
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ import httpx2 as httpx
 import transport.registry as _reg_mod
 from transport.registry import registry
 from tests.fakes import FakePodmanClient
+from tests.unit.registry_helpers import read_registry, seed_registry
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
@@ -195,12 +197,8 @@ class TestCaptainDoStatus(unittest.TestCase):
                 "captain": [], "admiral": [], "ghost": [], "spectre": [],
                 "banshee": [], "wraith": [], "reaper": [], "raven": [],
             }),
-            patch.object(_reg_mod, "_load_registry", return_value={"crews": {
-                self.crew_id: crew_with_sched,
-            }}),
-            patch.object(_reg_mod, "_save_registry"),
         ):
-            registry._reg = {"crews": {self.crew_id: crew_with_sched}}
+            seed_registry(_reg_mod, {self.crew_id: crew_with_sched})
             result = self._call()
 
         self.assertIsInstance(result, dict)
@@ -217,12 +215,8 @@ class TestCaptainDoStatus(unittest.TestCase):
                 "captain": [], "admiral": [], "ghost": [], "spectre": [],
                 "banshee": [], "wraith": [], "reaper": [], "raven": [],
             }),
-            patch.object(_reg_mod, "_load_registry", return_value={"crews": {
-                self.crew_id: self.crew_dict,
-            }}),
-            patch.object(_reg_mod, "_save_registry"),
         ):
-            registry._reg = {"crews": {self.crew_id: self.crew_dict}}
+            seed_registry(_reg_mod, {self.crew_id: self.crew_dict})
             result = self._call()
 
         self.assertEqual(result.get("status"), "dormant")
@@ -271,14 +265,8 @@ class TestCaptainDoStop(unittest.TestCase):
                 k: [] for k in ["captain", "admiral", "ghost", "spectre",
                                  "banshee", "wraith", "reaper", "raven"]
             }),
-            patch.object(_reg_mod, "_load_registry", return_value={"crews": {
-                self.crew_id: crew_dict_with_sched,
-            }}),
-            patch.object(_reg_mod, "_save_registry"),
         ):
-            registry._reg = {
-                "crews": {self.crew_id: crew_dict_with_sched},
-            }
+            seed_registry(_reg_mod, {self.crew_id: crew_dict_with_sched})
             return self._call()
 
     def test_first_call_returns_stopped_status(self):
@@ -325,7 +313,6 @@ class TestCaptainStopSerializesCheckin(unittest.TestCase):
         self.podman = FakePodmanClient()
 
     def test_stop_waits_for_inflight_checkin_without_cancelling_accepted_work(self):
-        import copy
         import threading
         from concurrent.futures import Future
         from transport import captain_engine
@@ -333,8 +320,7 @@ class TestCaptainStopSerializesCheckin(unittest.TestCase):
         schedule = _captain_schedule(self.crew_id, enabled=True)
         schedule["current_task_id"] = None
         crew = dict(self.crew_dict, schedules=[schedule])
-        persisted = {"crews": {self.crew_id: crew}}
-        persisted_lock = threading.Lock()
+        seed_registry(_reg_mod, {self.crew_id: crew})
         dispatch_started = threading.Event()
         release_dispatch = threading.Event()
         stop_lock_attempted = threading.Event()
@@ -342,15 +328,6 @@ class TestCaptainStopSerializesCheckin(unittest.TestCase):
         stop_result = Future()
         actual_lock = captain_engine._captain_order_lock(self.crew_id)
         stop_thread = None
-
-        def load_registry():
-            with persisted_lock:
-                return copy.deepcopy(persisted)
-
-        def save_registry(reg):
-            with persisted_lock:
-                persisted.clear()
-                persisted.update(copy.deepcopy(reg))
 
         def dispatch(*_args, **_kwargs):
             dispatch_started.set()
@@ -384,8 +361,6 @@ class TestCaptainStopSerializesCheckin(unittest.TestCase):
                 stop_result.set_exception(exc)
 
         with (
-            patch.object(_reg_mod, "_load_registry", side_effect=load_registry),
-            patch.object(_reg_mod, "_save_registry", side_effect=save_registry),
             patch.object(captain_engine, "_dispatch_captain_checkin", side_effect=dispatch),
             patch.object(captain_engine, "_captain_order_lock", return_value=ObservedOrderLock()),
             patch.object(captain_engine, "_lc", return_value=lifecycle),
@@ -408,32 +383,21 @@ class TestCaptainStopSerializesCheckin(unittest.TestCase):
             self.assertEqual(stop_result.result(timeout=3)["status"], "stopped")
             lifecycle._crew_api_with_recovery.assert_not_called()
 
-        with persisted_lock:
-            stopped = persisted["crews"][self.crew_id]["schedules"][0]
+        stopped = read_registry(_reg_mod)["crews"][self.crew_id]["schedules"][0]
         self.assertFalse(stopped["enabled"])
         self.assertEqual(stopped["current_task_id"], "accepted-raven-task")
 
     def test_checkin_after_stop_returns_does_not_dispatch(self):
-        import copy
         from transport import captain_engine
 
         schedule = _captain_schedule(self.crew_id, enabled=True)
         crew = dict(self.crew_dict, schedules=[schedule])
-        persisted = {"crews": {self.crew_id: crew}}
+        seed_registry(_reg_mod, {self.crew_id: crew})
         lifecycle = MagicMock()
         lifecycle._require_crew.return_value = crew
         lifecycle._to_crew.return_value = self.crew_obj
 
-        def load_registry():
-            return copy.deepcopy(persisted)
-
-        def save_registry(reg):
-            persisted.clear()
-            persisted.update(copy.deepcopy(reg))
-
         with (
-            patch.object(_reg_mod, "_load_registry", side_effect=load_registry),
-            patch.object(_reg_mod, "_save_registry", side_effect=save_registry),
             patch.object(captain_engine, "_lc", return_value=lifecycle),
             patch.object(captain_engine, "_get_podman", return_value=self.podman),
             patch.object(captain_engine, "_captain_standing_view", return_value={"action": "stop"}),
@@ -441,7 +405,9 @@ class TestCaptainStopSerializesCheckin(unittest.TestCase):
         ):
             result = captain_engine._captain_do_stop(self.crew_id)
             self.assertEqual(result["status"], "stopped")
-            self.assertFalse(persisted["crews"][self.crew_id]["schedules"][0]["enabled"])
+            self.assertFalse(
+                read_registry(_reg_mod)["crews"][self.crew_id]["schedules"][0]["enabled"]
+            )
             self.assertIsNone(captain_engine._steer_captain_checkin(crew, self.crew_id))
             dispatch.assert_not_called()
 
@@ -487,13 +453,8 @@ class TestDispatchCaptainCheckinMemoryPressure(unittest.TestCase):
             patch("transport.captain_engine._get_podman", return_value=MagicMock()),
             patch("transport.captain_engine._get_host_memory_gb_cached",
                   return_value=0.3),  # below GA_RESOURCE_CRITICAL_GB
-            patch.object(_reg_mod, "_load_registry",
-                         return_value={"crews": {
-                             self.crew_id: crew_with_raven,
-                         }}),
-            patch.object(_reg_mod, "_save_registry"),
         ):
-            registry._reg = {"crews": {self.crew_id: crew_with_raven}}
+            seed_registry(_reg_mod, {self.crew_id: crew_with_raven})
             with self.assertRaises(_MemoryPressureSkip) as ctx:
                 self._call()
         self.assertTrue(
@@ -517,11 +478,8 @@ class TestDispatchCaptainCheckinMemoryPressure(unittest.TestCase):
             patch("transport.captain_engine._get_podman", return_value=MagicMock()),
             patch("transport.captain_engine._get_host_memory_gb_cached",
                   return_value=0.3),
-            patch.object(_reg_mod, "_load_registry",
-                         return_value={"crews": {self.crew_id: crew_with_raven}}),
-            patch.object(_reg_mod, "_save_registry"),
         ):
-            registry._reg = {"crews": {self.crew_id: crew_with_raven}}
+            seed_registry(_reg_mod, {self.crew_id: crew_with_raven})
             try:
                 self._call()
             except _MemoryPressureSkip:
@@ -570,13 +528,8 @@ class TestDispatchCaptainCheckinClaudeModelOverride(unittest.TestCase):
             patch("transport.captain_engine._get_podman", return_value=MagicMock()),
             patch("transport.captain_engine._get_host_memory_gb_cached",
                   return_value=None),  # no memory pressure
-            patch.object(_reg_mod, "_load_registry",
-                         return_value={"crews": {
-                             self.crew_id: crew_dict,
-                         }}),
-            patch.object(_reg_mod, "_save_registry"),
         ):
-            registry._reg = {"crews": {self.crew_id: crew_dict}}
+            seed_registry(_reg_mod, {self.crew_id: crew_dict})
             result = _dispatch_captain_checkin(crew_dict, self.crew_id)
 
         self.assertEqual(result, "task-claude-001")
@@ -640,11 +593,8 @@ class TestSteerCaptainCheckinFallback(unittest.TestCase):
             patch("transport.captain_engine._get_podman", return_value=MagicMock()),
             patch("transport.captain_engine._get_host_memory_gb_cached",
                   return_value=None),
-            patch.object(_reg_mod, "_load_registry",
-                         return_value={"crews": {self.crew_id: crew_dict}}),
-            patch.object(_reg_mod, "_save_registry"),
         ):
-            registry._reg = {"crews": {self.crew_id: crew_dict}}
+            seed_registry(_reg_mod, {self.crew_id: crew_dict})
             result = _steer_captain_checkin(crew_dict, self.crew_id)
 
         # A fresh dispatch must have been made
@@ -700,10 +650,8 @@ class TestCaptainDoOrderReorder(unittest.TestCase):
                   return_value=None),
             patch("transport.captain_engine._append_captain_mail"),
             patch("transport.captain_engine._delete_sentinel_file"),
-            patch.object(_reg_mod, "_load_registry", return_value=backing),
-            patch.object(_reg_mod, "_save_registry"),
         ):
-            registry._reg = backing
+            seed_registry(_reg_mod, backing["crews"])
 
             result = _captain_do_order(
                 crew_id=self.crew_id,
@@ -755,12 +703,8 @@ class TestCaptainDoOrderCronFirstFire(unittest.TestCase):
             patch("transport.captain_engine._get_podman", return_value=self.podman),
             patch("transport.captain_engine._append_captain_mail"),
             patch("transport.captain_engine._delete_sentinel_file"),
-            patch.object(_reg_mod, "_load_registry", return_value={"crews": {
-                self.crew_id: self.crew_dict,
-            }}),
-            patch.object(_reg_mod, "_save_registry"),
         ):
-            registry._reg = {"crews": {self.crew_id: self.crew_dict}}
+            seed_registry(_reg_mod, {self.crew_id: self.crew_dict})
             return _captain_do_order(
                 crew_id=self.crew_id,
                 message="test order",
@@ -792,14 +736,10 @@ class TestCaptainDoOrderCronFirstFire(unittest.TestCase):
             patch("transport.captain_engine._append_captain_mail"),
             patch("transport.captain_engine._delete_sentinel_file"),
             patch("transport.captain_engine.time") as mock_time,
-            patch.object(_reg_mod, "_load_registry", return_value={"crews": {
-                self.crew_id: self.crew_dict,
-            }}),
-            patch.object(_reg_mod, "_save_registry"),
             patch.object(registry, "upsert_schedule", side_effect=fake_upsert),
         ):
             mock_time.time.return_value = ref_ts
-            registry._reg = {"crews": {self.crew_id: self.crew_dict}}
+            seed_registry(_reg_mod, {self.crew_id: self.crew_dict})
             from transport.captain_engine import _captain_do_order
             _captain_do_order(
                 crew_id=self.crew_id,
@@ -838,14 +778,10 @@ class TestCaptainDoOrderCronFirstFire(unittest.TestCase):
             patch("transport.captain_engine._append_captain_mail"),
             patch("transport.captain_engine._delete_sentinel_file"),
             patch("transport.captain_engine.time") as mock_time,
-            patch.object(_reg_mod, "_load_registry", return_value={"crews": {
-                self.crew_id: self.crew_dict,
-            }}),
-            patch.object(_reg_mod, "_save_registry"),
             patch.object(registry, "upsert_schedule", side_effect=fake_upsert),
         ):
             mock_time.time.return_value = ref_ts
-            registry._reg = {"crews": {self.crew_id: self.crew_dict}}
+            seed_registry(_reg_mod, {self.crew_id: self.crew_dict})
             from transport.captain_engine import _captain_do_order
             _captain_do_order(
                 crew_id=self.crew_id,
@@ -879,21 +815,18 @@ class TestCaptainDoOrderPersistenceFailures(unittest.TestCase):
         import copy
         from transport import captain_engine
 
-        persisted = {"crews": {self.crew_id: dict(self.crew_dict)}}
+        seed_registry(_reg_mod, {self.crew_id: dict(self.crew_dict)})
         save_calls = []
         events = []
+        real_save = _reg_mod.CrewRegistry._save
 
-        def load_registry():
-            return copy.deepcopy(persisted)
-
-        def save_registry(reg):
+        def save_registry(_self, reg):
             save_calls.append(copy.deepcopy(reg))
             schedules = reg.get("crews", {}).get(self.crew_id, {}).get("schedules", [])
             events.append(f"save:{schedules[0].get('enabled')}" if schedules else "save:none")
             if len(save_calls) in fail_saves:
                 raise OSError(f"injected registry failure {len(save_calls)}")
-            persisted.clear()
-            persisted.update(copy.deepcopy(reg))
+            real_save(_self, reg)
 
         def append_mail(*_args, **_kwargs):
             events.append("mail")
@@ -907,14 +840,13 @@ class TestCaptainDoOrderPersistenceFailures(unittest.TestCase):
         append_mock = MagicMock(side_effect=append_mail)
 
         with (
-            patch.object(_reg_mod, "_load_registry", side_effect=load_registry),
-            patch.object(_reg_mod, "_save_registry", side_effect=save_registry),
+            # Fault injection at the save seam the context manager now uses.
+            patch.object(_reg_mod.CrewRegistry, "_save", new=save_registry),
             patch.object(captain_engine, "_lc", return_value=lifecycle),
             patch.object(captain_engine, "_get_podman", return_value=self.podman),
             patch.object(captain_engine, "_append_captain_mail", append_mock),
             patch.object(captain_engine, "_delete_sentinel_file"),
         ):
-            registry._reg = copy.deepcopy(persisted)
             result = captain_engine._captain_do_order(
                 crew_id=self.crew_id,
                 message="test order",
@@ -927,7 +859,7 @@ class TestCaptainDoOrderPersistenceFailures(unittest.TestCase):
                 model=None,
             )
 
-        return result, persisted, append_mock, events, save_calls
+        return result, read_registry(_reg_mod), append_mock, events, save_calls
 
     def test_initial_schedule_persistence_failure_does_not_append_mail(self):
         result, persisted, append_mail, _events, _saves = self._run_order(fail_saves={2})
@@ -1028,13 +960,11 @@ class TestSteerCaptainCheckinHttpxErrors(unittest.TestCase):
         with (
             patch("transport.captain_engine._lc", return_value=fake_lc),
             patch("transport.captain_engine._get_podman", return_value=self.podman),
-            patch.object(_reg_mod, "_load_registry", return_value={"crews": {
-                self.crew_id: self.crew_dict_with_sched,
-            }}),
-            patch.object(_reg_mod, "_save_registry"),
         ):
-            registry._reg = {"crews": {self.crew_id: self.crew_dict_with_sched}}
-            registry._reg["crews"][self.crew_id]["schedules"] = [dict(self._schedule)]
+            seed_registry(_reg_mod, {self.crew_id: {
+                **self.crew_dict_with_sched,
+                "schedules": [dict(self._schedule)],
+            }})
             from transport.captain_engine import _steer_captain_checkin
             return _steer_captain_checkin(self.crew_dict_with_sched, self.crew_id)
 
@@ -1065,15 +995,13 @@ class TestSteerCaptainCheckinHttpxErrors(unittest.TestCase):
             patch("transport.captain_engine._lc", return_value=fake_lc),
             patch("transport.captain_engine._get_podman", return_value=self.podman),
             patch("transport.captain_engine._check_in_memory_pressure", return_value=None),
-            patch.object(_reg_mod, "_load_registry", return_value={"crews": {
-                self.crew_id: self.crew_dict_with_sched,
-            }}),
-            patch.object(_reg_mod, "_save_registry"),
         ):
-            registry._reg = {"crews": {self.crew_id: self.crew_dict_with_sched}}
-            registry._reg["crews"][self.crew_id]["schedules"] = [dict(self._schedule)]
-            # Enroll raven so dispatch does not fail enrollment check
-            registry._reg["crews"][self.crew_id]["enrolled_agents"] = ["raven"]
+            # Raven enrolled so dispatch does not fail the enrollment check.
+            seed_registry(_reg_mod, {self.crew_id: {
+                **self.crew_dict_with_sched,
+                "schedules": [dict(self._schedule)],
+                "enrolled_agents": ["raven"],
+            }})
             from transport.captain_engine import _steer_captain_checkin
             result = _steer_captain_checkin(self.crew_dict_with_sched, self.crew_id)
 
@@ -1082,10 +1010,9 @@ class TestSteerCaptainCheckinHttpxErrors(unittest.TestCase):
         self.assertEqual(call_count[0], 2)  # first call raised, second succeeded
 
     def test_accepted_continuation_later_fails_restore(self):
-        import copy
         from transport import captain_engine
 
-        persisted = {"crews": {self.crew_id: self.crew_dict_with_sched}}
+        seed_registry(_reg_mod, {self.crew_id: self.crew_dict_with_sched})
         self._schedule["enabled"] = True
         failed = {
             "done": True,
@@ -1093,8 +1020,6 @@ class TestSteerCaptainCheckinHttpxErrors(unittest.TestCase):
             "error": "RuntimeError: resume_failed: session/load did not restore conversation",
         }
         with (
-            patch.object(_reg_mod, "_load_registry", side_effect=lambda: copy.deepcopy(persisted)),
-            patch.object(_reg_mod, "_save_registry", side_effect=persisted.update),
             patch.object(captain_engine, "_lc") as lifecycle,
             patch.object(captain_engine, "_dispatch_captain_checkin", return_value="replacement") as dispatch,
         ):
@@ -1104,7 +1029,7 @@ class TestSteerCaptainCheckinHttpxErrors(unittest.TestCase):
             self.assertEqual(captain_engine._steer_captain_checkin({}, self.crew_id), "replacement")
             dispatch.assert_called_once_with({}, self.crew_id, model=None, recovering=True)
             self.assertEqual(api.call_args.args[2:], ("GET", "/api/spawn/accepted"))
-            saved = persisted["crews"][self.crew_id]["schedules"][0]
+            saved = read_registry(_reg_mod)["crews"][self.crew_id]["schedules"][0]
             self.assertEqual(saved["current_task_id"], "replacement")
             self.assertNotIn("restore_recovery", saved)
 
@@ -1123,13 +1048,10 @@ class TestSteerCaptainCheckinHttpxErrors(unittest.TestCase):
         lifecycle._to_crew.return_value = self.crew_obj
         lifecycle._spawn_backend.return_value = "codex"
         lifecycle._crew_api_with_recovery.return_value = {"id": "fresh"}
+        seed_registry(_reg_mod, {self.crew_id: self.crew_dict_with_sched})
         with (
             patch.object(captain_engine, "_lc", return_value=lifecycle),
             patch.object(captain_engine, "_check_in_memory_pressure", return_value=None),
-            patch.object(_reg_mod, "_load_registry", return_value={"crews": {
-                self.crew_id: self.crew_dict_with_sched,
-            }}),
-            patch.object(_reg_mod, "_save_registry"),
         ):
             result = captain_engine._dispatch_captain_checkin(
                 self.crew_dict_with_sched, self.crew_id, recovering=True,
@@ -1162,7 +1084,7 @@ class TestSteerCaptainCheckinHttpxErrors(unittest.TestCase):
         ):
             with self.assertRaises(captain_engine._MemoryPressureSkip):
                 self._call_steer(api_side_effect=[failed])
-        saved = self.crew_dict_with_sched["schedules"][0]
+        saved = read_registry(_reg_mod)["crews"][self.crew_id]["schedules"][0]
         self.assertIsNone(saved["current_task_id"])
         self.assertEqual(saved["restore_recovery"], "deferred")
 
@@ -1195,27 +1117,22 @@ class TestSteerCaptainCheckinHttpxErrors(unittest.TestCase):
                 self._call_steer(api_side_effect=[
                     {"done": True}, captain_engine.GatewayAcceptanceUnknown("reply lost"),
                 ])
-            saved = self.crew_dict_with_sched["schedules"][0]
+            saved = read_registry(_reg_mod)["crews"][self.crew_id]["schedules"][0]
             self.assertEqual(saved["current_task_id"], "task-abc")
             self.assertEqual(saved["restore_recovery"], "awaiting_acceptance")
-            with (
-                patch.object(_reg_mod, "_load_registry", return_value={
-                    "crews": {self.crew_id: self.crew_dict_with_sched},
-                }),
-                patch.object(_reg_mod, "_save_registry"),
-                patch.object(captain_engine, "_lc") as lifecycle,
-            ):
+            # The hold is durable in the registry file — a later steer with no
+            # lifecycle wiring at all must still hold.
+            with patch.object(captain_engine, "_lc") as lifecycle:
                 self.assertEqual(captain_engine._steer_captain_checkin({}, self.crew_id), "task-abc")
                 lifecycle.assert_not_called()
             dispatch.assert_not_called()
 
     def test_order_update_waits_for_uncertain_continuation_hold(self):
-        import copy
         import threading
         from concurrent.futures import Future
         from transport import captain_engine
 
-        persisted = {"crews": {self.crew_id: self.crew_dict_with_sched}}
+        seed_registry(_reg_mod, {self.crew_id: self.crew_dict_with_sched})
         entered_write = threading.Event()
         release_write = threading.Event()
         order_attempted = threading.Event()
@@ -1265,8 +1182,6 @@ class TestSteerCaptainCheckinHttpxErrors(unittest.TestCase):
         lifecycle._to_crew.return_value = self.crew_obj
         lifecycle._crew_api_with_recovery.side_effect = api
         with (
-            patch.object(_reg_mod, "_load_registry", side_effect=lambda: copy.deepcopy(persisted)),
-            patch.object(_reg_mod, "_save_registry", side_effect=persisted.update),
             patch.object(captain_engine, "_lc", return_value=lifecycle),
             patch.object(captain_engine, "_captain_order_lock", return_value=ObservedOrderLock()),
             patch.object(captain_engine, "_get_podman", return_value=self.podman),
@@ -1286,7 +1201,7 @@ class TestSteerCaptainCheckinHttpxErrors(unittest.TestCase):
             self.assertEqual(order_result.result(timeout=2)["restore_recovery"], "awaiting_acceptance")
             self.assertEqual(captain_engine._steer_captain_checkin({}, self.crew_id), "task-abc")
 
-        saved = persisted["crews"][self.crew_id]["schedules"][0]
+        saved = read_registry(_reg_mod)["crews"][self.crew_id]["schedules"][0]
         self.assertEqual(saved["interval_secs"], 120)
         self.assertEqual(saved["restore_recovery"], "awaiting_acceptance")
         posts = [call for call in lifecycle._crew_api_with_recovery.call_args_list if call.args[2] == "POST"]

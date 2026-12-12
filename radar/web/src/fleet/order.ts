@@ -7,13 +7,6 @@ import type { Crew } from "../api/types";
 /** null: default ordering. "desc": most recent task first. "asc": least recent first. */
 export type SortDir = null | "desc" | "asc";
 
-/** The Last Task header cycles through: none, descending, ascending, none. */
-export function nextSortDir(dir: SortDir): SortDir {
-  if (dir === null) return "desc";
-  if (dir === "desc") return "asc";
-  return null;
-}
-
 type Compare = (a: Crew, b: Crew) => number;
 
 function byCreatedNewestFirst(a: Crew, b: Crew): number {
@@ -35,7 +28,7 @@ function byLastTask(dir: Exclude<SortDir, null>): Compare {
   };
 }
 
-export interface OrderedFleet {
+interface OrderedFleet {
   running: Crew[];
   inactive: Crew[];
 }

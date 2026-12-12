@@ -86,7 +86,7 @@ class TestKnowledgeAutoIngestAbsent(unittest.TestCase):
         """Verify the expected override structure hasn't silently grown a knowledge section."""
         overrides = _capture_full_overrides("kiro")
         expected = {"agent", "mcp_gateway", "stt", "session", "telemetry",
-                    "auto_update", "orchestrator", "agents"}
+                    "auto_update", "orchestrator", "agents", "hooks"}
         actual = set(overrides.keys())
         unexpected = actual - expected
         self.assertFalse(

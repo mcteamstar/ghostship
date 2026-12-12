@@ -101,6 +101,16 @@ def _apt_packages(text: str) -> list[str]:
     return sorted(result)
 
 
+def _dnf_packages(text: str) -> list[str]:
+    flattened = re.sub(r"\\\s*\n", " ", text)
+    result = set()
+    for match in re.finditer(r"dnf\s+install\b(.*?)(?:&&|;|$)", flattened, re.S):
+        for token in shlex.split(match.group(1)):
+            if not token.startswith("-") and re.fullmatch(r"[A-Za-z0-9.+:-]+", token):
+                result.add(token)
+    return sorted(result)
+
+
 def discover_inputs(root: Path) -> dict[str, object]:
     """Extract declaration keys and values from supported authoritative files."""
     found: dict[str, object] = {}
@@ -137,12 +147,15 @@ def discover_inputs(root: Path) -> dict[str, object]:
             apt = _apt_packages(text)
             if apt:
                 _set(found, "apt_group", rel, "", apt)
-            url = re.search(r"https://deb\.nodesource\.com/setup_(\d+)\.x", text)
+            dnf = _dnf_packages(text)
+            if dnf:
+                _set(found, "dnf_group", rel, "", dnf)
+            url = re.search(r"https://(?:deb|rpm)\.nodesource\.com/setup_(\d+)\.x", text)
             checksum = re.search(r"NODESOURCE_SETUP_SHA256=\"?([a-fA-F0-9]{64})", text)
             if url and checksum:
                 _set(found, "node_setup", rel, "nodejs-" + url.group(1), {
                     "major": int(url.group(1)), "sha256": checksum.group(1).lower(),
-                    "url": f"https://deb.nodesource.com/setup_{url.group(1)}.x",
+                    "url": url.group(0),
                 })
             agents_url = re.search(r'^\s*ARG\s+AGENTS_URL="?([^\s"#]+)', text, re.M)
             agents_ref = re.search(r'^\s*ARG\s+AGENTS_REF="?([^\s"#]+)', text, re.M)
@@ -175,7 +188,7 @@ def discover_inputs(root: Path) -> dict[str, object]:
 
 EXTRACTED_KINDS = {
     "requirement", "pip_install", "npm", "container_from", "image_arg", "python_image_default",
-    "compose_image", "apt_group", "node_setup", "git_ref", "github_action", "github_python_runtime",
+    "compose_image", "apt_group", "dnf_group", "node_setup", "git_ref", "github_action", "github_python_runtime",
 }
 
 OPENSPEC_CORE_SKILLS = (

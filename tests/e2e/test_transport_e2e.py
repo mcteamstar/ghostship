@@ -8,12 +8,13 @@ All test classes skip cleanly when GHOSTSHIP_E2E_URL is unset — safe for CI
 runs that don't have a transport provisioned.
 
 Optional:
-    GHOSTSHIP_API_KEY — if set, the auth gate test also runs.
-    GHOSTSHIP_E2E_KIRO_AUTH — if set to a truthy value, the kiro-cli auth
-        cycle test also runs. Opt-in and destructive: it logs out every
-        running crew's kiro-cli identity, then requires a human to open the
-        printed login_url and approve the device prompt while the test polls
-        for completion. Do not set this in unattended CI.
+    GHOSTSHIP_E2E_API_KEY — if set, the auth gate test also runs.
+    GHOSTSHIP_E2E_BACKEND_REAUTH — if set to a truthy value (with
+        GHOSTSHIP_E2E_BACKEND set), the backend reauth cycle test also runs.
+        Opt-in and destructive for kiro: it logs out every running crew's
+        kiro-cli identity, then requires a human to open the printed login_url
+        and approve the device prompt while the test polls for completion.
+        Do not set this in unattended CI.
 """
 
 import os
@@ -23,10 +24,10 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx2 as httpx
 
+from tests.e2e import env
 from tests.e2e.helpers import (
     GHOSTSHIP_E2E_URL,
-    GHOSTSHIP_API_KEY,
-    GHOSTSHIP_E2E_KIRO_AUTH,
+    GHOSTSHIP_E2E_API_KEY,
     _SKIP_REASON,
     _TRANSPORT_REACHABLE,
     mcp_call as _mcp_call,
@@ -36,7 +37,7 @@ from tests.e2e.helpers import (
 # ── Module-level shared crew ──────────────────────────────────────────────────
 # TestDispatchPickup and TestSupplyEvac share this crew. It is launched once
 # per test file (in setUpModule) and torn down once (in tearDownModule).
-# TestCrewLifecycle, TestAuthGate, and TestKiroAuthCycle are unaffected.
+# TestCrewLifecycle, TestAuthGate, and TestBackendReauthCycle are unaffected.
 
 SHARED_CREW_ID = "e2e-shared-main"
 
@@ -58,6 +59,19 @@ def setUpModule():  # noqa: N802
         raise unittest.SkipTest(
             f"setUpModule: shared crew {SHARED_CREW_ID} did not launch — skipping module: {result}"
         )
+    # Warm up the backend — the first dispatch on a cold image (e.g. after a
+    # fresh install) can error before the agent runtime is fully ready. A
+    # cheap probe task here ensures all tests in this module see a warm crew.
+    warm = _mcp_call("dispatch", crew_id=SHARED_CREW_ID, agent="ghost",
+                     task="Say the word READY.")
+    task_id = warm.get("task_id")
+    if task_id:
+        deadline = time.time() + 90
+        while time.time() < deadline:
+            s = _mcp_call("pickup", crew_id=SHARED_CREW_ID, task_id=task_id)
+            if s.get("done"):
+                break
+            time.sleep(5)
 
 
 def tearDownModule():  # noqa: N802
@@ -256,7 +270,7 @@ class TestDashboardProxy(unittest.TestCase):
         # In a keyed deployment, the dashboard port is protected by forward_auth
         # (a session cookie from /dashboard/auth). A 401 here means the auth gate
         # is working correctly; skip the content assertion rather than fail.
-        if resp.status_code == 401 and GHOSTSHIP_API_KEY:
+        if resp.status_code == 401 and GHOSTSHIP_E2E_API_KEY:
             self.skipTest(
                 "Dashboard port returned 401 — forward_auth gate is active in keyed deployment. "
                 "This is expected: the dashboard requires a session cookie."
@@ -275,8 +289,8 @@ class TestDashboardProxy(unittest.TestCase):
 
 
 @unittest.skipUnless(
-    GHOSTSHIP_E2E_URL and GHOSTSHIP_API_KEY,
-    "GHOSTSHIP_E2E_URL and GHOSTSHIP_API_KEY both required",
+    GHOSTSHIP_E2E_URL and GHOSTSHIP_E2E_API_KEY,
+    "GHOSTSHIP_E2E_URL and GHOSTSHIP_E2E_API_KEY both required",
 )
 class TestAuthGate(unittest.TestCase):
     def test_unauthenticated_request_rejected(self):
@@ -304,38 +318,50 @@ class TestAuthGate(unittest.TestCase):
             },
             headers={
                 "Content-Type": "application/json",
-                "Authorization": f"Bearer {GHOSTSHIP_API_KEY}",
+                "Authorization": f"Bearer {GHOSTSHIP_E2E_API_KEY}",
             },
             timeout=10.0,
         )
         self.assertEqual(resp.status_code, 200)
 
 
-# ── 8. Kiro auth cycle (opt-in, destructive) ─────────────────────────────────
+# ── 8. Backend reauth cycle (opt-in, destructive) ────────────────────────────
 
 
 @unittest.skipUnless(
-    GHOSTSHIP_E2E_URL and GHOSTSHIP_E2E_KIRO_AUTH,
-    "GHOSTSHIP_E2E_URL and GHOSTSHIP_E2E_KIRO_AUTH both required (opt-in: logs "
-    "out the transport's stored kiro credential, so later launches need a "
-    "fresh login, and needs a human to approve the device prompt during the run)",
+    GHOSTSHIP_E2E_URL and env.E2E_BACKEND_REAUTH and env.E2E_BACKEND,
+    "GHOSTSHIP_E2E_URL, GHOSTSHIP_E2E_BACKEND_REAUTH and GHOSTSHIP_E2E_BACKEND "
+    "all required (opt-in: for kiro this logs out the transport's stored "
+    "kiro credential, so later launches need a fresh login, and needs a human "
+    "to approve the device prompt during the run)",
 )
-class TestKiroAuthCycle(unittest.TestCase):
-    """Exercises the real Kiro device-auth flow.
+class TestBackendReauthCycle(unittest.TestCase):
+    """Exercises the interactive reauth flow for the configured backend.
 
-    Requires a human to open the printed login_url and approve the device
-    prompt while this test polls GET /login/kiro — it cannot complete unattended,
-    which is why it's gated behind an explicit opt-in flag rather than
-    GHOSTSHIP_E2E_URL alone.
+    Dispatches on GHOSTSHIP_E2E_BACKEND: kiro runs the real device-auth flow
+    (requires a human to open the printed login_url and approve the device
+    prompt while this test polls GET /login/kiro — it cannot complete
+    unattended, which is why it's gated behind an explicit opt-in flag rather
+    than GHOSTSHIP_E2E_URL alone); codex and claude skip with a clear reason.
     """
 
     def _headers(self) -> dict:
         headers = {"Content-Type": "application/json"}
-        if GHOSTSHIP_API_KEY:
-            headers["Authorization"] = f"Bearer {GHOSTSHIP_API_KEY}"
+        if GHOSTSHIP_E2E_API_KEY:
+            headers["Authorization"] = f"Bearer {GHOSTSHIP_E2E_API_KEY}"
         return headers
 
     def test_logout_then_login_completes(self):
+        if env.E2E_BACKEND == "kiro":
+            self._run_kiro_device_auth_flow()
+        elif env.E2E_BACKEND == "codex":
+            self.skipTest("codex uses API key auth — no interactive reauth flow")
+        elif env.E2E_BACKEND == "claude":
+            self.skipTest("claude reauth cycle not yet implemented")
+        else:
+            self.skipTest(f"no interactive reauth flow for backend {env.E2E_BACKEND!r}")
+
+    def _run_kiro_device_auth_flow(self):
         headers = self._headers()
 
         logout_resp = httpx.post(

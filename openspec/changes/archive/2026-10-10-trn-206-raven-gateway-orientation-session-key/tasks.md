@@ -12,7 +12,7 @@
 ## 2. Test
 
 - [x] 2.1 Run unit tests: `bash tests/run.sh --unit`
-- [ ] 2.2 Verify free-form captain order can dispatch a persona (smoke test on starport)
+- [ ] 2.2 Verify free-form captain order can dispatch a persona (smoke test on <deploy-host>)
   - **BLOCKED**: `X-Session-Key` fix is necessary but insufficient. Live smoke test on two
     crews confirms Raven gets `member_identity_unavailable` even with both headers correct.
     Root cause: the cron job fires Raven into a headless session (no `parent_session`), so

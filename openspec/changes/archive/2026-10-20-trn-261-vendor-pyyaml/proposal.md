@@ -11,7 +11,7 @@ executables and `scripts/` for dev/CI tools makes the intent obvious.
 
 **PyYAML venv bootstrap fails on constrained Linux hosts.** The TRN-256 venv
 bootstrap requires `python3-venv`, `uv`, or network access to `get-pip.py`.
-On starport (Ubuntu, Python 3.14) this caused a failed install until
+On <deploy-host> (Ubuntu, Python 3.14) this caused a failed install until
 `python3-venv` was manually installed. The fix is to vendor PyYAML's pure-Python
 source — it's 200KB, zero dependencies, MIT licensed, and needs only `python3`.
 

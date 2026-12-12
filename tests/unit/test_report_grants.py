@@ -76,7 +76,7 @@ _BASE_CREW = {
     "created_at": "2026-12-07T10:00:00Z",
     "last_used": 0.0,
     "admiral_secret_id": "",
-    "crew_image_version": "0.15.0-spec-ops",
+    "crew_image_version": "0.15.1-spec-ops",
     "enrolled_agents": ["banshee"],
     "member_bindings": {
         "banshee": {"slug": "banshee-abc123", "thread": "t1", "member": "member-banshee"}

@@ -13,7 +13,8 @@ Covers:
 
 All tests use FakePodmanClient — no unittest.mock.Mock() for Podman calls.
 bind_lifecycle() stubs are set in setUp for each test class.
-Registry state is provided by patching _load_registry to return controlled data.
+Registry state is seeded into the real (conftest tmp-backed) registry file,
+which CrewRegistry now reads and writes via its instance path (TRN-422).
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from unittest.mock import MagicMock, patch
 import transport.monitors as monitors
 import transport.registry as _reg_mod
 from tests.fakes import FakePodmanClient
+from tests.unit.registry_helpers import read_registry, seed_registry
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -248,13 +250,13 @@ class TestScheduleMonitorIteration(unittest.TestCase):
 
     def _run_one_tick(self, crews):
         """Run one schedule scan directly with a controlled clock and registry."""
-        reg = _make_reg(crews)
-
-        with patch.object(monitors.time, "time", return_value=self.NOW), \
-             patch.object(_reg_mod, "_load_registry", return_value=reg), \
-             patch.object(_reg_mod, "_save_registry"):
+        # Seed once per test so repeated ticks observe the persisted state
+        # the monitor wrote on the previous tick.
+        if not _reg_mod.REGISTRY_PATH.exists():
+            seed_registry(_reg_mod, crews)
+        with patch.object(monitors.time, "time", return_value=self.NOW):
             monitors._schedule_monitor_tick()
-        return reg
+        return read_registry(_reg_mod)
 
     def test_due_job_calls_crew_api_with_recovery_post(self):
         """Due job → _crew_api_with_recovery called with POST /api/spawn."""
@@ -285,9 +287,13 @@ class TestScheduleMonitorIteration(unittest.TestCase):
         old_fire = sched["next_fire_at"]
         self._crew_api_with_recovery.side_effect = GatewayAcceptanceUnknown("response lost")
         crews = {self.CREW_ID: self._make_crew_entry(schedules=[sched])}
-        self._run_one_tick(crews)
+        reg = self._run_one_tick(crews)
         self._crew_api_with_recovery.assert_called_once()
-        self.assertGreater(sched["next_fire_at"], old_fire)
+        live_sched = next(
+            s for s in reg["crews"][self.CREW_ID].get("schedules", [])
+            if s.get("job_id") == "job-1"
+        )
+        self.assertGreater(live_sched["next_fire_at"], old_fire)
         # A later scan sees the advanced timestamp and must not replay a write
         # whose acceptance was uncertain.
         self._run_one_tick(crews)
@@ -437,17 +443,14 @@ class TestIdleMonitorIteration(unittest.TestCase):
 
     def _run_one_tick(self, crews):
         """Run one idle scan directly with a controlled clock and registry."""
-        reg = _make_reg(crews)
-
+        seed_registry(_reg_mod, crews)
         with patch.object(monitors.time, "time", return_value=self.NOW), \
              patch.object(monitors, "_get_podman", return_value=self._podman), \
              patch.object(monitors, "_http", self._http), \
-             patch.object(monitors, "_touch_crew") as mock_touch, \
-             patch.object(_reg_mod, "_load_registry", return_value=reg), \
-             patch.object(_reg_mod, "_save_registry"):
+             patch.object(monitors, "_touch_crew") as mock_touch:
             self._mock_touch = mock_touch
-            self._last_reg = reg
             monitors._idle_monitor_tick()
+            self._last_reg = read_registry(_reg_mod)
 
     def test_active_task_not_stopped_touch_called(self):
         """Crew with active task (done=False in /api/spawn) → container_stop not called, _touch_crew called."""
@@ -540,11 +543,9 @@ class TestIdleMonitorIteration(unittest.TestCase):
         self.assertFalse(self._podman.was_called("container_stop"))
 
     def test_podman_unavailable_fails_open(self):
-        reg = _make_reg({self.CREW_ID: self._make_crew_entry()})
+        seed_registry(_reg_mod, {self.CREW_ID: self._make_crew_entry()})
         with patch.object(monitors.time, "time", return_value=self.NOW), \
-             patch.object(monitors, "_get_podman", side_effect=RuntimeError("Podman unavailable")), \
-             patch.object(_reg_mod, "_load_registry", return_value=reg), \
-             patch.object(_reg_mod, "_save_registry"):
+             patch.object(monitors, "_get_podman", side_effect=RuntimeError("Podman unavailable")):
             monitors._idle_monitor_tick()
         self.assertFalse(self._podman.was_called("container_stop"))
         self.assertEqual(self._http._calls, [])
@@ -607,41 +608,45 @@ class TestIdleMonitorIteration(unittest.TestCase):
         monitors.py) re-reads last_used from the registry under the lock so that a
         concurrent _touch_crew that lands during the HTTP-check window is honoured.
 
-        This test simulates that race: the first _load_registry call (crew_items
-        snapshot) returns an entry with last_used far in the past (passes the
-        early-out); the second _load_registry call (inside the TOCTOU lock block)
-        returns an entry with last_used == NOW (fresh touch just arrived).
+        This test simulates that race through the registry file: the snapshot
+        sees an entry with last_used far in the past (passes the early-out),
+        and while the /api/spawn HTTP check is in flight a concurrent touch
+        rewrites the file with last_used == NOW.  The in-lock re-check reloads
+        the file under the registry lock and must honour the fresh touch —
         container_stop must NOT be called.
         """
         old_entry = self._make_crew_entry()          # last_used = NOW - 400, passes early-out
         refreshed_entry = self._make_crew_entry(last_used=self.NOW)  # touched during checks
 
-        call_count = [0]
-        old_reg = _make_reg({self.CREW_ID: old_entry})
-        refreshed_reg = _make_reg({self.CREW_ID: refreshed_entry})
+        def patched_get(url, **kwargs):
+            if "/api/spawn" in url:
+                # The concurrent _touch_crew lands during the check window.
+                seed_registry(_reg_mod, {self.CREW_ID: refreshed_entry})
+                return _MockResponse(200, {"agents": [{"done": True}]})
+            return _MockResponse(200, {"jobs": []})
 
-        def scripted_load():
-            call_count[0] += 1
-            # First call: crew_items snapshot (passes early idle check)
-            if call_count[0] == 1:
-                return old_reg
-            # Subsequent calls (TOCTOU lock block + write-back): refreshed last_used
-            return refreshed_reg
-
+        self._http.get = patched_get
+        seed_registry(_reg_mod, {self.CREW_ID: old_entry})
         with patch.object(monitors.time, "time", return_value=self.NOW), \
              patch.object(monitors, "_get_podman", return_value=self._podman), \
              patch.object(monitors, "_http", self._http), \
-             patch.object(monitors, "_touch_crew"), \
-             patch.object(_reg_mod, "_load_registry", side_effect=scripted_load), \
-             patch.object(_reg_mod, "_save_registry"):
+             patch.object(monitors, "_touch_crew"):
             monitors._idle_monitor_tick()
 
         self.assertFalse(self._podman.was_called("container_stop"))
 
-    def test_stopping_flag_prevents_double_stop(self):
-        """_stopping=True pre-set → container_stop not called."""
-        self._run_one_tick({self.CREW_ID: self._make_crew_entry(_stopping=True)})
-        self.assertFalse(self._podman.was_called("container_stop"))
+    def test_second_idle_tick_does_not_double_stop(self):
+        """After a successful stop, a later tick must not stop the crew again.
+
+        The on-disk ``_stopping`` claim cannot be observed across ticks —
+        every registry load strips ephemeral flags — so the durable
+        protection against a double stop is the container-is-running
+        re-check: once tick one has stopped the container, tick two skips.
+        """
+        self._run_one_tick({self.CREW_ID: self._make_crew_entry()})
+        self.assertTrue(self._podman.was_called("container_stop"))
+        self._run_one_tick(read_registry(_reg_mod)["crews"])
+        self.assertEqual(len(self._podman.calls_for("container_stop")), 1)
 
     def test_successful_stop_clears_stopping_and_sets_status(self):
         """After successful container_stop → _stopping removed, status=='stopped'."""
@@ -728,15 +733,12 @@ class TestCaptainMonitorIteration(unittest.TestCase):
 
     def _run_one_tick(self, crews):
         """Run one Captain scan directly with a controlled clock and registry."""
-        reg = _make_reg(crews)
-
+        seed_registry(_reg_mod, crews)
         with patch.object(monitors.time, "time", return_value=self.NOW), \
-             patch.object(monitors, "_get_podman", return_value=self._podman), \
-             patch.object(_reg_mod, "_load_registry", return_value=reg), \
-             patch.object(_reg_mod, "_save_registry"):
-            self._last_reg = reg
+             patch.object(monitors, "_get_podman", return_value=self._podman):
             self._next_wakeup = monitors._captain_monitor_tick()
-        return reg
+            self._last_reg = read_registry(_reg_mod)
+        return self._last_reg
 
     def test_due_entry_calls_steer_captain_checkin(self):
         """Due captain entry, no sentinel → _steer_captain_checkin called, next_fire_at advanced."""

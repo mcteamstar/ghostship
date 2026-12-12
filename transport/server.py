@@ -1635,16 +1635,24 @@ async def _handle_crew_dashboard_delete(request: Request) -> Response:
     if existing_port is None:
         return JSONResponse({"dashboard_url": None})
 
-    with registry:
-        registry._reg["crews"][crew_id]["dashboard_route_pending"] = True
+    try:
+        with registry:
+            registry._reg["crews"][crew_id]["dashboard_route_pending"] = True
+    except KeyError:
+        # Concurrent nuke removed the crew between the lookup and the pop.
+        return JSONResponse(
+            {"dashboard_url": None, "error": f"Crew '{crew_id}' not found."},
+            status_code=404,
+        )
     if _caddy_portal.deregister_crew(crew_id) is False:
         return JSONResponse({"error": "Caddy dashboard removal was not confirmed"}, status_code=502)
     with registry:
         _dashboard_gate.release_port(int(existing_port))
         _caddy_portal.release_port(int(existing_port))
-        crew_entry = registry._reg["crews"][crew_id]
-        crew_entry.pop("dashboard_port", None)
-        crew_entry.pop("dashboard_route_pending", None)
+        crew_entry = registry._reg["crews"].get(crew_id)
+        if crew_entry is not None:
+            crew_entry.pop("dashboard_port", None)
+            crew_entry.pop("dashboard_route_pending", None)
 
     logger.info(
         "DELETE /crews/%s/dashboard — released UI port %d",
@@ -1688,7 +1696,7 @@ async def _handle_internal_crews_get(request: Request) -> Response:
         payload = _build_internal_fleet_payload(podman)
     except Exception as exc:
         logger.error("_handle_internal_crews_get: %s", exc)
-        return JSONResponse({"error": str(exc)}, status_code=500)
+        return JSONResponse({"error": "internal error"}, status_code=500)
 
     return JSONResponse(payload)
 
@@ -1768,6 +1776,8 @@ async def _handle_internal_crew_mail_activity_get(request: Request) -> Response:
 async def _handle_internal_crew_bots_get(request: Request) -> Response:
     """Project saved member enrollment without connecting to the crew."""
     crew_id = request.url.path.split("/")[3]
+    if not crew_id or not CREW_ID_RE.fullmatch(crew_id):
+        return JSONResponse({"error": "invalid crew_id"}, status_code=400)
     try:
         crew = _get_crew(crew_id)
     except KeyError:
@@ -1814,7 +1824,8 @@ def _report_grant_parts(request: Request) -> tuple[str, str] | None:
     if len(parts) < 6 or parts[0] != "internal" or parts[1] != "crews" or parts[3] != "bots":
         return None
     crew_id, role = parts[2], parts[4]
-    if not crew_id or not _REPORT_GRANT_ROLE_RE.fullmatch(role):
+    if (not crew_id or not CREW_ID_RE.fullmatch(crew_id)
+            or not _REPORT_GRANT_ROLE_RE.fullmatch(role)):
         return None
     return crew_id, role
 
@@ -2025,6 +2036,8 @@ async def _handle_internal_crew_agents_get(request: Request) -> Response:
     if len(parts) < 4 or not parts[2]:
         return JSONResponse({"error": "invalid path"}, status_code=400)
     crew_id = parts[2]
+    if not CREW_ID_RE.fullmatch(crew_id):
+        return JSONResponse({"error": "invalid crew_id"}, status_code=400)
 
     try:
         info = _get_crew(crew_id)
@@ -2032,7 +2045,7 @@ async def _handle_internal_crew_agents_get(request: Request) -> Response:
         return JSONResponse({"error": f"crew '{crew_id}' not found"}, status_code=404)
     except Exception as exc:
         logger.error("_handle_internal_crew_agents_get: registry error: %s", exc)
-        return JSONResponse({"error": str(exc)}, status_code=500)
+        return JSONResponse({"error": "internal error"}, status_code=500)
 
     if info.get("status", "unknown") != "running":
         return JSONResponse({"agents": []})
@@ -2066,6 +2079,8 @@ async def _handle_internal_crew_mail_subjects_get(request: Request) -> Response:
     if len(parts) < 4 or not parts[2]:
         return JSONResponse({"error": "invalid path"}, status_code=400)
     crew_id = parts[2]
+    if not CREW_ID_RE.fullmatch(crew_id):
+        return JSONResponse({"error": "invalid crew_id"}, status_code=400)
 
     try:
         info = _get_crew(crew_id)
@@ -2073,7 +2088,7 @@ async def _handle_internal_crew_mail_subjects_get(request: Request) -> Response:
         return JSONResponse({"error": f"crew '{crew_id}' not found"}, status_code=404)
     except Exception as exc:
         logger.error("_handle_internal_crew_mail_subjects_get: registry error: %s", exc)
-        return JSONResponse({"error": str(exc)}, status_code=500)
+        return JSONResponse({"error": "internal error"}, status_code=500)
 
     try:
         try:
@@ -2102,6 +2117,8 @@ async def _handle_internal_crew_mail_history_get(request: Request) -> Response:
     from starlette.concurrency import run_in_threadpool
 
     crew_id = request.url.path.split("/")[3]
+    if not crew_id or not CREW_ID_RE.fullmatch(crew_id):
+        return JSONResponse({"error": "invalid crew_id"}, status_code=400)
     try:
         info = _get_crew(crew_id)
     except KeyError:
@@ -2173,6 +2190,8 @@ async def _handle_internal_crew_auth_refresh_post(request: Request) -> Response:
     # parts: ["internal", "crews", "<crew_id>", "auth", "refresh"]
     if len(parts) != 5 or not parts[2]:
         return JSONResponse({"error": "invalid path"}, status_code=400)
+    if not CREW_ID_RE.fullmatch(parts[2]):
+        return JSONResponse({"error": "invalid crew_id"}, status_code=400)
     return await _run_crew_auth_refresh(parts[2])
 
 

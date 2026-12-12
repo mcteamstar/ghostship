@@ -5,9 +5,9 @@ import type { MailActivityPayload } from "../api/types";
 
 export const MAIL_ACTIVITY_POLL_MS = 60_000;
 
-export type MailActivityFetcher = (signal: AbortSignal) => Promise<MailActivityPayload>;
+type MailActivityFetcher = (signal: AbortSignal) => Promise<MailActivityPayload>;
 
-export interface MailActivityState {
+interface MailActivityState {
   data: MailActivityPayload | null;
   lastSuccessAt: number | null;
   error: RequestError | null;
