@@ -2,7 +2,7 @@
 
 ## 1. Add filtered pytest invocation to isolated lane
 
-- [ ] 1.1 In `tests/e2e/isolated/run.sh`, after the `npm run e2e` block, add a
+- [x] 1.1 In `tests/e2e/isolated/run.sh`, after the `npm run e2e` block, add a
   filtered pytest invocation:
   ```bash
   python3 -m pytest tests/e2e \
@@ -19,7 +19,7 @@
 
 ## 2. Extend CI job timeout
 
-- [ ] 2.1 In `.github/workflows/test.yml`, increase the `isolated-e2e` job
+- [x] 2.1 In `.github/workflows/test.yml`, increase the `isolated-e2e` job
   `timeout-minutes` from 90 to 120 to account for the additional pytest run.
   Verify: the workflow YAML is valid (`gh workflow list` or dry-run parse).
 
