@@ -1,6 +1,6 @@
 # testing/workflow Delta Spec (TRN-426)
 
-## Changed Requirements
+## ADDED Requirements
 
 ### Requirement: MCP transport layer is covered by CI
 
