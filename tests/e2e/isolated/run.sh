@@ -263,6 +263,7 @@ npm run e2e
 # GHOSTSHIP_E2E_URL, GHOSTSHIP_E2E_API_KEY, and GHOSTSHIP_E2E_PODMAN_INSTANCE
 # are already exported above. Tests that need real AI backend behaviour
 # (steer, backend reauth) are excluded explicitly.
+cd "$REPO_DIR"
 python3 -m pytest tests/e2e \
   --ignore=tests/e2e/isolated \
   -p no:xdist \
