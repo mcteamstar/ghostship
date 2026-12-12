@@ -161,6 +161,27 @@ describe("fleet table ordering and sections (4.2)", () => {
     expect(visibleRowIds(container)).toEqual(before);
   });
 
+  it("treats launching crews as active — groups them with running and counts them in the title", async () => {
+    routeFetch({
+      [FLEET_URL]: () =>
+        jsonResponse(fleet([
+          crew({ crew_id: "running-one", status: "running" }),
+          crew({ crew_id: "launching-one", status: "launching" }),
+          crew({ crew_id: "stopped-one", status: "stopped" }),
+        ])),
+    });
+    const { container } = render(<App />);
+    await screen.findByText(/Refreshed at:/);
+    // Both running and launching appear under the Afloat heading, not Other.
+    const activeHeading = screen.getByRole("heading", { name: /Afloat/ });
+    const activeSection = activeHeading.closest("tbody") as HTMLElement;
+    expect(within(activeSection).getByText("running-one")).toBeInTheDocument();
+    expect(within(activeSection).getByText("launching-one")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /Other/ })).toBeNull();
+    // Page title counts both as active.
+    await waitFor(() => expect(document.title).toBe("Fleet Radar (2 active)"));
+  });
+
   it("lists running crews first and divides them from the asleep crews", async () => {
     routeFetch({
       [FLEET_URL]: () =>
