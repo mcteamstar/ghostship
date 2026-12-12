@@ -58,7 +58,7 @@ Invocation changes from `"$_YAML_PYTHON" "$_YAML_CONFIG_HELPER"` to
 
 **deploy repo script**
 
-`pre-deploy.sh` rsyncs the ghostship repo to starport. It may have hardcoded
+`pre-deploy.sh` rsyncs the ghostship repo to <deploy-host>. It may have hardcoded
 `scripts/` paths that need updating. Check and update before merging.
 
 ## Migration Plan
@@ -70,7 +70,7 @@ Invocation changes from `"$_YAML_PYTHON" "$_YAML_CONFIG_HELPER"` to
 5. Verify `bash -n` passes on all moved scripts.
 6. Run `pytest tests/unit/` — confirm 858 tests pass.
 7. Run `./bin/install.sh --client-only --url ...` on a shell with no venv — confirm no bootstrap output.
-8. Deploy to starport to confirm carrier upgrade works cleanly.
+8. Deploy to <deploy-host> to confirm carrier upgrade works cleanly.
 
 ## Open Questions
 

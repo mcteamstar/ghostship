@@ -42,7 +42,7 @@ def normalise(raw: str) -> str:
     """
     if "\n" in raw or "\r" in raw:
         print(
-            "✗ GA_AGENT_BACKENDS must be a single line (found a line break).",
+            "✗ GA_CREW_AGENT must be a single line (found a line break).",
             file=sys.stderr,
         )
         sys.exit(1)
@@ -89,7 +89,7 @@ def validate(list_str: str, toolchains_dir: str) -> None:
         if not re.match(r"^[a-z][a-z0-9-]*$", name) or name not in avail_set:
             avail_display = f"kiro{(',' + avail) if avail else ''}"
             print(
-                f"✗ GA_AGENT_BACKENDS contains unknown backend '{name}'."
+                f"✗ GA_CREW_AGENT contains unknown backend '{name}'."
                 f" Available: {avail_display}.",
                 file=sys.stderr,
             )
@@ -134,7 +134,7 @@ def check_default(
     enabled_display = f"kiro{(',' + list_str) if list_str else ''}"
     print(
         f"✗ GA_CREW_ACP_BACKEND='{d}' is not enabled."
-        f" Add it to GA_AGENT_BACKENDS (enabled: {enabled_display}),"
+        f" Add it to GA_CREW_AGENT (enabled: {enabled_display}),"
         f" then re-run ghostship install.",
         file=sys.stderr,
     )
@@ -154,8 +154,8 @@ def reject_retired(env: dict) -> None:
         if env.get(name):
             print(
                 f"✗ {name} is retired."
-                " Enable backends with GA_AGENT_BACKENDS"
-                " (for example GA_AGENT_BACKENDS=claude) instead.",
+                " Enable backends with GA_CREW_AGENT"
+                " (for example GA_CREW_AGENT=claude) instead.",
                 file=sys.stderr,
             )
             sys.exit(1)

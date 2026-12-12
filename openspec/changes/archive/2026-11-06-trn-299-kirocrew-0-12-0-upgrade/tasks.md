@@ -69,7 +69,7 @@
 ## 4. Carrier deploy
 
 - [x] 4.1 In `mcteamstar/adjutant`, update the ghostship submodule to the release/0.12.0 branch
-  tip and run `./deploy.sh starport`. Verify the transport health endpoint is healthy.
+  tip and run `./deploy.sh <deploy-host>`. Verify the transport health endpoint is healthy.
   Verify: `curl https://portal.example.com/mcp` returns healthy response.
 
 ## Workflow follow-up

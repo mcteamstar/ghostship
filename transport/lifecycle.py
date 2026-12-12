@@ -19,16 +19,13 @@ import json
 import logging
 import os
 import re
-import secrets
 import select
+import socket
 import tarfile
 import threading
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-
-import httpx2 as httpx
 
 try:
     from pickup_budget import PickupTimeout, bounded_timeout
@@ -36,16 +33,16 @@ except ModuleNotFoundError:
     from .pickup_budget import PickupTimeout, bounded_timeout
 
 try:
-    from crew_gateway import (
-        CrewGatewayClient, CrewUnresponsiveError, _GATEWAY_DETAIL_LIMIT,
-        _crew_cookie, _crew_url, _gateway_error_detail, _spawn_backend,
-        _unresponsive_error,
+    from crew_gateway import (  # container: flat /app/
+        CrewGatewayClient, CrewUnresponsiveError,
+        _GATEWAY_DETAIL_LIMIT, _crew_cookie, _crew_url,
+        _gateway_error_detail, _unresponsive_error,
     )
 except ModuleNotFoundError:
     from .crew_gateway import (
-        CrewGatewayClient, CrewUnresponsiveError, _GATEWAY_DETAIL_LIMIT,
-        _crew_cookie, _crew_url, _gateway_error_detail, _spawn_backend,
-        _unresponsive_error,
+        CrewGatewayClient, CrewUnresponsiveError,
+        _GATEWAY_DETAIL_LIMIT, _crew_cookie, _crew_url,
+        _gateway_error_detail, _unresponsive_error,
     )
 
 
@@ -59,11 +56,6 @@ try:
     from config import Config  # container: flat /app/
 except ImportError:
     from transport.config import Config
-
-try:
-    import security as _security  # container: flat /app/
-except ModuleNotFoundError:
-    from transport import security as _security
 
 try:
     from credentials import CredentialStore  # container: flat /app/
@@ -89,29 +81,15 @@ except ModuleNotFoundError:
 
 try:
     from registry import (  # container: flat /app/
-        _NEVER_FIRE_AT,
-        _registry_lock,
-        _load_registry,
-        _save_registry,
-        _get_crew_schedules,
-        _advance_next_fire_at,
         _get_crew,
         _get_crew_lifecycle_lock,
-        _touch_crew,
         _write_secret_file,
         registry,
     )
 except ModuleNotFoundError:
     from transport.registry import (  # local dev
-        _NEVER_FIRE_AT,
-        _registry_lock,
-        _load_registry,
-        _save_registry,
-        _get_crew_schedules,
-        _advance_next_fire_at,
         _get_crew,
         _get_crew_lifecycle_lock,
-        _touch_crew,
         _write_secret_file,
         registry,
     )
@@ -122,28 +100,11 @@ except ModuleNotFoundError:
     from transport.crew import Crew, member_parent_session  # local dev
 
 try:
-    from captain import (  # container: flat /app/
-        _resolve_orders_dir,
-    )
-except ModuleNotFoundError:
-    from transport.captain import (  # local dev
-        _resolve_orders_dir,
-    )
-
-try:
     from academy import (  # container: flat /app/
         AcademyLoader,
-        COMP_REGISTRY,
-        _AGENTS_DIR,
-        _CREW_REGISTRY_PATH,
-        _load_comp_registry,
         _load_crew_manifest,
         _manifest_selects,
         _resolve_comp,
-        _resolve_image,
-        _resolve_manifest_path,
-        _substitute_env_vars,
-        _validate_academy,
     )
 except ImportError:
     # ImportError (not just ModuleNotFoundError): in local dev the repo-root
@@ -153,18 +114,34 @@ except ImportError:
     # has no such directory, so the try branch wins there.
     from transport.academy import (  # local dev
         AcademyLoader,
-        COMP_REGISTRY,
-        _AGENTS_DIR,
-        _CREW_REGISTRY_PATH,
-        _load_comp_registry,
         _load_crew_manifest,
         _manifest_selects,
         _resolve_comp,
-        _resolve_image,
-        _resolve_manifest_path,
-        _substitute_env_vars,
-        _validate_academy,
     )
+
+# Pass-through re-exports: names imported above but consumed by other modules
+# (server.py, tools.py, launcher.py) directly off ``lifecycle``. Listed in
+# ``__all__`` so they stay intentional and pyflakes-clean (TRN-428).
+__all__ = [
+    "CrewGatewayClient",
+    "CrewUnresponsiveError",
+    "CREW_CONTAINER_PREFIX",
+    "CREW_GATEWAY_PORT",
+    "CREW_HOME_VOLUME_PREFIX",
+    "CREW_VOLUME_PREFIX",
+    "GA_PORTSIDE_NETWORK",
+    "GA_STARBOARD_NETWORK",
+    "PERSONA_NAMES",
+    "SCRIPTS_DIR",
+    "_crew_cookie",
+    "_crew_url",
+    "_gateway_error_detail",
+    "_GATEWAY_DETAIL_LIMIT",
+    "_resolve_comp",
+    "_resolve_dispatch_slot",
+    "_unresponsive_error",
+    "_wait_for_memory",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -2039,7 +2016,7 @@ def _initiate_login(
         from login import KIRO_FLOW  # container
     except ModuleNotFoundError:
         from transport.login import KIRO_FLOW  # local dev
-    global _login_pending, _login_pending_lock
+    global _login_pending
     result = KIRO_FLOW.initiate(podman, method=method, provider=provider, profile=profile)
     with _login_pending_lock:
         _login_pending = KIRO_FLOW._pending
@@ -2062,7 +2039,7 @@ def _abort_pending_login(podman: "PodmanClient") -> bool:
         from login import KIRO_FLOW  # container
     except ModuleNotFoundError:
         from transport.login import KIRO_FLOW  # local dev
-    global _login_pending, _login_pending_lock
+    global _login_pending
     result = KIRO_FLOW.abort(podman)
     with _login_pending_lock:
         _login_pending = KIRO_FLOW._pending
@@ -2107,7 +2084,7 @@ def _initiate_claude_login(podman: "PodmanClient", profile: str = "default") -> 
         from login import CLAUDE_FLOW  # container
     except ModuleNotFoundError:
         from transport.login import CLAUDE_FLOW  # local dev
-    global _claude_login_pending, _claude_login_pending_lock
+    global _claude_login_pending
     result = CLAUDE_FLOW.initiate(podman, profile=profile)
     with _claude_login_pending_lock:
         _claude_login_pending = CLAUDE_FLOW._pending
@@ -2144,8 +2121,8 @@ def _submit_claude_login_code(code: str) -> dict:
         from login import CLAUDE_FLOW  # container
     except ModuleNotFoundError:
         from transport.login import CLAUDE_FLOW  # local dev
+    global _claude_login_pending
     result = CLAUDE_FLOW.submit_code(code)
-    global _claude_login_pending, _claude_login_pending_lock
     with _claude_login_pending_lock:
         _claude_login_pending = CLAUDE_FLOW._pending
     return result
@@ -2293,11 +2270,11 @@ def _abort_claude_pending_login(podman: "PodmanClient") -> bool:
         from login import CLAUDE_FLOW  # container
     except ModuleNotFoundError:
         from transport.login import CLAUDE_FLOW  # local dev
-    global _claude_login_pending, _claude_login_pending_lock
     # Capture the pty_sock BEFORE abort() clears _pending
     with CLAUDE_FLOW._lock:
         pending = CLAUDE_FLOW._pending
         pty_sock = pending.get("pty_sock") if pending else None
+    global _claude_login_pending
     result = CLAUDE_FLOW.abort(podman)
     # Close the PTY socket if present (abort() does not close it)
     if pty_sock is not None:
@@ -2403,7 +2380,7 @@ def _initiate_codex_login(podman: "PodmanClient", profile: str = "default") -> d
         from login import CODEX_FLOW  # container
     except ModuleNotFoundError:
         from transport.login import CODEX_FLOW  # local dev
-    global _codex_login_pending, _codex_login_pending_lock
+    global _codex_login_pending
     result = CODEX_FLOW.initiate(podman, profile=profile)
     with _codex_login_pending_lock:
         _codex_login_pending = CODEX_FLOW._pending
@@ -2467,7 +2444,7 @@ def _abort_codex_pending_login(podman: "PodmanClient") -> bool:
         from login import CODEX_FLOW  # container
     except ModuleNotFoundError:
         from transport.login import CODEX_FLOW  # local dev
-    global _codex_login_pending, _codex_login_pending_lock
+    global _codex_login_pending
     result = CODEX_FLOW.abort(podman)
     with _codex_login_pending_lock:
         _codex_login_pending = CODEX_FLOW._pending

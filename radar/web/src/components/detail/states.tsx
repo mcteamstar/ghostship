@@ -1,7 +1,7 @@
 import { isRequestErrorOfKind, type RequestError } from "../../api/request";
 
 /** A detail request that failed because the portal session ended. */
-export function SessionExpiredNote() {
+function SessionExpiredNote() {
   return (
     <p className="state state-session" role="status">
       <strong>Session expired, sign in again</strong> <a href="/dashboard/login">Sign in</a>

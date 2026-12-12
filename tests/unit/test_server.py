@@ -1174,6 +1174,38 @@ def test_dashboard_enable_retains_pending_port_and_retries(monkeypatch):
     gate.register_port.assert_called_once_with(crew_id, 64058)
 
 
+def test_dashboard_delete_missing_crew_returns_404_json(monkeypatch):
+    """A concurrent nuke that removes the crew between the lookup and the pop
+    must surface as a 404 JSON response, not a KeyError-driven 500 (TRN-428)."""
+    from unittest.mock import Mock
+    from starlette.requests import Request
+    from transport import server
+
+    import transport.registry as reg_mod
+    from tests.unit.registry_helpers import seed_registry
+
+    crew_id = "alpha"
+    # Simulate the race: the lookup succeeded (patched below), but the registry
+    # no longer contains the crew by the time the handler pops its entry.
+    seed_registry(reg_mod, {})
+
+    monkeypatch.setattr(
+        server, "_require_crew", lambda cid: {"dashboard_port": 64058})
+    portal = Mock()
+    portal.deregister_crew.return_value = True
+    monkeypatch.setattr(server, "_caddy_portal", portal)
+    gate = Mock()
+    monkeypatch.setattr(server, "_dashboard_gate", gate)
+    request = Request(_make_scope("DELETE", "/crews/alpha/dashboard"), _receive)
+
+    response = _run(server._handle_crew_dashboard_delete(request))
+
+    assert response.status_code == 404
+    body = json.loads(response.body)
+    assert body["dashboard_url"] is None
+    portal.deregister_crew.assert_not_called()
+
+
 class TestGuardedBotNavigation(unittest.TestCase):
     def test_reassigned_dashboard_is_rejected_before_wake(self):
         from transport import server
