@@ -14,7 +14,7 @@ regressions in these paths pass silently.
 - Add `@vitest/coverage-v8` to `radar/web` and configure a coverage threshold (90%
   lines) in `vite.config.ts`; add `npm run coverage` to the CI `test` job
 - Write behavior tests for `BotsSection.openBot`: URL construction from `crew_id` +
-  `bot.bot_id`, stale-roster notice when the opened bot is no longer in the fleet,
+  the bot's slug (`member` param), stale-roster notice when the opened bot is no longer in the fleet,
   error path when the gateway returns non-200, double-click guard (second click before
   first resolves does not launch a second navigation)
 

@@ -44,6 +44,10 @@ jobs:
         working-directory: radar/web
         run: npm test
 
+      - name: Radar UI coverage
+        working-directory: radar/web
+        run: npm run coverage
+
       - name: Generate OpenAPI schema (TRN-129)
         run: python scripts/generate_openapi.py --output openapi.json
 

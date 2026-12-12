@@ -1,6 +1,6 @@
 # transport/radar-ui Delta Spec (TRN-424)
 
-## Changed Requirements
+## ADDED Requirements
 
 ### Requirement: BotsSection openBot flow is tested
 
@@ -10,7 +10,8 @@ guard.
 
 #### Scenario: openBot navigates to the correct URL
 - **WHEN** the user clicks "Open" on a Bot entry
-- **THEN** navigation is called with a URL combining `crew_id` and `bot.bot_id`
+- **THEN** navigation is called with the crew dashboard URL carrying the Bot's
+  slug as the `member` parameter and the crew id as the `gs_bot_crew` parameter
 
 #### Scenario: openBot handles a stale-roster response
 - **WHEN** the fleet refreshes between click and navigation and the Bot is no longer present
