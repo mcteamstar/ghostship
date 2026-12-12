@@ -1,8 +1,10 @@
 """Isolated restart exercise for on-demand crew recovery.
 
-Uses FakePodmanClient and an in-memory registry so the exercise never touches
-operator containers. It covers startup reconciliation, health readiness,
-tracked schedule and Captain wakeups, dormant work, and explicit recovery.
+Uses FakePodmanClient and a seeded per-test registry file (the TRN-422
+instance-path pattern shared with tests/unit/registry_helpers.py) so the
+exercise never touches operator containers. It covers startup reconciliation,
+health readiness, tracked schedule and Captain wakeups, dormant work, and
+explicit recovery.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from tests.fakes import FakePodmanClient
+from tests.unit.registry_helpers import seed_registry
 
 
 class TestOnDemandRecoveryRestartExercise(unittest.TestCase):
@@ -98,11 +101,14 @@ class TestOnDemandRecoveryRestartExercise(unittest.TestCase):
                 "status": "running", "schedules": [],
             },
         }
-        self.backing = {"crews": self.crews}
         for crew_id, crew in self.crews.items():
             self.podman.add_container(
                 crew["container"], running=(crew_id == "already-running"),
             )
+        # Seed the conftest-redirected per-test registry file and assert through
+        # the read-through view (TRN-422 instance-path pattern): the context
+        # manager no longer consults _load_registry/_save_registry.
+        self.crews = seed_registry(self.reg_mod, self.crews)
 
         self.gateway_crons = {
             "due-schedule": {"jobs": [{"id": "job-due", "enabled": True, "every_secs": 3600}]},
@@ -183,8 +189,6 @@ class TestOnDemandRecoveryRestartExercise(unittest.TestCase):
                 result.set_exception(exc)
 
         with (
-            patch.object(self.reg_mod, "_load_registry", return_value=self.backing),
-            patch.object(self.reg_mod, "_save_registry"),
             patch.object(self.life, "_get_podman", return_value=self.podman),
             patch.object(self.life, "GA_MAX_ACTIVE_CREWS", 10),
             patch.object(self.life._cred_store, "get", return_value={
@@ -217,8 +221,6 @@ class TestOnDemandRecoveryRestartExercise(unittest.TestCase):
 
         with (
             patch.object(self.life, "GA_MAX_ACTIVE_CREWS", 10),
-            patch.object(self.reg_mod, "_load_registry", return_value=self.backing),
-            patch.object(self.reg_mod, "_save_registry"),
             patch.object(self.life, "_get_podman", return_value=self.podman),
             patch.object(self.life._cred_store, "get", return_value={"method": "api-key", "payload": b"synthetic-test-key"}),
             patch("transport.launcher._validate_static_credential"),
