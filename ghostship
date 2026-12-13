@@ -8,7 +8,7 @@ Subcommands:
     install    [flags]   Install or update the transport (runs bin/install.sh)
     start      [flags]   Start the transport (runs bin/start.sh)
     stop                 Stop the transport, portal, and Podman machine/service
-    upgrade    [flags]   Fetch latest release tag and rebuild; --yes skips prompt; --skills refreshes skills
+    upgrade    [flags]   Fetch latest release tag and rebuild; --yes skips prompt; --skills refreshes skills; --prune removes old layers
     uninstall  [flags]   Uninstall the transport (runs bin/uninstall.sh)
     status               Show transport status (container running, port, uptime)
     setup      [flags]   Register the MCP server and install skill symlinks for agent clients
@@ -75,8 +75,8 @@ def cmd_install(args: list) -> int:
     if "--help" in args or "-h" in args:
         print("Usage: ghostship install [flags]\n"
               "\nInstall or update the Ghost Academy transport.\n"
-              "Delegates to bin/install.sh — run 'ghostship install --help' "
-              "after removing this flag to see all install.sh flags.")
+              "Delegates to bin/install.sh — run './install.sh --help' "
+              "after removing this flag to see all install.sh flags, including --prune.")
         return 0
     # Forward ALL extra args unchanged to bin/install.sh, including
     # --client-only / --url / --api-key (TRN-115) — no per-flag handling here.
@@ -151,7 +151,7 @@ def _git_is_dirty(repo_dir) -> bool:
 def cmd_upgrade(args: list) -> int:
     """Detect current and latest release tags, prompt, then rebuild the transport."""
     if "--help" in args or "-h" in args:
-        print("Usage: ghostship upgrade [--skills] [--yes] [flags]\n"
+        print("Usage: ghostship upgrade [--skills] [--yes] [--prune] [flags]\n"
               "\nFetch the latest release tag and offer to upgrade before rebuilding.\n"
               "If HEAD is already on the latest tag, or not on any release tag,\n"
               "rebuilds from the current checkout without checking out a different tag.\n"
@@ -159,7 +159,10 @@ def cmd_upgrade(args: list) -> int:
               "  --skills   After a successful rebuild, also run 'ghostship setup' to\n"
               "             refresh skill symlinks and re-register the MCP server for\n"
               "             all detected agent clients (kiro-cli, Claude Code, opencode).\n"
-              "  --yes      Skip the upgrade confirmation prompt (non-interactive mode).")
+              "  --yes      Skip the upgrade confirmation prompt (non-interactive mode).\n"
+              "  --prune    After a successful build, remove dangling image layers from\n"
+              "             previous ghostship versions. Only images labelled\n"
+              "             org.ghostship.image=true are affected.")
         return 0
 
     yes = "--yes" in args

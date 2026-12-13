@@ -107,6 +107,11 @@ def _build_parser() -> argparse.ArgumentParser:
                    help="Transport URL for --client-only")
     p.add_argument("--wizard", action="store_true", dest="wizard",
                    help="Force interactive guided setup")
+    p.add_argument("--prune", action="store_true", dest="prune",
+                   help="After a successful build, remove dangling ghostship image layers "
+                        "(images carrying org.ghostship.image=true that are no longer tagged). "
+                        "Only ghostship-built images are affected; nothing else on the Podman "
+                        "instance is touched.")
     return p
 
 
@@ -407,7 +412,8 @@ def main() -> None:
 
     # ── Pre-warm + build images ───────────────────────────────────────────────
     _build_images(ghostship_dir, _podman_cmd, agent_toolchains, _g("AGENTS_REF"),
-                  _g("KC_BASE_IMAGE"), _g("VERSION", _read_version(ghostship_dir)))
+                  _g("KC_BASE_IMAGE"), _g("VERSION", _read_version(ghostship_dir)),
+                  prune=args.prune)
 
     # ── Podman secrets ────────────────────────────────────────────────────────
     _manage_secrets(_podman_cmd, ga_api_key, resource_prefix)
@@ -688,6 +694,7 @@ def _build_images(
     agents_ref: str,
     kc_base_image: str,
     version: str,
+    prune: bool = False,
 ) -> None:
     """Build all container images."""
     # Stale-image detection for transport
@@ -747,6 +754,7 @@ def _build_images(
                 cmd = [*podman_cmd, "build", "-t", f"localhost/{name}:latest"]
                 if kc_base_image:
                     cmd += ["--build-arg", f"KC_BASE_IMAGE={kc_base_image}"]
+                cmd += ["--label", "org.ghostship.image=true"]
                 cmd.append(ctx)
                 subprocess.run(cmd, check=True)
             finally:
@@ -760,12 +768,14 @@ def _build_images(
             ]
             if agents_ref:
                 mid_cmd += ["--build-arg", f"AGENTS_REF={agents_ref}"]
+            mid_cmd += ["--label", "org.ghostship.image=true"]
             mid_cmd.append(str(Path(ghostship_dir) / "crews" / "spec-ops"))
             subprocess.run(mid_cmd, check=True)
             subprocess.run([
                 *podman_cmd, "build", "-t", "localhost/spec-ops:latest",
                 *crew_build_flags,
                 "--build-arg", "MID_IMAGE=localhost/spec-ops-mid:latest",
+                "--label", "org.ghostship.image=true",
                 str(Path(ghostship_dir) / "crews" / "_base" / "graduation"),
             ], check=True)
         elif name == "transport":
@@ -774,6 +784,7 @@ def _build_images(
                 *transport_build_flags,
                 "--build-arg", f"VERSION={version}",
                 "--build-arg", f"SOURCE_HASH={source_hash}",
+                "--label", "org.ghostship.image=true",
                 str(Path(ghostship_dir) / "transport"),
             ]
             subprocess.run(cmd, check=True)
@@ -795,6 +806,7 @@ def _build_images(
                 subprocess.run([
                     *podman_cmd, "build", "-t", f"localhost/{name}:latest",
                     "--build-arg", f"VERSION={version}",
+                    "--label", "org.ghostship.image=true",
                     ctx,
                 ], check=True)
             finally:
@@ -802,6 +814,18 @@ def _build_images(
         else:  # ga-radar
             _build_radar_bundle(podman_cmd, ghostship_dir)
         print(f"✓ {name} image built")
+
+    if prune:
+        print("Pruning previous ghostship image layers ...")
+        result = subprocess.run(
+            [*podman_cmd, "image", "prune", "-f",
+             "--filter", "label=org.ghostship.image=true"],
+            capture_output=True, text=True,
+        )
+        if result.returncode != 0:
+            print(f"  Warning: image prune exited {result.returncode} — {result.stderr.strip()}")
+        else:
+            print("✓ previous ghostship layers pruned")
 
 
 def _build_radar_bundle(podman_cmd: list[str], ghostship_dir: str) -> None:
@@ -812,6 +836,7 @@ def _build_radar_bundle(podman_cmd: list[str], ghostship_dir: str) -> None:
     usual; the last ``STEP`` line seen names the step that failed.
     """
     cmd = [*podman_cmd, "build", "-t", "localhost/ga-radar:latest",
+           "--label", "org.ghostship.image=true",
            str(Path(ghostship_dir) / "radar")]
     last_step = ""
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

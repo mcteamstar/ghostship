@@ -348,6 +348,20 @@ CLI flags override any config-file value:
 
 `install.sh` auto-migrates an existing `config/ghostship.conf` to `config/ghostship.yaml` on first run — reads the old conf, maps keys to their YAML equivalents, writes a new file, and renames the old one to `.bak`.
 
+## Pruning old image layers
+
+Each install or upgrade rebuilds 5–6 container images. The previous generation of those images becomes dangling (untagged) and accumulates on the Podman instance over time. Pass `--prune` to remove them after a successful build:
+
+```bash
+./install.sh --prune
+ghostship install --prune
+ghostship upgrade --prune
+```
+
+The flag is opt-in and **only removes images that ghostship built** — specifically, dangling images carrying the OCI label `org.ghostship.image=true`. Nothing else on the Podman instance is touched. Podman's own safety check still refuses to remove any image that a container (running or stopped) is using.
+
+A prune failure is logged as a warning and does not cause the install to exit non-zero — the images are already built and the transport is running.
+
 ## Client-only install
 
 `bin/install.sh --client-only` wires the `ghostship` CLI and agent harnesses (kiro-cli, Claude Code, opencode) to an already-running transport — typically a shared remote academy — without any container infrastructure. In this mode `install.sh` skips Podman prerequisites, machine/network setup, image builds, and `compose up`; it installs the `~/.local/bin/ghostship` symlink and calls `ghostship setup` to register MCP entries and skill symlinks for every detected agent client.

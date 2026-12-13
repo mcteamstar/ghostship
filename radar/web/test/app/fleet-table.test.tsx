@@ -170,7 +170,7 @@ describe("fleet table ordering and sections (4.2)", () => {
           crew({ crew_id: "stopped-one", status: "stopped" }),
         ])),
     });
-    const { container } = render(<App />);
+    render(<App />);
     await screen.findByText(/Refreshed at:/);
     // Both running and launching appear under the Afloat heading, not Other.
     const activeHeading = screen.getByRole("heading", { name: /Afloat/ });
