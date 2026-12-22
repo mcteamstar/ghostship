@@ -12,9 +12,9 @@ The DB migration seed is expected clean: kiro-cli 2.37.1 binary is byte-identica
 
 **Update the anchor, not the patch strategy.** The descriptor-based seal override is still necessary (upstream SELinux EACCES is unfixed). Change only the anchor expression in `patch_sandbox_seal.py` to match the new upstream code path.
 
-**Wait for stable.** RC digests are recorded in the proposal for reference but the Containerfile pin and all implementation tasks wait for `v0.16.0` stable. The change stays In Progress until then.
+**Target v0.16.1.** v0.16.0 stable shipped 2026-12-18 and the v0.16.1 hotfix followed 2026-12-19 (MCP OAuth KAS sign-in, git panel submodule filter, browser SSRF hardening). The Containerfile pin and all implementation tasks target `v0.16.1`; the RC research above remains the reference for the anchor fix.
 
 ## Open Questions
 
-- Stable image digests (amd64, arm64, index) — to be filled in once `v0.16.0` is tagged.
+- Stable image digests (amd64, arm64, index) — to be filled in from the `v0.16.1` release.
 - Runtime seed confirmation — boot a disposable crew from the stable image and verify the migrations table matches the seed before shipping.
