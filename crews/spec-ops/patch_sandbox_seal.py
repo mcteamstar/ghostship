@@ -13,9 +13,9 @@ from pathlib import Path
 
 ORIGINAL = '''                _mount_or_die(
                     launch,
-                    f.encode(),
-                    f.encode(),
-                    _MS_REMOUNT | _MS_BIND | _MS_RDONLY | _locked_mount_flags(f.encode()),
+                    _path_bytes(f),
+                    _path_bytes(f),
+                    _MS_REMOUNT | _MS_BIND | _MS_RDONLY | _locked_mount_flags(_path_bytes(f)),
                     "sealing unreadable mask %s" % f,
                 )'''
 REPLACEMENT = '''                # TRN-312: seal the mounted mode-000 inode by descriptor.

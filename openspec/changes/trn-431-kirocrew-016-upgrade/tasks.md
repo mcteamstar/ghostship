@@ -6,7 +6,12 @@
 
 ## 1. Update sandbox seal patch
 
-- [ ] 1.1 In `crews/spec-ops/patch_sandbox_seal.py`, update the signing-key seal anchor from `f.encode()` to `_path_bytes(f)` to match upstream commit `150f0d08f0`. Verify the build completes without an anchor-mismatch error.
+- [x] 1.1 In `crews/spec-ops/patch_sandbox_seal.py`, update the signing-key seal anchor from `f.encode()` to `_path_bytes(f)` to match upstream commit `150f0d08f0`. Verify the build completes without an anchor-mismatch error.
+  > Verified 2026-12-23: `patch()` applies cleanly to the exact upstream v0.16.1
+  > `src/kiro_crew/sandbox_launcher_parts/mask_stages.py` (tag `v0.16.1` = commit
+  > `bc4211ad` = the image's `org.opencontainers.image.revision`), both anchors match
+  > exactly once, and `tests/unit/test_sandbox_seal_patch.py` passes (6/6). The full
+  > `podman build` itself is pending — see the Blocked note under task 2.1.
 
 ## 2. Bump the base image pin
 
