@@ -15,7 +15,7 @@ components:
     compatibility: {status: unknown, evidence: TRN-396}
     review: {owner: Ghostship maintainers, last_reviewed: 2026-12-06, outcome: v0-14-3-image-schema-and-patched-codex-local-smoke-verified, next_review: 2027-01-05, evidence: TRN-396}
     notes: >-
-      Stable KiroCrew v0.15.0 pinned to index sha256:61f623458cef3193fb9810af8db0d089a87ed102489da456aacc9be3b5fe9464. Revision bundled Kiro CLI 2.37.1. Both architecture databases initialize with migrations 0-10, eight tables, and two indexes matching the seed. The upstream scratch-root path seal fails with EACCES under rootless Podman with SELinux enforcing; retain Ghostship's descriptor-based scratch and signing-key seals. Ghostship explicitly disables MCP backend sharing and keeps Playwright direct; Academy agent MCP declarations remain selected per persona. Ghostship provisions no KiroCrew apps; operators who install apps must trust their local owner-token capability.
+      Stable KiroCrew v0.16.1 pinned to index sha256:a7c5bc8472bb7bffb5e83c39094a5e4863482d9aed706bbb67fdc11d847e3bbc, revision bc4211ad (2026-12-19 hotfix: MCP OAuth sign-in on KAS, git panel submodule content-filter bypass, browser tool SSRF hardening). Both architecture images label the bundled Kiro CLI as 2.37.1, unchanged from v0.15.0. Runtime seed/schema confirmation and podman build verification are pending — the TRN-431 working host has no Podman. The upstream scratch-root path seal fails with EACCES under rootless Podman with SELinux enforcing; retain Ghostship's descriptor-based scratch and signing-key seals (signing-key anchor updated to _path_bytes for 0.16.x, TRN-431). Ghostship explicitly disables MCP backend sharing and keeps Playwright direct; Academy agent MCP declarations remain selected per persona. Ghostship provisions no KiroCrew apps; operators who install apps must trust their local owner-token capability.
   - id: kiro-cli
     name: Kiro CLI bundled in KiroCrew
     category: derived component
@@ -24,7 +24,7 @@ components:
     version_policy: Inherited from the pinned KiroCrew image; verify the installed label and migration schema at each image upgrade.
     compatibility: {status: unknown, evidence: TRN-396}
     review: {owner: Ghostship maintainers, last_reviewed: 2026-12-11, outcome: v0-15-0-cli-schema-and-auth-injection-verified-local-runtime-pending, next_review: 2027-01-10, evidence: TRN-396}
-    notes: KiroCrew v0.15.0 image labels on amd64 and arm64 report Kiro CLI 2.37.1. Both initialized databases match the existing seed (migrations 0-10, eight tables, two indexes). Auth-injection unit checks pass; fresh authenticated crew dispatch remains pending.
+    notes: KiroCrew v0.16.1 image labels on amd64 and arm64 report Kiro CLI 2.37.1, unchanged from v0.15.0. The v0.15.0 initialized databases matched the existing seed (migrations 0-10, eight tables, two indexes); the runtime seed re-check and fresh authenticated crew dispatch for v0.16.1 remain pending (TRN-431). Auth-injection unit checks pass.
   - id: codex-acp
     name: Codex ACP adapter
     category: agent adapter

@@ -33,14 +33,29 @@
 ## 3. Verify DB migration seed
 
 - [ ] 3.1 Boot a disposable crew from the new image and verify the `migrations` table has 11 rows (versions 0–10), 8 tables, and 2 indexes matching `seed_kiro_db.py`. If unchanged, no edit needed — record confirmation in the Containerfile comment. If changed, update the seed and its focused schema test.
+  > **Blocked (host capability):** the runtime check needs a disposable crew,
+  > which needs Podman; this host has neither Podman nor root (see the note
+  > under 2.1). Static evidence gathered 2026-12-23: both v0.16.1 arch images
+  > label the bundled Kiro CLI as 2.37.1 — identical to v0.15.0, whose archive
+  > hashes the seed docstring records — so a schema change is not expected,
+  > but the runtime confirmation is still required before the pin ships.
 
 ## 4. Update dependencies
 
-- [ ] 4.1 Update `dependencies.yaml` — kirocrew-image entry to v0.16.1 stable, Kiro CLI version, and verification notes. Verify `python3 scripts/dependency_check.py` passes.
+- [x] 4.1 Update `dependencies.yaml` — kirocrew-image entry to v0.16.1 stable, Kiro CLI version, and verification notes. Verify `python3 scripts/dependency_check.py` passes.
+  > Updated 2026-12-23: kirocrew-image and kiro-cli entries moved to v0.16.1
+  > with honest verification notes (runtime seed/build checks recorded as
+  > pending). `scripts/dependency_check.py validate` passes (47 components,
+  > 36 discovered inputs, declarations and derived links PASS); `check` exits
+  > 0 and resolves the pinned digest against upstream candidate v0.16.1
+  > (overall report INCOMPLETE on unrelated upstream lookups/pagination).
 
 ## 5. Smoke test
 
 - [ ] 5.1 Launch a fresh kiro crew and a fresh codex crew from the updated image. Dispatch a simple task to each and verify completion. Confirm no first-task latency regression.
+  > **Blocked (host capability):** launching crews needs Podman and backend
+  > credentials, neither available on this host. Must run on a runtime-capable
+  > host after task 2.1's build verification.
 
 ## Workflow follow-up
 
