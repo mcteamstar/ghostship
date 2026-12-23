@@ -16,5 +16,13 @@ The DB migration seed is expected clean: kiro-cli 2.37.1 binary is byte-identica
 
 ## Open Questions
 
-- Stable image digests (amd64, arm64, index) — to be filled in from the `v0.16.1` release.
-- Runtime seed confirmation — boot a disposable crew from the stable image and verify the migrations table matches the seed before shipping.
+- Stable image digests — resolved 2026-12-23 from the `v0.16.1` release:
+  index `sha256:a7c5bc8472bb7bffb5e83c39094a5e4863482d9aed706bbb67fdc11d847e3bbc`
+  (matches the release's `stable-publication.json` `docker_digest`), amd64
+  `sha256:6ae25daabaa5ad0bf51b71dbc29d810e84b70577581484c7d67429807d7ed1e1`,
+  arm64 `sha256:ceaab765ce6c117bb381955260a1c5d268c2202a65ff5d5b400768cafd106862`.
+  Revision `bc4211ad58d1d8023b9584984b015e7af9c697c5`; both arches label the
+  bundled Kiro CLI as 2.37.1 (unchanged from v0.15.0).
+- Runtime seed confirmation — boot a disposable crew from the stable image and
+  verify the migrations table matches the seed before shipping. Still pending:
+  the TRN-431 working host has no Podman (see tasks.md Blocked note under 2.1).

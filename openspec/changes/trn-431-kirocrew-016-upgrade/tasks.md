@@ -2,7 +2,13 @@
 
 ## 0. Record stable digests
 
-- [ ] 0.1 Monitor https://github.com/kirodotdev/kirocrew/releases for v0.16.1 stable (shipped 2026-12-19). Record the stable multi-arch index digest and per-arch digests (amd64, arm64) before proceeding.
+- [x] 0.1 Monitor https://github.com/kirodotdev/kirocrew/releases for v0.16.1 stable (shipped 2026-12-19). Record the stable multi-arch index digest and per-arch digests (amd64, arm64) before proceeding.
+  > Recorded 2026-12-23: index `sha256:a7c5bc8472bb7bffb5e83c39094a5e4863482d9aed706bbb67fdc11d847e3bbc`
+  > (matches the release's `stable-publication.json` `docker_digest`), amd64
+  > `sha256:6ae25daabaa5ad0bf51b71dbc29d810e84b70577581484c7d67429807d7ed1e1`,
+  > arm64 `sha256:ceaab765ce6c117bb381955260a1c5d268c2202a65ff5d5b400768cafd106862`.
+  > Revision `bc4211ad58d1d8023b9584984b015e7af9c697c5`; both arches label Kiro
+  > CLI 2.37.1. Full record in design.md and the Containerfile upgrade comment.
 
 ## 1. Update sandbox seal patch
 
@@ -16,6 +22,13 @@
 ## 2. Bump the base image pin
 
 - [ ] 2.1 In `crews/_base/admission/Containerfile`, update the `KC_BASE_IMAGE` default digest to the stable v0.16.1 index digest. Add the upgrade comment following the existing pattern (version, CLI version, digests, verification date). Verify `podman build` completes on both amd64 and arm64.
+  > Pin, upgrade comment, and the coupled config-default sync
+  > (`transport/config.py`, `tests/unit/test_config.py`, `docs/configuration.md`,
+  > `docs/architecture.md`) are committed 2026-12-23.
+  >
+  > **Blocked (host capability):** the TRN-431 working host has no Podman and no
+  > root, so `podman build` on amd64/arm64 cannot run here. Build verification
+  > must happen on a Podman-capable host before this task can be checked off.
 
 ## 3. Verify DB migration seed
 

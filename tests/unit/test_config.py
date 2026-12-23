@@ -182,7 +182,7 @@ class TestConfigDefaults(unittest.TestCase):
     def test_kc_base_image_is_pinned_digest(self):
         expected = (
             "ghcr.io/kirodotdev/kirocrew@sha256:"
-            "61f623458cef3193fb9810af8db0d089a87ed102489da456aacc9be3b5fe9464"
+            "a7c5bc8472bb7bffb5e83c39094a5e4863482d9aed706bbb67fdc11d847e3bbc"
         )
         self.assertEqual(
             self.cfg.kc_base_image,

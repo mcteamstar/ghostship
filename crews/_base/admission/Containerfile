@@ -47,11 +47,22 @@
 #           Index: sha256:7ba965385c0d7b060b3d9342ca3265911a9f9f9a24d5e71361122bfeb7ccdc6a.
 #           amd64: sha256:a43d6002d820e5386ed8362bdd0887033d227f8d4eacfeb57503df4591ce3de8.
 #           arm64: sha256:8a188cdfdef8e490257cb371456e345cf92af82fa4008810a9fd93d35c94a78f.
+# TRN-431: pin KiroCrew v0.16.1 stable (2026-12-19), revision bc4211ad.
+#           Hotfix release: MCP OAuth sign-in on KAS, git panel submodule
+#           content-filter bypass, browser tool SSRF hardening.
+#           Kiro CLI 2.37.1 on both arches (unchanged from v0.15.0).
+#           Index: sha256:a7c5bc8472bb7bffb5e83c39094a5e4863482d9aed706bbb67fdc11d847e3bbc.
+#           amd64: sha256:6ae25daabaa5ad0bf51b71dbc29d810e84b70577581484c7d67429807d7ed1e1.
+#           arm64: sha256:ceaab765ce6c117bb381955260a1c5d268c2202a65ff5d5b400768cafd106862.
+#           Verified: 2026-12-23 — GHCR digests resolve and the index digest matches
+#           the v0.16.1 stable-publication manifest; both arches label Kiro CLI 2.37.1.
+#           Runtime seed/schema and podman build verification pending (no Podman on
+#           the TRN-431 host — see the trn-431 change's tasks.md).
 # ⚠️  The graduation-layer DB seed (crews/_base/graduation/seed_kiro_db.py) MUST
 #     be re-verified against this exact base image before release. Follow the
 #     active upgrade change's image and seed checks; skipping them risks a silent
 #     auth-injection regression.
-ARG KC_BASE_IMAGE=ghcr.io/kirodotdev/kirocrew@sha256:61f623458cef3193fb9810af8db0d089a87ed102489da456aacc9be3b5fe9464
+ARG KC_BASE_IMAGE=ghcr.io/kirodotdev/kirocrew@sha256:a7c5bc8472bb7bffb5e83c39094a5e4863482d9aed706bbb67fdc11d847e3bbc
 FROM ${KC_BASE_IMAGE}
 
 USER root
