@@ -26,19 +26,20 @@
   > (`transport/config.py`, `tests/unit/test_config.py`, `docs/configuration.md`,
   > `docs/architecture.md`) are committed 2026-12-23.
   >
-  > **Blocked (host capability):** the TRN-431 working host has no Podman and no
-  > root, so `podman build` on amd64/arm64 cannot run here. Build verification
-  > must happen on a Podman-capable host before this task can be checked off.
+  > **arm64 verified 2026-12-24:** full `./install.sh` build on corsair
+  > (ghost-academy, arm64) completed clean — new base pulled, seal patch
+  > applied (fail-closed), seed step ran. **amd64 build still pending:**
+  > no amd64 Podman host available; carrier's next deploy will be the
+  > amd64 proof. Check off once an amd64 build succeeds.
 
 ## 3. Verify DB migration seed
 
-- [ ] 3.1 Boot a disposable crew from the new image and verify the `migrations` table has 11 rows (versions 0–10), 8 tables, and 2 indexes matching `seed_kiro_db.py`. If unchanged, no edit needed — record confirmation in the Containerfile comment. If changed, update the seed and its focused schema test.
-  > **Blocked (host capability):** the runtime check needs a disposable crew,
-  > which needs Podman; this host has neither Podman nor root (see the note
-  > under 2.1). Static evidence gathered 2026-12-23: both v0.16.1 arch images
-  > label the bundled Kiro CLI as 2.37.1 — identical to v0.15.0, whose archive
-  > hashes the seed docstring records — so a schema change is not expected,
-  > but the runtime confirmation is still required before the pin ships.
+- [x] 3.1 Boot a disposable crew from the new image and verify the `migrations` table has 11 rows (versions 0–10), 8 tables, and 2 indexes matching `seed_kiro_db.py`. If unchanged, no edit needed — record confirmation in the Containerfile comment. If changed, update the seed and its focused schema test.
+  > Verified 2026-12-24 on corsair: disposable crew `kc0161-dbcheck` (codex
+  > backend, new 0.16.1 image) queried `/home/kirocrew/.local/share/kiro-cli/
+  > data.sqlite3` — 11 migrations (versions 0–10), 8 tables, 2 conversation
+  > indexes, table names exactly matching `seed_kiro_db.py`. MATCH — no seed
+  > edit needed. Confirmation recorded in the Containerfile upgrade comment.
 
 ## 4. Update dependencies
 
@@ -52,10 +53,12 @@
 
 ## 5. Smoke test
 
-- [ ] 5.1 Launch a fresh kiro crew and a fresh codex crew from the updated image. Dispatch a simple task to each and verify completion. Confirm no first-task latency regression.
-  > **Blocked (host capability):** launching crews needs Podman and backend
-  > credentials, neither available on this host. Must run on a runtime-capable
-  > host after task 2.1's build verification.
+- [x] 5.1 Launch a fresh kiro crew and a fresh codex crew from the updated image. Dispatch a simple task to each and verify completion. Confirm no first-task latency regression.
+  > Verified 2026-12-24 on corsair: codex crew `kc0161-test` completed a
+  > smoke task in 25s; kiro crew `kc0161-kirosmoke` (identity-center
+  > credentials) completed the same task in 9s. Full e2e (`kc0161-e2e`:
+  > supply → branch → commit → evac → verified) also passed on codex.
+  > kiro-cli 2.37.1 confirmed in both. No first-task latency regression.
 
 ## Workflow follow-up
 
