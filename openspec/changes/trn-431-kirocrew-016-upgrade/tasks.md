@@ -21,16 +21,18 @@
 
 ## 2. Bump the base image pin
 
-- [ ] 2.1 In `crews/_base/admission/Containerfile`, update the `KC_BASE_IMAGE` default digest to the stable v0.16.1 index digest. Add the upgrade comment following the existing pattern (version, CLI version, digests, verification date). Verify `podman build` completes on both amd64 and arm64.
+- [x] 2.1 In `crews/_base/admission/Containerfile`, update the `KC_BASE_IMAGE` default digest to the stable v0.16.1 index digest. Add the upgrade comment following the existing pattern (version, CLI version, digests, verification date). Verify `podman build` completes on both amd64 and arm64.
   > Pin, upgrade comment, and the coupled config-default sync
   > (`transport/config.py`, `tests/unit/test_config.py`, `docs/configuration.md`,
   > `docs/architecture.md`) are committed 2026-12-23.
   >
   > **arm64 verified 2026-12-24:** full `./install.sh` build on corsair
   > (ghost-academy, arm64) completed clean — new base pulled, seal patch
-  > applied (fail-closed), seed step ran. **amd64 build still pending:**
-  > no amd64 Podman host available; carrier's next deploy will be the
-  > amd64 proof. Check off once an amd64 build succeeds.
+  > applied (fail-closed), seed step ran.
+  > **amd64 verified 2026-12-25:** carrier (starport/vm23) deploy via
+  > `adjutant/hyperv/deploy.sh starport` at submodule tip 36bed607 —
+  > full image build completed on amd64, transport healthy at
+  > starport.penguin-piano.ts.net.
 
 ## 3. Verify DB migration seed
 
