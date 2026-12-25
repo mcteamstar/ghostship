@@ -49,7 +49,7 @@ field are required.
   "command": "npx",
   "args": [
     "--yes",
-    "@playwright/mcp@latest",
+    "@playwright/mcp@0.0.88",
     "--browser",
     "chromium",
     "--headless",

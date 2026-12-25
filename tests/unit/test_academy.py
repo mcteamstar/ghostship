@@ -299,7 +299,7 @@ def test_spec_ops_playwright_configuration_is_delivered() -> None:
     assert servers["playwright"]["command"] == "npx"
     assert servers["playwright"]["args"] == [
         "--yes",
-        "@playwright/mcp@latest",
+        "@playwright/mcp@0.0.88",
         "--browser",
         "chromium",
         "--headless",
@@ -323,7 +323,7 @@ def test_spec_ops_playwright_configuration_is_delivered() -> None:
             "command": "npx",
             "args": [
                 "--yes",
-                "@playwright/mcp@latest",
+                "@playwright/mcp@0.0.88",
                 "--browser",
                 "chromium",
                 "--headless",

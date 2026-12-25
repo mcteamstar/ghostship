@@ -479,7 +479,7 @@ Each JSON object conforms to the kiro-cli `mcpServers` entry format: at minimum 
   "command": "npx",
   "args": [
     "--yes",
-    "@playwright/mcp@latest",
+    "@playwright/mcp@0.0.88",
     "--browser",
     "chromium",
     "--headless",

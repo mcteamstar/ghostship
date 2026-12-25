@@ -32,7 +32,10 @@ RUN npm install -g @fission-ai/openspec@2.1.0
 # accessible to all users. The playwright MCP server discovers it automatically
 # via PLAYWRIGHT_BROWSERS_PATH (no --executable-path needed).
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
-RUN npx playwright install chromium
+# Install the browser build the pinned Playwright MCP server expects (chromium-1259).
+# Use the same @playwright/mcp version as academy/mcp/playwright.json so the browser
+# revision and the server cannot drift apart.
+RUN npx --yes @playwright/mcp@0.0.88 install-browser chrome-for-testing
 # System deps for the playwright chromium binary (AL2023 — ldd-verified against
 # chromium-1255/chrome-linux-arm64/chrome; same libs needed on amd64).
 RUN dnf install -y \
