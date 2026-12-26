@@ -21,6 +21,6 @@
 
 ## 4. Verify in CI
 
-- [ ] 4.1 Push to `release/0.16.0` and confirm the `isolated-e2e` check passes.
-- [ ] 4.2 Rerun `isolated-e2e` at least 3 times on the same commit to check that the refusal no longer appears.
+- [x] 4.1 Push to `release/0.16.0` and confirm the `isolated-e2e` check passes.
+- [x] 4.2 Rerun `isolated-e2e` at least 3 times on the same commit to check that the refusal no longer appears.
 - [ ] 4.3 If the refusal still appears, record the task 1.2 and 1.3 findings in design.md and open a follow-up on the crew base image.
