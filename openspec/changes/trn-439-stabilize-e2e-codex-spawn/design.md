@@ -2,37 +2,40 @@
 
 ## Context
 
-`launch` in `transport/launcher.py` starts a crew container, runs `check_gateway_ready.py` in a loop, then patches models, mints a cookie, and writes the registry entry. The loop runs 20 times at 0.5 s, so it waits about 10 s. If the gateway is still not ready, the code continues and `launch` returns `status: ready` (line 1102).
+`launch` in `transport/launcher.py` has three gateway steps:
 
-`crew-lifecycle/provisioning` says the gateway must respond within 30 seconds, or launch must tear down the container and volumes and return an error. The code does not implement that.
+1. `_wait_gateway` (`transport/lifecycle.py:675`) polls `/api/ready` until the gateway reports startup complete. It has a 60-second budget after the restart and returns an error on timeout. This is already enforced.
+2. The agent-readiness loop (`transport/launcher.py:1041-1047`) runs `check_gateway_ready.py` up to 20 times at 0.5 s. That script checks only for `kirocrew*.json` built-in agent files. After about 10 seconds the loop ends silently, and `launch` returns `status: ready` (line 1102) whether or not the files exist.
+3. The e2e test (`tests/e2e/isolated/test_service.py`, `_run`) dispatches to `ghost` right after `launch` returns. The refused task was created and completed about 134 ms apart, so the refusal happens at dispatch.
 
-The e2e failure happens right after a successful launch. The e2e test dispatches to the fixture crew (`tests/e2e/isolated/test_service.py`, the `_run` function), and the task is refused within about 130 ms. The refusal text comes from the crew base image's runtime, which is outside this repo.
+The refusal text comes from the crew base image's runtime, which is outside this repo. It is not yet known whether it reads the agent files.
 
 ## Goals / Non-Goals
 
 **Goals:**
-- `launch` waits for the gateway up to the spec's 30 seconds, and fails with teardown if it never becomes ready.
-- A launch that returns `ready` means the gateway answered.
+- `launch` does not return `ready` until the built-in agent files exist.
+- Timeout behavior is defined by spec, not left implicit.
 
 **Non-Goals:**
 - Changing the refusal logic in the crew runtime.
 - Changing the codex toolchain pin or the e2e fixture binary.
 - Changing the e2e test's assertions or timeouts.
+- Changing the gateway wait in step 1, which already works.
 
 ## Decisions
 
-**Enforce the spec's 30 s budget and teardown.** Chosen because the spec already says this. Alternative: keep the 10 s loop and only log a warning. Rejected: it would leave `launch` returning `ready` for a crew that is not ready, which is the bug.
+**Fail launch on agent-file timeout, with teardown.** Alternative: keep the silent continue and log a warning. Rejected: `ready` would then be returned for a crew without its built-in agents, which is the same bug class.
 
-**Keep one gateway gate.** The readiness loop is the only gate in `launch`. Alternative: add a second check before dispatch in the test. Rejected: it would hide the launch bug and make the test wait for something the launch should guarantee.
+**Use a budget matching the gateway wait (60 s).** The agent files are written by the gateway after it starts, so a budget shorter than the gateway's is not justified. Alternative: a fixed 10 s, as now. Rejected: the current 10 s is the suspected race window.
 
-**Confirm the mechanism before claiming the fix works.** Alternative: assume the spec fix removes the refusal. Rejected, because the refusal's source is not in this repo. Task 1 reproduces the refusal and checks whether the gateway was not ready at that moment.
+**Verify before fixing.** Task 1.2 records, at each dispatch, whether the agent files existed and whether the refusal occurred. If the refusal happens with the files present, this design does not fix the flake and the change must be rewritten.
 
 ## Risks / Trade-offs
 
-- A 30 s wait slows `launch` on a genuinely broken gateway. The spec already accepts this cost.
-- The refusal may have a cause other than gateway readiness. If task 1 shows the gateway was ready when the refusal happened, this change fixes the spec mismatch but not the flake. The ticket would then move to the crew base image.
-- `launch` has a pre-restart gateway wait too (see the setup-order requirement in `crew-lifecycle/provisioning`). This change must not weaken that wait.
+- A broken agent seeding step makes `launch` slower to fail (up to 60 s) before it reports an error. This is the cost of an explicit failure.
+- If the refusal does not depend on agent files, this change fixes an real launch defect without removing the e2e flake. Task 4.3 covers that case.
+- The new requirement changes the spec, so this change must be archived with its delta.
 
 ## Open Questions
 
-- Does the pre-restart gateway wait use the same 30 s budget, or a different one? Confirm in `transport/launcher.py` before editing.
+- Does the refusal read `kirocrew*.json`, or a guard config elsewhere in the image? Task 1.3 answers this from the crew base image.
