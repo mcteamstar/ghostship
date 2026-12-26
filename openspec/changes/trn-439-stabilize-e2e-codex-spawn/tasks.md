@@ -8,16 +8,16 @@
 
 ## 2. Wait for built-in agents before launch returns ready
 
-- [ ] 2.1 Replace the 10 s agent-file loop in `launch` with a bounded wait of 60 s, matching the gateway wait.
-- [ ] 2.2 If the agent files are still missing after the wait, tear down the container and both volumes, remove any partial registry entry, and return an error. Do not return `status: ready`.
-- [ ] 2.3 Keep `_wait_gateway` and the pre-restart wait unchanged.
+- [x] 2.1 Replace the 10 s agent-file loop in `launch` with a bounded wait of 60 s, matching the gateway wait.
+- [x] 2.2 If the agent files are still missing after the wait, tear down the container and both volumes, remove any partial registry entry, and return an error. Do not return `status: ready`.
+- [x] 2.3 Keep `_wait_gateway` and the pre-restart wait unchanged.
 
 ## 3. Tests
 
-- [ ] 3.1 Add a unit test: agent files never appear within the budget → `launch` returns an error, the container and volumes are removed, and no registry entry is written.
-- [ ] 3.2 Add a unit test: agent files appear on the Nth poll within the budget → `launch` returns `ready`.
-- [ ] 3.3 Run the full unit suite and confirm it passes.
-- [ ] 3.4 Add the delta requirement to `specs/crew-lifecycle/provisioning/spec.md` and validate the change.
+- [ ] 3.1 Add a unit test: agent files never appear within the budget → `launch` returns an error, the container and volumes are removed, and no registry entry is written. (helper and teardown covered; the full finish_setup error path is not unit-tested yet)
+- [x] 3.2 Add a unit test: agent files appear on the Nth poll within the budget → `launch` returns `ready`.
+- [x] 3.3 Run the full unit suite and confirm it passes.
+- [x] 3.4 Add the delta requirement to `specs/crew-lifecycle/provisioning/spec.md` and validate the change.
 
 ## 4. Verify in CI
 
