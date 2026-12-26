@@ -44,7 +44,7 @@ def setUpModule():  # noqa: N802
         _mcp_call("nuke", crew_id=SHARED_CREW_ID, confirm=True)
     except Exception:
         pass
-    # Retry once — carrier can be briefly memory-constrained after a prior test
+    # Retry once — the remote host can be briefly memory-constrained after a prior test
     # crew teardown; a short pause + retry is sufficient.
     result: dict = {}
     for attempt in range(2):

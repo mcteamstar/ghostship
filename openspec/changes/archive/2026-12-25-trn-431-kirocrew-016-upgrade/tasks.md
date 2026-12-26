@@ -32,7 +32,7 @@
   > **amd64 verified 2026-12-25:** carrier (starport/vm23) deploy via
   > `adjutant/hyperv/deploy.sh starport` at submodule tip 36bed607 —
   > full image build completed on amd64, transport healthy at
-  > starport.penguin-piano.ts.net.
+  > <deploy-host>.your-tailnet.ts.net.
 
 ## 3. Verify DB migration seed
 

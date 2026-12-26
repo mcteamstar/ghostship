@@ -31,7 +31,7 @@ components:
     declarations: [{kind: npm, path: crews/spec-ops/toolchains/codex.sh, package: '@agentclientprotocol/codex-acp'}]
     source: {type: npm, package: '@agentclientprotocol/codex-acp'}
     version_policy: Exact npm pin; upgrade with its bundled Codex CLI.
-    compatibility: {status: unknown, evidence: 'Codex ACP 2.13.0 passed an authenticated Corsair task with five tool calls. Full model catalogue coverage remains unverified.'}
+    compatibility: {status: unknown, evidence: 'Codex ACP 2.13.0 passed an authenticated local dev-host task with five tool calls. Full model catalogue coverage remains unverified.'}
     review: {owner: Ghostship maintainers, last_reviewed: 2026-12-04, outcome: 2.13.0-local-smoke-passed, next_review: 2027-01-03, evidence: openspec/changes/archive/2026-12-04-trn-388-codex-scratch-sandbox/design.md}
   - id: codex-cli
     name: Codex CLI supplied by Codex ACP
@@ -39,7 +39,7 @@ components:
     declarations: [{kind: derived, path: crews/spec-ops/toolchains/codex.sh, parents: [codex-acp]}]
     source: {type: derived, parent: codex-acp}
     version_policy: Adapter-supplied; installed resolution unknown. Do not install a separate CLI version.
-    compatibility: {status: unknown, evidence: 'Bundled Codex CLI 0.172.0 passed the Corsair fresh-crew turn. Model discovery and full catalogue coverage still need verification.'}
+    compatibility: {status: unknown, evidence: 'Bundled Codex CLI 0.172.0 passed the local dev-host fresh-crew turn. Model discovery and full catalogue coverage still need verification.'}
     review: {owner: Ghostship maintainers, last_reviewed: 2026-12-04, outcome: fresh-crew-turn-passed-model-discovery-pending, next_review: 2027-01-03, evidence: openspec/changes/archive/2026-12-04-trn-388-codex-scratch-sandbox/design.md}
   - id: claude-agent-acp
     name: Claude ACP adapter

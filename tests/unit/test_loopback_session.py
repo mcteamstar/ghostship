@@ -86,7 +86,7 @@ def test_provision_on_available_family(provisioner, addresses, expected):
     assert helper.stat().st_mode & 0o777 == 0o755
 
 
-def test_carrier_mismatch_and_legacy_upgrade(provisioner):
+def test_remote_mismatch_and_legacy_upgrade(provisioner):
     listen, state, _ = provisioner
     listen("127.0.0.1", "::1")
     opener = build_opener(ProxyHandler({}), session.NoRedirect())

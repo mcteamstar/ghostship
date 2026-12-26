@@ -62,13 +62,13 @@ There are two separate constraints at play:
 Together: a Power covers `localhost` and `stdio`. Anything else needs HTTPS,
 and anything that needs auth headers needs manual config.
 
-**Named instance (e.g. `corsair`):**
+**Named instance (e.g. `local-dev`):**
 
-Maintain a separate `plugin.json` with `"name": "corsair"` and an `mcp.json`
+Maintain a separate `plugin.json` with `"name": "local-dev"` and an `mcp.json`
 pointing at the endpoint you want. Install from that directory:
 
 ```bash
-kiro-cli powers install /path/to/corsair-plugin
+kiro-cli powers install /path/to/local-dev-plugin
 ```
 
 **Uninstall:**
@@ -77,7 +77,7 @@ kiro-cli powers install /path/to/corsair-plugin
 kiro-cli powers uninstall ghostship
 ```
 
-**Remote / authenticated fleets (e.g. carrier with a Bearer token):**
+**Remote / authenticated fleets (e.g. a remote host with a Bearer token):**
 
 Powers can't inject auth headers, and Kiro requires HTTPS for any
 non-loopback connection. A real remote ghostship instance (always HTTPS,
@@ -87,7 +87,7 @@ then add the authenticated connection manually in `~/.kiro/settings/mcp.json`:
 ```json
 {
   "mcpServers": {
-    "carrier": {
+    "remote-host": {
       "url": "https://<deploy-host>/mcp",
       "headers": {
         "Authorization": "Bearer <your-token>"
