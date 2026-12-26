@@ -45,11 +45,15 @@ sandbox_report() {
 
 # ── Sandbox lifecycle ─────────────────────────────────────────────────────────
 
+# Every sandbox dir created in this process, so teardown can remove them all.
+SANDBOX_DIRS=()
+
 # Create a fresh sandbox and export the isolating environment. Idempotent per
 # call: each call makes a NEW tmpdir and registers a cleanup trap for it.
 # Exports: SANDBOX_DIR, SANDBOX_BIN, SANDBOX_HOME.
 sandbox_setup() {
   SANDBOX_DIR="$(mktemp -d "${TMPDIR:-/tmp}/trn212-sandbox.XXXXXX")"
+  SANDBOX_DIRS+=("$SANDBOX_DIR")
   SANDBOX_BIN="${SANDBOX_DIR}/bin"
   SANDBOX_HOME="${SANDBOX_DIR}/home"
   mkdir -p "$SANDBOX_BIN" "$SANDBOX_HOME"
@@ -57,14 +61,18 @@ sandbox_setup() {
 
   _sandbox_install_stubs
 
-  # Clean up this sandbox unconditionally on EXIT. Append to any existing trap
-  # so multiple sandboxes in one file are all removed.
+  # Clean up every sandbox created in this process on EXIT. The trap is
+  # (re)registered once; sandbox_teardown walks SANDBOX_DIRS so multiple
+  # sandboxes in one file are all removed.
   trap 'sandbox_teardown' EXIT
 }
 
 # Remove every sandbox created in this process.
 sandbox_teardown() {
-  [[ -n "${SANDBOX_DIR:-}" && -d "$SANDBOX_DIR" ]] && rm -rf "$SANDBOX_DIR"
+  local dir
+  for dir in "${SANDBOX_DIRS[@]:-}"; do
+    [[ -n "$dir" && -d "$dir" ]] && rm -rf "$dir"
+  done
   return 0
 }
 

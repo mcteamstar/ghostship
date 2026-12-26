@@ -43,15 +43,15 @@ Radar SHALL keep open crew details, loaded detail content, the filter text, the 
 
 ### Requirement: Fleet summary and capacity
 
-Radar SHALL label the running and stopped counts Active and Asleep and show available host memory when reported. If the fleet supplies a maximum active crew count, Radar SHALL include it as the denominator in the Active stat.
+Radar SHALL show the fleet's launch-capacity stats in the header: **Afloat** (active slot usage), **Free Memory**, and **Free Disk**. It SHALL NOT show a separate Asleep count in the header. If the fleet supplies a maximum active crew count, Radar SHALL include it as the denominator in the Afloat stat. Afloat counts both `running` and `launching` crews.
 
 #### Scenario: Summary shown
 - **WHEN** two crews are running and the fleet reports a maximum of three active crews
-- **THEN** the fleet summary shows Active 2 / 3 and a separate Asleep count
+- **THEN** the fleet summary shows Afloat 2 / 3, Free Memory, and Free Disk — with no Asleep stat
 
 #### Scenario: Capacity data absent
 - **WHEN** the maximum active crew count or free host memory is absent
-- **THEN** Radar shows the plain running count when no maximum is available and omits free memory when absent
+- **THEN** Radar shows the plain Afloat count when no maximum is available and omits Free Memory when absent
 
 ### Requirement: Crew filter is always available
 
@@ -286,7 +286,7 @@ Radar SHALL tell the operator whether a refresh did not complete because the ses
 
 ### Requirement: Fleet triage controls
 
-Radar SHALL provide search, All, Active, Asleep and Needs attention filters, and a consistent labeled sort menu across List and Cards at every supported width. Search and status filters SHALL combine.
+Radar SHALL provide search, All, Afloat, Asleep and Needs attention filters, and a consistent labeled sort menu across List and Cards at every supported width. Search and status filters SHALL combine. The Afloat filter SHALL match crews with status `running` or `launching`.
 
 #### Scenario: Triage a mixed fleet on a phone
 - **WHEN** the operator selects Needs attention, enters a crew ID or comp search and selects a Last Task sort direction at 360 CSS pixels
@@ -302,8 +302,8 @@ Radar SHALL provide search, All, Active, Asleep and Needs attention filters, and
 - **THEN** the sort menu shows the selected choice and both views apply it within each crew group
 
 #### Scenario: Status determines triage placement
-- **WHEN** the fleet includes running, confirmed stopped, and other crews
-- **THEN** Active matches running, Asleep matches confirmed stopped, and other included states appear under Other
+- **WHEN** the fleet includes running, launching, confirmed stopped, and other crews
+- **THEN** Afloat matches running and launching, Asleep matches confirmed stopped, and other included states appear under Other
 
 #### Scenario: Attention follows health and Captain state
 - **WHEN** a crew has an unhealthy running gateway or a stale enabled Captain under the existing rule
@@ -548,7 +548,7 @@ When a remembered API key exists for the current origin, Radar SHALL show an acc
 
 ### Requirement: Radar shows Podman free disk in the fleet summary
 
-Radar SHALL display Free disk alongside available memory in the fleet summary, using the fleet payload's Podman storage reading. It SHALL format byte values in readable units and display Unavailable when the field is null or absent.
+Radar SHALL display **Free Disk** alongside available memory in the fleet summary, using the fleet payload's Podman storage reading. It SHALL format byte values in readable units and display Unavailable when the field is null or absent.
 
 #### Scenario: Disk is nearly full
 - **WHEN** fleet status reports less than one GiB of available storage, including a measured zero
@@ -556,7 +556,7 @@ Radar SHALL display Free disk alongside available memory in the fleet summary, u
 
 #### Scenario: Older transport or missing measurement
 - **WHEN** the fleet response omits the disk field or supplies null
-- **THEN** Radar shows Free disk as Unavailable and the rest of the fleet remains usable
+- **THEN** Radar shows Free Disk as Unavailable and the rest of the fleet remains usable
 
 ### Requirement: Radar opens verified Bot threads
 

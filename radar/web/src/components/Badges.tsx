@@ -5,7 +5,7 @@ import { captainIsStale } from "../fleet/crewState";
 export function StatusBadge({ status }: { status: string }) {
   const tone =
     status === "running" ? "badge-running" : status === "stopped" ? "badge-stopped" : "badge-unknown";
-  const label = status === "running" ? "Active" : status === "stopped" ? "Asleep" : status || "Unknown";
+  const label = status === "running" ? "Afloat" : status === "stopped" ? "Asleep" : status || "Unknown";
   return <span className={`badge ${tone}`}>{label}</span>;
 }
 

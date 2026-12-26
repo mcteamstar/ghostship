@@ -84,7 +84,7 @@ GHOSTSHIP_E2E_URL=http://localhost:64057 bash scripts/run.sh --e2e
 Keyed transport (enables the auth-gated tests):
 
 ```bash
-GHOSTSHIP_E2E_URL=http://your-carrier-host \
+GHOSTSHIP_E2E_URL=http://your-ghostship-host \
 GHOSTSHIP_E2E_API_KEY="$YOUR_KEY" \
   bash scripts/run.sh --e2e
 ```
@@ -92,7 +92,7 @@ GHOSTSHIP_E2E_API_KEY="$YOUR_KEY" \
 Specific backend and profile (every launched crew uses them):
 
 ```bash
-GHOSTSHIP_E2E_URL=http://your-carrier-host \
+GHOSTSHIP_E2E_URL=http://your-ghostship-host \
 GHOSTSHIP_E2E_BACKEND=codex:supply \
   bash scripts/run.sh --e2e
 ```

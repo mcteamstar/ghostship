@@ -35,7 +35,7 @@ describe("narrow layout (6.4)", () => {
     const row = container.querySelector('tr[data-crew-id="alpha"]') as HTMLElement;
     expect(row.querySelector(".crew-id")).toHaveTextContent("alpha");
     expect(row.querySelector(".expand-btn")).toBeInTheDocument();
-    expect(row.closest("tbody")).toHaveAccessibleName("Active 1");
+    expect(row.closest("tbody")).toHaveAccessibleName("Afloat 1");
     expect(row.querySelector(".badge")).toBeNull();
   });
 

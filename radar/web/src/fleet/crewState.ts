@@ -3,6 +3,14 @@
 import { parseIntervalMs, parseTimestamp } from "../format";
 import type { CaptainState, Crew } from "../api/types";
 
+/**
+ * A crew is active when it is running or in the process of launching.
+ * "launching" is a transient state before the container is fully up.
+ */
+export function isActiveCrew(crew: Crew): boolean {
+  return crew.status === "running" || crew.status === "launching";
+}
+
 /** Comp shown for a crew. A crew with no comp is treated as spec-ops. */
 export function crewComp(crew: Crew): string {
   return crew.comp || crew.composition || "spec-ops";

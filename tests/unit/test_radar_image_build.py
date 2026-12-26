@@ -121,7 +121,7 @@ class TestRadarBundleBuildCommand:
         fake = podman_for(FakePodman())
         _build(install_main)
         radar_builds = [c for c in fake.calls if "localhost/ga-radar:latest" in c]
-        assert radar_builds == [f"build -t localhost/ga-radar:latest {REPO_ROOT / 'radar'}"]
+        assert radar_builds == [f"build -t localhost/ga-radar:latest --label org.ghostship.image=true {REPO_ROOT / 'radar'}"]
 
     def test_successful_build_reports_the_image(self, install_main, podman_for, capsys) -> None:
         podman_for(FakePodman())
@@ -165,7 +165,7 @@ class TestRadarBundleBuildFailure:
         with pytest.raises(SystemExit):
             _build(install_main)
         touching_radar = [c for c in fake.calls if "ga-radar" in c]
-        assert touching_radar == [f"build -t localhost/ga-radar:latest {REPO_ROOT / 'radar'}"]
+        assert touching_radar == [f"build -t localhost/ga-radar:latest --label org.ghostship.image=true {REPO_ROOT / 'radar'}"]
         assert not [c for c in fake.calls if c.split()[0] in {"rmi", "rm", "tag"}]
 
     def test_failure_before_any_step_is_still_reported(self, install_main, podman_for, capsys) -> None:

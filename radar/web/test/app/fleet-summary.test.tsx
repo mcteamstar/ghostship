@@ -22,7 +22,7 @@ function summaryValue(label: string): string | null {
 }
 
 describe("fleet summary (6.2)", () => {
-  it("combines the running count and maximum, with separate stopped count and free memory", async () => {
+  it("combines the running count and maximum, with free memory — no separate asleep count", async () => {
     await renderFleet(
       fleet(
         [crew({ crew_id: "a" }), crew({ crew_id: "b" }), crew({ crew_id: "c", status: "stopped" })],
@@ -30,23 +30,23 @@ describe("fleet summary (6.2)", () => {
       ),
     );
     expect(summaryValue("Running")).toBeNull();
-    expect(summaryValue("Asleep")).toBe("1");
+    expect(summaryValue("Asleep")).toBeNull();
     expect(summaryValue("Capacity")).toBeNull();
-    expect(summaryValue("Active")).toBe("2 / 3");
-    expect(summaryValue("Free memory")).toBe("4.1 GB");
+    expect(summaryValue("Afloat")).toBe("2 / 3");
+    expect(summaryValue("Free Memory")).toBe("4.1 GB");
   });
 
   it("omits capacity when the fleet does not report the maximum, with no placeholder number", async () => {
     await renderFleet(fleet([crew()], { active_crews: null, max_active_crews: null }));
     expect(summaryValue("Capacity")).toBeNull();
     expect(screen.queryByText("Capacity")).toBeNull();
-    expect(summaryValue("Active")).toBe("1");
+    expect(summaryValue("Afloat")).toBe("1");
   });
 
   it("omits free memory when the fleet does not report it", async () => {
     await renderFleet(fleet([crew()], { host_memory_available_gb: null }));
-    expect(summaryValue("Free memory")).toBeNull();
-    expect(screen.queryByText("Free memory")).toBeNull();
+    expect(summaryValue("Free Memory")).toBeNull();
+    expect(screen.queryByText("Free Memory")).toBeNull();
   });
   it.each([
     [2 * 1024 ** 3, "2.0 GiB"],
@@ -57,7 +57,7 @@ describe("fleet summary (6.2)", () => {
     [undefined, "Unavailable"],
   ])("shows free Podman disk %s as %s", async (bytes, expected) => {
     await renderFleet(fleet([crew()], { podman_disk_available_bytes: bytes }));
-    expect(summaryValue("Free disk")).toBe(expected);
+    expect(summaryValue("Free Disk")).toBe(expected);
   });
 
 });

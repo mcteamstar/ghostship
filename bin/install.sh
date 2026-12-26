@@ -7,7 +7,13 @@
 #                [--model <model>] [--api-key <key>] \
 #                [--api-key-stdin] \
 #                [--caddy-domain <domain>] [--caddy-tls-mode <mode>] \
-#                [--client-only] [--url <url>] [--wizard]
+#                [--client-only] [--url <url>] [--wizard] \
+#                [--prune]
+#
+# --prune: after a successful build, remove dangling image layers that
+#          ghostship created in previous runs. Only images carrying the
+#          org.ghostship.image=true label are affected; nothing else on the
+#          Podman instance is touched.
 #
 # Secrets: prefer --api-key-stdin (piped) or the wizard's hidden entry over
 # --api-key <key> (visible in the process list). See docs/auth.md.

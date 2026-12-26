@@ -228,6 +228,26 @@ class _InsufficientMemory(RuntimeError):
     """Admission refused for lack of memory headroom (retryable)."""
 
 
+def _wait_agent_files(
+    podman, container: str, agents_dir: str, scripts_dir: str, timeout: float,
+) -> bool:
+    """Poll until the gateway has seeded its built-in agent files, or timeout.
+
+    Runs ``check_gateway_ready.py`` in the crew container. Returns True as soon
+    as it reports ``ready``, and False if the budget runs out first.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        check = podman.container_exec(container, [
+            "python3", f"{scripts_dir}/check_gateway_ready.py", agents_dir,
+        ])
+        if "ready" in check:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.5)
+
+
 class CrewLauncher:
     """Owns the per-crew concurrency state and crew launch logic.
 
@@ -913,6 +933,7 @@ class CrewLauncher:
                 SCRIPTS_DIR,
                 _wait_gateway,
                 _inject_auth,
+                _cleanup_crew,
                 _inject_claude_auth,
                 _inject_codex_auth,
                 _patch_crew_config,
@@ -936,6 +957,7 @@ class CrewLauncher:
                 SCRIPTS_DIR,
                 _wait_gateway,
                 _inject_auth,
+                _cleanup_crew,
                 _inject_claude_auth,
                 _inject_codex_auth,
                 _patch_crew_config,
@@ -1038,13 +1060,11 @@ class CrewLauncher:
                 container, e,
             )
 
-        for _ in range(20):
-            check = podman.container_exec(container, [
-                "python3", f"{SCRIPTS_DIR}/check_gateway_ready.py", KIRO_AGENTS_DIR,
-            ])
-            if "ready" in check:
-                break
-            time.sleep(0.5)
+        if not _wait_agent_files(
+            podman, container, KIRO_AGENTS_DIR, SCRIPTS_DIR, timeout=60,
+        ):
+            _cleanup_crew(podman, container, volume, home_volume)
+            return {"error": f"Built-in agents did not appear for crew {crew_id}"}
 
         _patch_models(podman, container, backend=backend)
 

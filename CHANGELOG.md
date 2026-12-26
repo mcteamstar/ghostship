@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.16.0
+
+- (in development)
+
 ## v0.15.1
 
 - Upgrade new-crew base image to KiroCrew 0.15.0 stable at multi-arch index digest
@@ -82,10 +86,10 @@
   The 0.14.1 hot patch improves startup
   readiness and MCP broker restart/session recovery. Headless mode is not
   adopted because its loopback-only listener cannot serve Transport's
-  cross-container gateway path. Corsair validation passed for startup,
+  cross-container gateway path. Local dev validation passed for startup,
   authentication, dispatch/pickup, stop/wake/resume, persistent data, per-crew
   isolation, direct Playwright, and rollback compatibility with a disposable
-  home. Carrier was not changed.
+  home. The remote host was not changed.
 - Advance the new-crew base image to KiroCrew 0.14.2, revision `1fc2f30`, at
   multi-arch index digest
   `sha256:7ba965385c0d7b060b3d9342ca3265911a9f9f9a24d5e71361122bfeb7ccdc6a`
@@ -103,7 +107,7 @@
   full access with its process sandbox disabled, so rootless Podman is the
   execution boundary. The narrow TRN-396 patch bypasses KiroCrew's Codex
   startup floor in this explicit mode; per-command policy gates do not
-  constrain Codex, and credentials in the crew home are accessible. Corsair's
+  constrain Codex, and credentials in the crew home are accessible. The local dev host's
   stored Codex credential is expired, so fresh shell and workspace-write smoke
   checks remain open pending reauthentication.
 - Treat a KiroCrew prerequisite probe blocked by an unavailable sandbox as

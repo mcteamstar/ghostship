@@ -13,17 +13,17 @@ import { StatusBar } from "./components/StatusBar";
 import { Timestamp } from "./components/Timestamp";
 import { CrewInspector, type DetailView } from "./components/CrewInspector";
 import { Dashboard } from "./components/DashboardLink";
-import { captainIsStale, crewComp, matchesFilter, showsGatewayWarning } from "./fleet/crewState";
+import { captainIsStale, crewComp, isActiveCrew, matchesFilter, showsGatewayWarning } from "./fleet/crewState";
 import { orderFleet, type SortDir } from "./fleet/order";
 import { useFleet, type FleetFetcher } from "./fleet/useFleet";
 import { useMailActivity } from "./fleet/useMailActivity";
 
-const filters = ["All", "Active", "Asleep", "Needs attention"] as const;
+const filters = ["All", "Afloat", "Asleep", "Needs attention"] as const;
 type Filter = typeof filters[number];
 
 function matchesStatus(crew: Crew, filter: Filter) {
   if (filter === "All") return true;
-  if (filter === "Active") return crew.status === "running";
+  if (filter === "Afloat") return isActiveCrew(crew);
   if (filter === "Asleep") return crew.status === "stopped";
   return (crew.status === "running" && showsGatewayWarning(crew)) || captainIsStale(crew.captain, Date.now());
 }
@@ -76,7 +76,7 @@ export function App({ fetcher = fetchFleet, navigate = browserNavigate }: {
 
   useEffect(() => {
     if (!fleet.data) return;
-    document.title = `Fleet Radar (${fleet.data.crews.filter(c => c.status === "running").length} active)`;
+    document.title = `Fleet Radar (${fleet.data.crews.filter(isActiveCrew).length} active)`;
     if (selected && !fleet.data.crews.some(c => c.crew_id === selected)) {
       history.replaceState(null, "", location.pathname + location.search);
       setNotice("The selected crew is no longer in the fleet.");
@@ -112,7 +112,7 @@ export function App({ fetcher = fetchFleet, navigate = browserNavigate }: {
   const crewCount = `${crews.length} ${crews.length === 1 ? "crew" : "crews"}`;
   const active = crews.find(crew => crew.crew_id === selected);
   const fleetGroups = [
-    { label: "Active", crews: groups.running, showStatus: false },
+    { label: "Afloat", crews: groups.running, showStatus: false },
     { label: "Asleep", crews: groups.inactive.filter(crew => crew.status === "stopped"), showStatus: false },
     { label: "Other", crews: groups.inactive.filter(crew => crew.status !== "stopped"), showStatus: true },
   ].filter(group => group.crews.length > 0);

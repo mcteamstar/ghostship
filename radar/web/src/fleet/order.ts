@@ -3,6 +3,7 @@
 // no valid date always sorts after the crews that have one.
 import { parseTimestamp } from "../format";
 import type { Crew } from "../api/types";
+import { isActiveCrew } from "./crewState";
 
 /** null: default ordering. "desc": most recent task first. "asc": least recent first. */
 export type SortDir = null | "desc" | "asc";
@@ -33,10 +34,10 @@ interface OrderedFleet {
   inactive: Crew[];
 }
 
-/** Splits the fleet into running and inactive crews, each in the chosen order. */
+/** Splits the fleet into active and inactive crews, each in the chosen order. */
 export function orderFleet(crews: readonly Crew[], sort: SortDir): OrderedFleet {
   const compare: Compare = sort === null ? byCreatedNewestFirst : byLastTask(sort);
-  const running = crews.filter((crew) => crew.status === "running").sort(compare);
-  const inactive = crews.filter((crew) => crew.status !== "running").sort(compare);
+  const running = crews.filter(isActiveCrew).sort(compare);
+  const inactive = crews.filter((crew) => !isActiveCrew(crew)).sort(compare);
   return { running, inactive };
 }

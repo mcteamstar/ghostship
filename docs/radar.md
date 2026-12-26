@@ -17,7 +17,7 @@ Use **Logout** in the top-right of Radar to forget the saved key and revoke the 
 
 ## Fleet and crew views
 
-The sidebar opens Fleet. The Ghost Academy header shows running and stopped totals, the maximum capacity when available, free memory when reported, and the last successful refresh. The `Active` count remains visible without a capacity limit; `Free memory` is omitted if the fleet does not report it. Radar follows the system colour preference.
+The sidebar opens Fleet. The Ghost Academy header shows running and stopped totals, the maximum capacity when available, free memory when reported, and the last successful refresh. The `Active` count remains visible without a capacity limit; `Free Memory` is omitted if the fleet does not report it. Radar follows the system colour preference.
 
 Search stays visible whenever the fleet is shown. With zero matches Radar shows `No crews match filter.` and offers to clear filters. Below 640 px, List uses stacked rows.
 

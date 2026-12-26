@@ -8,11 +8,11 @@ Defines crew image construction, versioning and installation.
 
 ### Requirement: Base-image pin tracks the target KiroCrew gateway version
 
-The admission build and shipped configuration SHALL default to the verified KiroCrew `0.14.2` multi-architecture digest. Before release, maintainers SHALL inspect the stable image, verify its bundled Kiro CLI and seed schema, review changed runtime defaults, verify Codex sandbox compatibility on supported rootless Podman hosts with SELinux enforcing, and smoke test fresh crews. The `KC_BASE_IMAGE` comment SHALL record the gateway version, CLI version, digest, and verification date.
+The admission build and shipped configuration SHALL default to the verified KiroCrew `0.16.1` multi-architecture digest. Before release, maintainers SHALL inspect the stable image, verify its bundled Kiro CLI and seed schema, review changed runtime defaults, verify Codex sandbox compatibility on supported rootless Podman hosts with SELinux enforcing, and smoke test fresh crews. The `KC_BASE_IMAGE` comment SHALL record the gateway version, CLI version, digest, and verification date.
 
 #### Scenario: operator builds with the default base image
 - **WHEN** an operator builds the crew image without overriding the base-image selection
-- **THEN** the admission image builds from the pinned KiroCrew gateway version
+- **THEN** the resulting image is based on KiroCrew v0.16.1
 - **AND** the resulting crew runs that gateway version.
 
 #### Scenario: build definition and configuration default stay in sync
@@ -31,8 +31,8 @@ The admission build and shipped configuration SHALL default to the verified Kiro
 - **AND** a build without an override continues to use the pinned default.
 
 #### Scenario: release uses the verified stable pin
-- **WHEN** a Ghostship release targeting KiroCrew 0.14.2 is prepared
-- **THEN** the `KC_BASE_IMAGE` default names the verified stable `0.14.2` index digest
+- **WHEN** a Ghostship release targeting KiroCrew 0.16.1 is prepared
+- **THEN** the `KC_BASE_IMAGE` default names the verified stable `0.16.1` index digest
 - **AND** image inspection, seed verification, Codex sandbox verification, and fresh-crew smoke checks have passed against that image.
 
 #### Scenario: multi-architecture candidate is verified
@@ -287,8 +287,8 @@ The Codex-enabled crew image SHALL support KiroCrew's required scratch and signi
 
 ### Requirement: Sandbox compatibility patch drift blocks the image build
 
-While the image carries a local patch for the required sandbox seals, the image build SHALL fail with a reviewable error if an expected upstream block is absent or ambiguous. A base image replacing the patch SHALL pass verification for equivalent sealing behavior.
+While the image carries a local patch for the required sandbox seals, the image build SHALL fail with a reviewable error if an expected upstream block is absent or ambiguous. A base image replacing the patch SHALL pass verification for equivalent sealing behavior. The signing-key seal anchor SHALL be updated to match each base image upgrade.
 
 #### Scenario: An upstream image changes either patched seal
 - **WHEN** a candidate base image omits or duplicates an upstream block that the compatibility patch expects
-- **THEN** the crew image build fails and identifies the affected seal for review
+- **THEN** the build fails with a clear error identifying which anchor is missing or ambiguous

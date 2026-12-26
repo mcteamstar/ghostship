@@ -13,7 +13,7 @@ import time
 COMMAND = [
     "npx",
     "--yes",
-    "@playwright/mcp@latest",
+    "@playwright/mcp@0.0.88",
     "--browser",
     "chromium",
     "--headless",

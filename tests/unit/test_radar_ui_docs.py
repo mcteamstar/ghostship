@@ -38,7 +38,7 @@ DOCUMENTED_WORDING = (
     "Active tasks unavailable.",
     "Mailbox history unavailable.",
     "Session expired, sign in again",
-    "Free memory",
+    "Free Memory",
     "Active",
 )
 
@@ -56,7 +56,7 @@ UI_WORDING = (
     "Active tasks unavailable.",
     "Mailbox history unavailable.",
     "Session expired, sign in again",
-    "Free memory",
+    "Free Memory",
     "Active",
 )
 
