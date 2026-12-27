@@ -1,0 +1,89 @@
+# Tasks
+
+## 0. Verify assumptions before implementation
+
+Run these on crews built from the pinned 0.17.0 image (carrier, or a local
+rootless host). Record each result in design.md under "Assumptions to verify".
+Section 1 (pin bump) may proceed in parallel. Sections 2-8 wait for 0.1-0.5.
+
+- [ ] 0.1 (A1) Shared-vault refresh: start two crews from the pinned image,
+  inject the same KAS vault bundle into both, sign in once, let the access
+  token expire, and run one turn on each. Record whether the refresh token
+  rotates and whether the other copy still works. Verification: observed
+  behavior written into design.md. If the copies invalidate each other,
+  write the single-refresher model into design.md D7 before any section 5 code.
+- [ ] 0.2 (A2) First-run seed: on a fresh 0.17.0 crew, confirm the gateway
+  creates its own data home with no kiro-cli DB, and that the KAS vault
+  appears only after sign-in. Verification: directory listing before and
+  after sign-in recorded.
+- [ ] 0.3 (A3) Readiness predicate: read the 0.17.0 source for
+  `GET /api/kas-login` (`usable`) and for the engine's spawn-time owner
+  decision, and confirm they are the same predicate. Verification: both
+  code locations cited in design.md.
+- [ ] 0.4 (A4) Identity fingerprint: replace the vault bundle under a running
+  kiro crew and confirm the next turn uses the new identity with no restart.
+  Verification: observed turn result recorded.
+- [ ] 0.5 (A5) Login container: start a `ga-login` container from the pinned
+  image with its default command, and confirm `POST /api/kas-login/device`
+  answers under a minted owner cookie. Verification: response shape recorded.
+
+## 1. Base-image pin bump to KiroCrew 0.17.0
+
+- [ ] 1.1 Re-verify the candidate digest live before touching anything: fetch the GHCR manifest for `ghcr.io/kirodotdev/kirocrew@sha256:178cf66651c14f1381f37137d2c3cb544fabbb9ba4ba4d7cefe135458481b0f4` (anonymous token), confirm multi-arch index, and confirm amd64/arm64 config labels `org.opencontainers.image.version=0.17.0`, `revision=2cb0d6c6…`; record the per-arch digests. Verification: fetched manifest + labels match the values in `TRN-440-research-notes.md` §0.
+- [ ] 1.2 Update `KC_BASE_IMAGE` default in `crews/_base/admission/Containerfile:67` to the new digest and rewrite the stale comment block (drop the kiro-cli 2.37.1 / DB-seed notes; record gateway version 0.17.0, digest, per-arch digests, KAS pin `0.66.179-node22.23.4` + manifest sha256 `be7c4397…af702`, verification date). Verification: grep shows the new digest as the ARG default; comment records version+digest+date per the crew-images spec.
+- [ ] 1.3 Update `kc_base_image` default in `transport/config.py:362` (and its dated comment at :358-361) to the same digest; leave the `KC_BASE_IMAGE` env override at :587 unchanged. Verification: unit test or REPL shows `TransportConfig.kc_base_image` equals the new digest and `KC_BASE_IMAGE` env still overrides.
+- [ ] 1.4 Update `config/ghostship.yaml.example:294` (`kc_base_image:`) to the same digest. Verification: grep shows all five pin sites carry the identical digest string.
+- [ ] 1.5 Update `dependencies.yaml` kirocrew component: version/notes to 0.17.0 with the new index + per-arch digests, replace the dead "Both architecture images label the bundled Kiro CLI as 2.37.1" verification text with the version/revision-label + KAS-pin verification narrative, note the ~+370 MB KAS-bundle pull cost, and mark the review outcome/date for this upgrade. Verification: the repo dependency check (manual, read-only per `installation/dependencies` spec) reports the kirocrew entry current with the new evidence and no stale-label wording.
+- [ ] 1.6 Confirm `bin/lib/install_main.py:415,755-756` build-arg passthrough needs no value change (it forwards `KC_BASE_IMAGE`); verify by tracing the default it resolves when the env var is unset. Verification: a dry-run or unit check shows the install build resolves the new pinned digest.
+- [ ] 1.7 Update the pin assertion in `tests/unit/test_config.py:185` to the 0.17.0 digest. Verification: `pytest tests/unit/test_config.py` passes.
+- [ ] 1.8 Update the digest text in `docs/architecture.md:15` (crew image description, KiroCrew 0.17.0) and the `KC_BASE_IMAGE` row in `docs/configuration.md:60`. Verification: grep shows no `a7c5bc84…` digest in `docs/` or `tests/`.
+
+## 2. Retire the dead subagent_max_turns write
+
+- [ ] 2.1 Remove `"subagent_max_turns": GA_SUBAGENT_MAX_TURNS` from `agent_overrides` in `transport/lifecycle.py` (and the `_SUBAGENT_MAX_TURNS = 200` constant at :261 plus the comment at :1291). Verification: generated crew configs on a test launch contain no `subagent_max_turns` key.
+- [ ] 2.2 Remove the mirrored constant/write in `transport/server.py:434`. Verification: grep shows no remaining `subagent_max_turns` write in `transport/`.
+- [ ] 2.3 Keep `GA_SUBAGENT_MAX_TURNS` accepted but ignored. It writes nothing and logs one startup warning that the setting is retired (`transport/config.py`, `bin/lib/yaml_config.py`). Verification: starting the transport with `GA_SUBAGENT_MAX_TURNS=300` produces no `subagent_max_turns` in generated configs and logs exactly one warning.
+- [ ] 2.4 Update unit tests that assert the 200-turn write (search `tests/` for `subagent_max_turns`) to assert absence instead. Verification: `pytest tests/ -k "config or lifecycle or server"` passes.
+- [ ] 2.5 Update `docs/configuration.md`: drop the `GA_SUBAGENT_MAX_TURNS`/1000-ceiling documentation, state `agent.subagent_max_turns` is retired in KiroCrew 0.17.0, and document the effective bounds (spawn `max_turns`, `agent.subagent_max_credits` default 5000 with 0=off — stated as fact, no Ghostship override or policy task per the TRN-440 steering — and `subagent_timeout_secs`). Verification: docs match the delta scenarios in `specs/crew-lifecycle/configuration/spec.md`.
+
+## 3. KAS-aware dispatch readiness guard
+
+- [ ] 3.1 Rework `transport/kiro_signin.py:evaluate()` per design D3: stop consulting `GET /api/kiro-prerequisite`'s `authenticated` field; for sign-in methods (`builder-id`, `identity-center`) poll the crew gateway's `GET /api/kas-login` (owner cookie via the existing mint path) — `usable: true` → ok; `authenticated: false` → confirmed sign-out; unreachable/401/5xx → inconclusive (`ok: None`). For `api-key` method, ok when the credential is stored, with no gateway call. Keep `RECHECK_SECS`, the registry `kiro_signin` recording, and the `_AUTH_FAILURE_MARKERS` fail-closed path in `explain_failure` unchanged; update the module docstring and the "kiro-cli in the crew is not signed in" wording. Verification: `pytest tests/unit/test_kiro_signin.py` passes with cases: (a) `usable: true` → ok; (b) vault empty → blocked with login guidance; (c) gateway unreachable → inconclusive, dispatch allowed; (d) api-key method → ok without a gateway call; (e) expired-but-refreshable (`usable: true`) → ok; (f) dispatch error matching an auth marker → blocked.
+- [ ] 3.2 Replace the Identity-Center profile check in `evaluate()` (`_auth_payload_has_profile` over SQLite rows) with the equivalent check on the KAS vault credential bundle: the payload parses and, for `identity-center`, carries a profile identity. Verification: unit test covers a vault-bundle payload with and without profile identity; no test references the kiro-cli SQLite payload format.
+
+## 4. Kiro login flow: KAS device-code sign-in (replaces the kiro-cli device flow)
+
+- [ ] 4.1 Rewrite `KiroLoginFlow` in `transport/login.py` per design D6: `initiate` starts the pinned-image `ga-login-<token>` container (gateway runs by default), waits for gateway readiness, mints the owner cookie (reuse `_mint_cookie`), and calls `POST /api/kas-login/device` with `{"provider": "builder_id"}` or `{"provider": "idc", "start_url", "region"}` (values from the request or `KIRO_IDENTITY_PROVIDER`/`KIRO_REGION`; missing IdC inputs → 400 before any container starts). Map `verification_uri_complete`/`user_code` onto the existing `login_url`/`code` response fields and keep `login_id` in `_login_pending`. Bound every call with a timeout; on failure nuke the container and clear pending. Remove the PTY/kiro-cli command construction, prompt patterns, and URL/code scraping for kiro. Verification: unit tests with a stubbed gateway API cover builder-id start, idc start (request + configured values), missing-input 400, unreachable auth service cleanup; grep shows no `kiro-cli login` remains in `transport/login.py`.
+- [ ] 4.2 Implement the poll path (`GET /login/kiro` → `POST /api/kas-login/poll {login_id}`): `pending` → keep pending; `choose_profile` → re-poll with the first offered `profile_arn` (parity with today's accept-the-default behavior); `authorized` → extract the vault bundle from the container's data home `kas/` (extraction keeps credential bytes out of argv, per the secret-delivery delta), store it as the flow profile's credential with method tag and IdC provider metadata (start URL, region, and the reported profile region/account); `expired`/`error` → nuke container, clear pending, report. Verification: unit tests cover each poll state, the profile pick, extraction failure cleanup, and stored-credential shape (0600, tagged, metadata recorded).
+- [ ] 4.3 Wire logout/cancel and lifecycle mechanics onto the new flow: `POST /logout/kiro` cancels via `POST /api/kas-login/cancel` then removes the container; the 900 s abandoned-flow sweep, the 409 concurrency guard, the atomic pending lock, and the own-container-name clear guard are unchanged. Verification: existing flow-lifecycle unit tests pass against the rewritten flow; logout-during-startup and logout-while-waiting-for-URL scenarios still hold.
+- [ ] 4.4 Keep the external route contract: `POST /login/kiro/{builder-id,identity-center,api-key}`, `GET /login/kiro`, `GET /login/kiro/profiles`, `POST /logout/kiro`, and the launch `not_authenticated` + `login_url`/`code` path keep their names, shapes, and status codes; update user-facing messages in `transport/lifecycle.py`/`transport/server.py` from kiro-cli/device-flow-of-the-CLI wording to KiroCrew (KAS) sign-in wording. Verification: endpoint tests pass unchanged in shape; grep of user-facing strings shows no unqualified "kiro-cli" sign-in claims.
+
+## 5. KAS credential storage and injection
+
+- [ ] 5.1 Store the kiro sign-in credential as the KAS vault credential bundle (base64 payload) in the existing credential store under the flow's profile; remove the `ga-kiro-auth` file read/write paths (`transport/lifecycle.py`) and treat any pre-upgrade `ga-kiro-auth` data as dead (ignored; operators re-sign in once — documented in the completion report and `docs/configuration.md`). Verification: unit tests cover store/replace of a vault-bundle payload per profile at 0600; no code path reads `ga-kiro-auth` after the change.
+- [ ] 5.2 Replace `transport/container_scripts/inject_auth.py` and `read_auth.py` with the KAS vault injection/extraction scripts: stdin-delivered base64 bundle, no credential bytes in argv, install into the crew's KiroCrew data home `kas/`, non-secret summary line on success. Wire launch-time injection and login-completion propagation (backend + `acp_profile` filter unchanged, no crew restart — the gateway retires stale agents on the next turn via its identity fingerprint). Verification: unit tests for the scripts and the wiring; a test launch shows the vault present in the crew data home and the gateway accepting the sign-in.
+- [ ] 5.3 Keep the api-key path and add the precedence guard: `KIRO_API_KEY` injection at container creation is unchanged (`transport/tools.py`), and kiro crews whose resolved credential method is `api-key` get `agent.kas_api_key_first: true` in their generated config so the injected key wins over any stale stored sign-in in the crew home. Verification: config-generation test shows the key set for api-key-method kiro crews and absent for sign-in-method crews; smoke confirms an api-key crew authenticates even with a populated crew-home vault.
+
+- [ ] 5.4 Gate: no 5.2 code merges until task 0.1 is recorded. If 0.1 shows that refresh rotation invalidates other copies, the single-refresher model is written into design.md D7 first, and 5.2 implements that model. Verification: design.md D7 names the chosen model with the 0.1 evidence.
+
+## 6. Retire the kiro-cli DB seed
+
+- [ ] 6.1 Delete `crews/_base/graduation/seed_kiro_db.py`, its COPY/RUN step in `crews/_base/graduation/Containerfile`, the matching "MUST" note and stale kiro-cli comment block in `crews/_base/admission/Containerfile` (:26-65 area), `tests/unit/test_seed_kiro_db.py`, and the `RELEASING.md:90` release-checklist row (rewrite it as the KAS login smoke step, with the rollback note from design.md). Verification: image builds clean; grep across `crews/`, `tests/`, and `RELEASING.md` shows no seed references; the `installation/crew-images` REMOVED delta applies. `crews/_base/graduation/seed_kiro_db.py`, its COPY/RUN step in `crews/_base/graduation/Containerfile`, the matching "MUST" note and stale kiro-cli comment block in `crews/_base/admission/Containerfile` (:26-65 area), `tests/unit/test_seed_kiro_db.py`, and the `RELEASING.md:90` release-checklist row (rewrite it as the KAS login smoke step, with the rollback note from design.md). Verification: image builds clean; grep across `crews/`, `tests/`, and `RELEASING.md` shows no seed references; the `installation/crew-images` REMOVED delta applies.
+- [ ] 6.2 Keep `bin/uninstall.sh` `ga-kiro-auth` handling unchanged: the legacy file stays, and `--purge-auth` still removes it. Update only the help and summary text to call the file legacy and ignored on KiroCrew 0.17.0. Verification: `pytest tests/unit/test_uninstall.py` passes with no behavior change.
+
+## 7. Documentation sweep
+
+- [ ] 7.1 Update `docs/architecture.md` for the KAS-only engine (no kiro-cli in the base image), the KAS-pin provenance, the KAS sign-in/login-container flow, vault-bundle credential storage/injection, and the dispatch readiness signal. Update `docs/configuration.md` for the login/credential changes and the one-time re-sign-in migration after the upgrade. Verification: docs describe 0.17.0 behavior; no "bundled kiro-cli" or kiro-cli DB claims remain in `docs/`.
+- [ ] 7.2 Correct remaining user-facing kiro-cli claims outside login: orientation text at `transport/captain.py:59` and any login-command strings surfaced to operators, per design D6's wording rules. Verification: grep of user-facing strings shows no unqualified kiro-cli crew-sign-in claims.
+
+## 8. Build + smoke verification (closes TRN-431 pending items)
+
+- [ ] 8.1 Run `tests/unit/test_sandbox_seal_patch.py` and re-run `crews/spec-ops/patch_sandbox_seal.py` against the v0.17.0 `mask_stages.py` to confirm both anchors still match exactly once (research already verified; this is the regression gate). Verification: patch applies, output compiles, unit test green.
+- [ ] 8.2 Rootless-Podman build of the spec-ops image on a SELinux-enforcing host with the new pin (TRN-431 pending item). Verification: image builds; seal patch step passes; no anchor-drift build failure.
+- [ ] 8.3 Per-backend smoke on the built image, one fresh crew per backend: (a) kiro sign-in crew — complete a KAS device sign-in through the transport login routes (builder-id and, where IdC is configured, identity-center), dispatch a task, confirm the KAS engine runs it; (b) kiro api-key crew — dispatch with `KIRO_API_KEY` + `agent.kas_api_key_first`, including against a crew home holding a stale vault; (c) claude crew — user-level settings; confirm whether any workspace-repo `.claude` settings are depended on; (d) codex crew — under the new `mode=read-only` handling (crew-images Codex scenarios). Also observe the readiness guard end to end (signed-in crew dispatches; signed-out crew is blocked with login guidance; unreachable gateway stays inconclusive) and one multi-crew kiro run past the token-refresh margin. Verification: each dispatch completes a turn; guard outcomes recorded; results noted in `dependencies.yaml` review evidence or the change notes.
+- [ ] 8.4 Record the final review outcome (dated, per the maintainer review cadence spec) and close the TRN-431 pending items (runtime seed/schema confirmation is superseded by the seed retirement, task 6.1; podman build verification satisfied by 8.2). Verification: `dependencies.yaml` review block and TRN-431 tracking reflect completion.
+
+## Workflow follow-up
+
+- Report the plan back through TRN-440 step 3; do not start implementation from this change without a new dispatch.
+- Archive the change after the project's review requirements are satisfied.
