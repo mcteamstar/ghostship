@@ -50,7 +50,7 @@ record the gateway version, digest, and verification date.
 
 #### Scenario: Codex shell skips its nested sandbox on the supported container policy
 - **WHEN** a fresh Codex crew starts on rootless Podman
-- **THEN** the Codex ACP adapter starts in `agent-full-access` mode and a Codex shell command executes successfully
+- **THEN** Crew writes `mode=read-only` at Codex session start (research B4), and a Codex shell command executes successfully
 - **AND** KiroCrew's Codex floor patch permits `agent.sandbox=off` only for Codex
 - **AND** the crew home credentials are accessible to Codex within the rootless container.
 - **AND** the crew container remains rootless with its existing mounts, seccomp policy, and capability restrictions.

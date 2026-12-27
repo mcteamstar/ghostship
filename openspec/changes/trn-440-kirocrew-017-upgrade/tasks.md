@@ -5,16 +5,17 @@
 Prerequisites:
 - An operator with a Kiro Builder ID or IAM Identity Center account signs in
   during 0.1 and 0.4. Those tasks cannot run without a human sign-in.
-- Crews built from the pinned 0.17.0 image are required. Carrier crews run the
-  0.16.0 image today. Use one of these: a carrier spec-ops build at the new pin
+- Crews built from the pinned 0.17.0 image are required. The carrier crews listed
+  on 2026-12-27 ran `0.16.0-spec-ops`. Use one of these: a carrier spec-ops build at the new pin
   (after 1.2 lands and the image builds), or a local rootless host with
   SELinux enforcing (task 8.2). Section 1 must land first either way.
-- Task 0.1 waits no longer than the access-token lifetime recorded in 0.2, plus
-  10 minutes. If the token does not expire in that window, record the result as
+- Task 0.1 records the access-token lifetime when it starts, and waits no longer
+  than that lifetime plus 10 minutes. If the token does not expire in that window, record the result as
   inconclusive and stop.
 
 Record each result in design.md under "Assumptions to verify". Section 1 (pin
-bump) may proceed in parallel. Sections 2-8 wait for 0.1-0.5.
+bump) may proceed in parallel. Task 8.2 (build only) is exempt and runs as soon as 1.2 lands. Every other task in
+sections 2-8 waits for 0.1-0.5.
 
 - [ ] 0.1 (A1) Shared-vault refresh: start two crews from the pinned image,
   inject the same KAS vault bundle into both, sign in once, let the access
@@ -24,8 +25,8 @@ bump) may proceed in parallel. Sections 2-8 wait for 0.1-0.5.
   write the single-refresher model into design.md D7 before any section 5 code.
 - [ ] 0.2 (A2) First-run seed: on a fresh 0.17.0 crew, confirm the gateway
   creates its own data home with no kiro-cli DB, and that the KAS vault
-  appears only after sign-in. Record the access-token lifetime here too, for
-  the 0.1 wait bound. Verification: directory listing before and after sign-in
+  appears only after sign-in. Re-confirm the access-token lifetime that 0.1
+  recorded. Verification: directory listing before and after sign-in
   recorded, with the token lifetime.
 - [ ] 0.3 (A3) Readiness predicate: read the 0.17.0 source for
   `GET /api/kas-login` (`usable`) and for the engine's spawn-time owner
@@ -48,7 +49,7 @@ bump) may proceed in parallel. Sections 2-8 wait for 0.1-0.5.
 - [ ] 1.6 Confirm `bin/lib/install_main.py:415,755-756` build-arg passthrough needs no value change (it forwards `KC_BASE_IMAGE`); verify by tracing the default it resolves when the env var is unset. Verification: a dry-run or unit check shows the install build resolves the new pinned digest.
 - [ ] 1.7 Update the pin assertion in `tests/unit/test_config.py:185` to the 0.17.0 digest. Verification: `pytest tests/unit/test_config.py` passes.
 - [ ] 1.8 Update the digest text in `docs/architecture.md:15` (crew image description, KiroCrew 0.17.0) and the `KC_BASE_IMAGE` row in `docs/configuration.md:60`. Verification: grep shows no `a7c5bc84…` digest in `docs/` or `tests/`.
-- [ ] 1.9 Reconcile the TRN-431 records. `crews/_base/admission/Containerfile:60-62` says the runtime seed/schema check and the arm64 build were verified on 2026-12-24, with amd64 pending. `dependencies.yaml` and the TRN-431 tasks say both are pending. Establish the true state from the build logs or the TRN-431 record, then make the Containerfile comment, `dependencies.yaml`, and design.md agree. Verification: the three locations state the same outstanding items.
+- [ ] 1.9 Bring `dependencies.yaml` into line with the TRN-431 record. Lines 18 and 27 say seed/schema is pending. The archived TRN-431 task 3.1 is checked, and `crews/_base/admission/Containerfile:60-62` records the seed/schema check as verified on 2026-12-24. Update `dependencies.yaml` to say seed/schema is verified and that the outstanding items are the amd64 build and the podman build (task 8.2). Do not edit the archive. Verification: `dependencies.yaml` and the Containerfile comment list the same outstanding items.
 
 ## 2. Retire the dead subagent_max_turns write
 
@@ -61,7 +62,7 @@ yaml config defaults. Nothing new is added for the variable.
 - [ ] 2.1 Remove `"subagent_max_turns": GA_SUBAGENT_MAX_TURNS` from `agent_overrides` in `transport/lifecycle.py`, the `_SUBAGENT_MAX_TURNS = 200` constant at :260, the `GA_SUBAGENT_MAX_TURNS` alias at :261, and the comment at :1291. Verification: a test launch generates no `subagent_max_turns` key, and `grep -rn GA_SUBAGENT_MAX_TURNS transport bin` returns nothing.
 - [ ] 2.2 Remove the mirrored constant at `transport/server.py:433` and its alias at :434. Verification: grep shows no `subagent_max_turns` or `GA_SUBAGENT_MAX_TURNS` in `transport/server.py`.
 - [ ] 2.3 Verify the variable is inert. Starting the transport with `GA_SUBAGENT_MAX_TURNS=300` set produces no `subagent_max_turns` key and no startup error. Do not add a warning or new config code. Verification: the launch test shows both results.
-- [ ] 2.4 Update unit tests that assert the 200-turn write (search `tests/` for `subagent_max_turns`) to assert absence instead. Verification: `pytest tests/ -k "config or lifecycle or server"` passes.
+- [ ] 2.4 Add an absence assertion for `subagent_max_turns` to the lifecycle config-generation tests in `tests/unit/test_lifecycle.py`, so task 2.1 has a regression test. (`tests/unit/test_yaml_config.py:357` already asserts absence and needs no change.) Verification: `pytest tests/unit/test_lifecycle.py -k agent_overrides` passes and fails if the write is restored.
 - [ ] 2.5 Add to `docs/configuration.md` the 0.17.0 bounding model: `agent.subagent_max_turns` is retired in KiroCrew 0.17.0, and the effective bounds are the spawn `max_turns`, `agent.subagent_max_credits` (default 5000, 0 = off; stated as fact, with no Ghostship override or policy task per the TRN-440 steering), and `subagent_timeout_secs`. The file never documented `GA_SUBAGENT_MAX_TURNS` or a 1000 ceiling, so nothing is removed. Verification: docs match the scenarios in `specs/crew-lifecycle/configuration/spec.md`.
 
 ## 3. KAS-aware dispatch readiness guard
@@ -92,7 +93,7 @@ yaml config defaults. Nothing new is added for the variable.
 ## 7. Documentation sweep
 
 - [ ] 7.1 Update `docs/architecture.md` for the KAS-only engine (no kiro-cli in the base image), the KAS-pin provenance, the KAS sign-in/login-container flow, vault-bundle credential storage/injection, and the dispatch readiness signal. Update `docs/configuration.md` for the login/credential changes and the one-time re-sign-in migration after the upgrade. Update `docs/troubleshooting.md:355-361` (SQLite-injection design) and `:440` (kiro-cli sign-in troubleshooting), and `docs/dependencies.md:54` (the reviewer instruction to re-check `seed_kiro_db.py`). Verification: docs describe 0.17.0 behavior; no "bundled kiro-cli", kiro-cli DB, or `seed_kiro_db` claims remain in `docs/`.
-- [ ] 7.2 Correct remaining kiro-cli and Codex claims in code comments and user-facing text. Targets: `transport/captain.py:59` (the stale `INITIAL_AGENT_MODE=agent-full-access` orientation wording, which is already dead in 0.16.1 and must match the `mode=read-only` handling); `transport/config.py:343` and `:503-509` (kiro-cli comments and the "kiro-cli identity" header); `transport/podman.py:437` (PTY exec comment, whose only kiro caller section 4 removes); `transport/academy.py:703`; `tests/e2e/test_transport_e2e.py:15`; `tests/manual/MANUAL_TEST_DEDICATED_MACHINE.md`. Verification: `grep -rn "kiro-cli" transport tests` returns only lines about the operator-host non-goal files, and none of them claims crew sign-in.
+- [ ] 7.2 Correct remaining kiro-cli and Codex claims in comments, docs, and user-facing text. Targets: `transport/captain.py:59` (the `INITIAL_AGENT_MODE=agent-full-access` orientation wording, which the research records as inert on 0.16.1 and 0.17.0); `docs/configuration.md:82` and `docs/architecture.md:175` (the same variable described as the Codex mechanism); `transport/config.py:343` and `:503-509` (kiro-cli comments and the "kiro-cli identity" header); `transport/tools.py:866`, `:1110`, `:1270`, `:2190` (kiro-cli comments; the api-key injection at :1141 stays); `transport/podman.py:437` (PTY exec comment, whose only kiro caller section 4 removes); `transport/academy.py:703`; `tests/e2e/test_transport_e2e.py:15`; `tests/manual/MANUAL_TEST_DEDICATED_MACHINE.md`. Verification: `grep -rn "kiro-cli" transport tests` returns no line that claims crew sign-in, and the operator-host non-goal files are the only other matches (none are in these directories).
 
 ## 8. Build + smoke verification
 

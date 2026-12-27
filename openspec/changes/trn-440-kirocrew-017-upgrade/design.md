@@ -27,7 +27,8 @@ See proposal.md — Why. Current state that shapes the approach:
   (`agent.kas_api_key_sign_in` defaults on; a stored sign-in wins unless
   `agent.kas_api_key_first`).
 - The 0.17.0 gateway exposes an owner-gated KAS login HTTP API
-  (`dashboard/routes/realtime.py`): `GET /api/kas-login` (status:
+  (the route list below comes from the research crew's design notes, not from
+  `research-notes.md`, so it stays unverified until tasks 0.3 and 0.5 run): `GET /api/kas-login` (status:
   `authenticated`, `usable`, `expired`, `has_refresh_token`,
   `refresh_rejected`, `profile`), `POST /api/kas-login/device` (returns
   `login_id`, `user_code`, `verification_uri_complete`), `/poll`
@@ -71,8 +72,9 @@ See proposal.md — Why. Current state that shapes the approach:
   does not affect Ghostship bodies.
 - TRN-431 status conflicts between records. `crews/_base/admission/Containerfile:60-62` says the
   runtime seed/schema check and the arm64 build were verified on 2026-12-24, with amd64 pending.
-  `dependencies.yaml` and the TRN-431 tasks say both are pending. Task 1.9 reconciles the records
-  before 8.2 is planned. The seed/schema item is superseded by the seed retirement decision D8.
+  `dependencies.yaml` lines 18 and 27 say seed/schema is pending, which is stale. The archived TRN-431
+  task 3.1 is checked. Task 1.9 updates `dependencies.yaml`. The outstanding items are the amd64 build
+  and the podman build (task 8.2). The seed/schema item is superseded by the seed retirement decision D8.
 
 ## Goals / Non-Goals
 
@@ -310,6 +312,12 @@ decided; the deltas encode the decisions:
 
 Specs reviewed and deliberately left unchanged, with reasons:
 
+- `crew-lifecycle/configuration` and `crew-lifecycle/governance` Codex requirements that say
+  Ghostship SHALL set `INITIAL_AGENT_MODE=agent-full-access`: the variable is inert, per the
+  research (B4), but setting it is harmless. This change keeps the requirements and the setting.
+  Task 8.3(d) confirms the 0.17.0 Codex mechanism. Only then is a MODIFIED delta written. Docs and
+  comments (task 7.2) say the variable is inert on 0.17.0.
+
 - `auth/credential-profiles`: the profile contract is payload-opaque — the
   vault bundle is just the kiro payload like any other; method names,
   routes, profile resolution, and migration rules are unchanged.
@@ -342,7 +350,7 @@ tasks wait for the results, except the pin bump in section 1.
   Verified by task 0.2.
 - **A3 — readiness predicate.** The `usable` field of `GET /api/kas-login`
   is the same predicate the engine reads for its spawn-time owner decision
-  (research, `dashboard/routes/realtime.py`). Verified by task 0.3 against
+  (unverified; the route list is not in `research-notes.md`). Verified by task 0.3 against
   the 0.17.0 source.
 - **A4 — identity fingerprint.** Replacing the vault under a running kiro crew
   retires stale agents on the next turn, with no restart. Verified by task 0.4.
