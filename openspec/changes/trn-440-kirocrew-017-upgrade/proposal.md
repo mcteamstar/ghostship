@@ -26,9 +26,9 @@ flag).
 - **BREAKING** Bump the crew base-image pin from KiroCrew 0.16.1
   (`sha256:a7c5bc84…`) to the verified stable 0.17.0 multi-arch index digest
   `sha256:178cf66651c14f1381f37137d2c3cb544fabbb9ba4ba4d7cefe135458481b0f4`
-  across `dependencies.yaml`, `crews/_base/admission/Containerfile`,
-  `transport/config.py`, `config/ghostship.yaml.example`, and
-  `bin/lib/install_main.py`; replace the now-dead "bundled Kiro CLI 2.37.1"
+  across `dependencies.yaml`, `crews/_base/admission/Containerfile`, and
+  `transport/config.py` (the example config stays empty for auto-pin, and
+  `bin/lib/install_main.py` only forwards the value); replace the now-dead "bundled Kiro CLI 2.37.1"
   label verification with `org.opencontainers.image.version`/`revision` checks
   plus a KAS-engine pin check (`acp/kas_pin.py` version + manifest sha256).
   Note ~+370 MB per image pull (the KAS bundle is now staged by default).
@@ -73,8 +73,8 @@ flag).
     credential-present check for api-key method) — with the existing
     `_AUTH_FAILURE_MARKERS` fail-closed path unchanged.
 - Stop writing the retired `agent.subagent_max_turns` key
-  (`transport/lifecycle.py`, `transport/server.py`, `bin/lib/yaml_config.py`,
-  `transport/config.py`); update `docs/configuration.md`. The new
+  (`transport/lifecycle.py:260-261,1291,1315`, the mirrored constant at
+  `transport/server.py:433-434`); update `docs/configuration.md`. The new
   `agent.subagent_max_credits` cap is a non-issue per the Admiral — no
   policy task, no config change; the docs state the bounding model as fact.
 - Update `docs/configuration.md` and `docs/architecture.md` for kiro-cli
@@ -127,6 +127,8 @@ flag).
   is retired upstream, so the transport SHALL stop writing it and
   documentation SHALL describe the new bounding model (spawn `max_turns`,
   credit budget, deadline).
+- `crew-lifecycle/memory-retrieval`: REMOVED requirement "DB seed schema unaffected by
+  vector-similarity upgrade" (the seed script is deleted).
 - `crew-lifecycle/governance`: the bounds-enforced numeric-fields requirement
   drops `subagent_max_turns` from the five bounded fields (five → four).
 
@@ -149,7 +151,7 @@ flag).
   added to api-key crew configs).
 - **Seed removal**: `crews/_base/graduation/seed_kiro_db.py`,
   `crews/_base/graduation/Containerfile` seed step,
-  `crews/_base/admission/Containerfile:59-65` notes,
+  `crews/_base/admission/Containerfile:26-66` notes,
   `tests/unit/test_seed_kiro_db.py`, and the `RELEASING.md:90` release-checklist
   row that names the seed script and Kiro CLI.
 - **Uninstall**: `bin/uninstall.sh` and `tests/unit/test_uninstall.py`. The
@@ -159,13 +161,15 @@ flag).
   implementation (tasks section 0), including refresh-token behavior for a
   vault shared across crews.
 - **Transport guard**: `transport/kiro_signin.py` (readiness signal),
-  `transport/lifecycle.py:261,1315` (+ comments), `transport/server.py:434`,
-  `transport/config.py` (GA_ envs), `bin/lib/yaml_config.py`, orientation
-  text in `transport/captain.py:59`.
-- **Docs**: `docs/configuration.md`, `docs/architecture.md`.
+  `transport/lifecycle.py:260-261,1291,1315`, `transport/server.py:433-434`,
+  orientation text in `transport/captain.py:59`, and the comment sweep in task 7.2.
+- **Docs**: `docs/configuration.md`, `docs/architecture.md`, `docs/troubleshooting.md`,
+  `docs/dependencies.md`.
 - **Tests**: `tests/unit/test_kiro_signin.py` (rewritten for the KAS
   signal), login-flow tests for the new KAS API driver, tests asserting the
-  `subagent_max_turns` write, the seed schema test;
+  `subagent_max_turns` write, `tests/unit/test_credentials_routes.py` (legacy kiro paths),
+  `tests/unit/test_config.py` (pin digest), `tests/unit/test_uninstall.py` (unchanged behavior),
+  the seed schema test;
   `tests/unit/test_sandbox_seal_patch.py` expected unchanged (anchors
   verified compatible).
 - **No change needed**: `crews/spec-ops/patch_sandbox_seal.py` (anchors match

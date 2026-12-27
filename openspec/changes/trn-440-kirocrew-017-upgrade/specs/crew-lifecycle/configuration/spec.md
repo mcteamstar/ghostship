@@ -33,12 +33,12 @@ The transport SHALL NOT write `subagent_max_turns` against KiroCrew 0.17.0, wher
 #### Scenario: GA_SUBAGENT_MAX_TURNS up to 1000 is accepted
 
 - **WHEN** the transport is started with `GA_SUBAGENT_MAX_TURNS=1000` on a KiroCrew 0.17.0 base image
-- **THEN** the crew config still contains no `subagent_max_turns` entry, and no gateway warning about the key is expected from Ghostship's config.
+- **THEN** the transport starts without error, and the crew config contains no `subagent_max_turns` entry. The variable has no reader after this change, so its value is ignored.
 
 #### Scenario: GA_SUBAGENT_MAX_TURNS above 1000 behaviour
 
 - **WHEN** the transport is started with `GA_SUBAGENT_MAX_TURNS=2000` on a KiroCrew 0.17.0 base image
-- **THEN** the crew config contains no `subagent_max_turns` entry; the retired key is never written regardless of value.
+- **THEN** the transport starts without error, and the crew config contains no `subagent_max_turns` entry; the retired key is never written regardless of value.
 
 #### Scenario: Documentation describes the 0.17.0 bounding model
 

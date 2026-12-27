@@ -4,14 +4,16 @@
 
 See proposal.md — Why. Current state that shapes the approach:
 
-- Ghostship pins KiroCrew 0.16.1 by immutable GHCR digest in five places
-  (`dependencies.yaml`, `crews/_base/admission/Containerfile:67`,
-  `transport/config.py:362,587`, `config/ghostship.yaml.example:294`,
-  `bin/lib/install_main.py:415,755-756`). The `installation/crew-images` spec
+- Ghostship pins KiroCrew 0.16.1 by immutable GHCR digest in three source
+  files (`dependencies.yaml:18`, `crews/_base/admission/Containerfile:67`,
+  `transport/config.py:362`), with copies in docs and tests. The
+  `config/ghostship.yaml.example:294` value is empty on purpose: `install.sh`
+  auto-pins it. `bin/lib/install_main.py:415,755-756` only forwards
+  `KC_BASE_IMAGE`. The `installation/crew-images` spec
   requires build definition and config default to move together, with the
   digest recorded in the `KC_BASE_IMAGE` comment.
 - Research (TRN-440 step 1,
-  `/home/kirocrew/workplace/kirocrew-workspace/TRN-440-research-notes.md`)
+  `openspec/changes/trn-440-kirocrew-017-upgrade/research-notes.md`)
   verified the v0.17.0 index digest
   `sha256:178cf66651c14f1381f37137d2c3cb544fabbb9ba4ba4d7cefe135458481b0f4`
   live on GHCR (multi-arch, labels `version=0.17.0`,
@@ -44,9 +46,10 @@ See proposal.md — Why. Current state that shapes the approach:
   comment: "A workload host's chat runs on KAS with its JWT-SVID, which
   kiro-cli's probe cannot see"), so the guard would refuse every kiro
   dispatch.
-- `transport/lifecycle.py:261,1315` and `transport/server.py:434` hardcode
-  `_SUBAGENT_MAX_TURNS = 200` and patch `subagent_max_turns` into every crew
-  config; the key is retired in 0.17.0 (warned at load, dropped on save).
+- `transport/lifecycle.py:260-261,1315` hardcodes `_SUBAGENT_MAX_TURNS = 200`
+  and patches `subagent_max_turns` into crew configs. `transport/server.py:433-434`
+  holds a mirrored constant, with no write. The key is retired in 0.17.0
+  (warned at load, dropped on save).
 - The kiro credential path today: `KiroLoginFlow` PTY-scrapes
   `kiro-cli login --use-device-flow` in a `ga-login-<token>` container,
   polls the container's SQLite auth DB (`read_auth.py`), stores
@@ -66,9 +69,10 @@ See proposal.md — Why. Current state that shapes the approach:
   (`transport/captain_engine.py:318`, `transport/crew_gateway.py:297-336`)
   are untouched by the 257-line upstream spawn diff; the 1000 clamp removal
   does not affect Ghostship bodies.
-- TRN-431 open items carry over: runtime seed/schema confirmation and a
-  verified podman build have never completed on this class of host. (The
-  seed/schema item is superseded by the seed retirement decision D8.)
+- TRN-431 status conflicts between records. `crews/_base/admission/Containerfile:60-62` says the
+  runtime seed/schema check and the arm64 build were verified on 2026-12-24, with amd64 pending.
+  `dependencies.yaml` and the TRN-431 tasks say both are pending. Task 1.9 reconciles the records
+  before 8.2 is planned. The seed/schema item is superseded by the seed retirement decision D8.
 
 ## Goals / Non-Goals
 
@@ -92,6 +96,10 @@ See proposal.md — Why. Current state that shapes the approach:
   items for the new image, with one smoke run per backend on a built image.
 
 **Non-Goals:**
+
+- Operator-host kiro-cli references are out of scope: `README.md:47,67,72,114`, `bin/setup.py`,
+  `bin/lib/wizard.py:87`, the `ghostship` CLI help text, `.claude-plugin/PACKAGING.md` and its skills,
+  and `academy/mcp/README.md:19`. Task 7.2 does not touch them.
 
 - No adoption of new 0.17.0 surfaces (new Crew API routes,
   `computer_use.*`, feature previews, `agent.role_models`, failover,
@@ -170,10 +178,10 @@ it can be conclusive, and stays inconclusive otherwise.
 0.17.0 warns once and drops the key on save; keeping the write would only
 generate load-time warnings and confuse operators. Remove the key from
 `agent_overrides` (`transport/lifecycle.py`), the mirrored constant
-(`transport/server.py:434`), the `GA_SUBAGENT_MAX_TURNS` env var becomes accepted-but-ignored: it logs one
-startup warning and writes nothing (`transport/config.py`,
-`bin/lib/yaml_config.py`). Removing it outright would break operator scripts
-that still set it. Docs updated. Keep
+(`transport/server.py:433-434`), and the `GA_SUBAGENT_MAX_TURNS` alias. Nothing reads the alias after the
+lifecycle write is removed, so the variable becomes inert. No warning and no config code are added,
+because `transport/config.py` and `bin/lib/yaml_config.py` never referenced either name. Docs are
+updated (task 2.5). Keep
 `subagent_timeout_secs` untouched. The credit-budget cap needs no action:
 the Admiral ruled the 5000-credit default a non-issue (TRN-440 steering),
 so Ghostship neither writes nor overrides `agent.subagent_max_credits`;
@@ -269,7 +277,8 @@ research §3.2), and the KAS vault is created lazily at first sign-in.
 Removed: `crews/_base/graduation/seed_kiro_db.py`, its graduation
 Containerfile COPY/RUN step, the admission Containerfile "MUST" note and
 stale kiro-cli comment block, the `installation/crew-images` seed
-requirement (REMOVED delta), and the seed schema test. The TRN-431 pending
+requirement (REMOVED delta), the `crew-lifecycle/memory-retrieval` seed-schema requirement (REMOVED
+delta), and the seed schema test. The TRN-431 pending
 item "runtime seed/schema confirmation" is superseded by this decision.
 
 ### D9. Backend naming is unchanged; `"kiro"` remains the wire name
