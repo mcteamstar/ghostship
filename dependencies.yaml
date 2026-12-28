@@ -13,9 +13,9 @@ components:
     source: {type: github_release, repository: kirodotdev/KiroCrew}
     version_policy: Immutable GHCR digest pin. GitHub release tags are candidates only; correlate each release with the published image digest before an upgrade.
     compatibility: {status: unknown, evidence: TRN-396}
-    review: {owner: Ghostship maintainers, last_reviewed: 2026-12-06, outcome: v0-14-3-image-schema-and-patched-codex-local-smoke-verified, next_review: 2027-01-05, evidence: TRN-396}
+    review: {owner: Ghostship maintainers, last_reviewed: 2026-12-27, outcome: v0-17-0-pinned-kas-pin-recorded-build-pending, next_review: 2027-01-26, evidence: TRN-440}
     notes: >-
-      Stable KiroCrew v0.16.1 pinned to index sha256:a7c5bc8472bb7bffb5e83c39094a5e4863482d9aed706bbb67fdc11d847e3bbc, revision bc4211ad (2026-12-19 hotfix: MCP OAuth sign-in on KAS, git panel submodule content-filter bypass, browser tool SSRF hardening). Both architecture images label the bundled Kiro CLI as 2.37.1, unchanged from v0.15.0. Runtime seed/schema confirmation and podman build verification are pending — the TRN-431 working host has no Podman. The upstream scratch-root path seal fails with EACCES under rootless Podman with SELinux enforcing; retain Ghostship's descriptor-based scratch and signing-key seals (signing-key anchor updated to _path_bytes for 0.16.x, TRN-431). Ghostship explicitly disables MCP backend sharing and keeps Playwright direct; Academy agent MCP declarations remain selected per persona. Ghostship provisions no KiroCrew apps; operators who install apps must trust their local owner-token capability.
+      Stable KiroCrew v0.17.0 (2026-12-24) pinned to index sha256:178cf66651c14f1381f37137d2c3cb544fabbb9ba4ba4d7cefe135458481b0f4, revision 2cb0d6c6. Per-arch: amd64 sha256:e57bbd3b0268d8133a98b3c422cd5ee96995ce5b3e78ef5024cacbe41dc21b61, arm64 sha256:93cd961277bb4b4e1fd8dbd311baab56796968ca157625d9fb5adc264e017e5d. Verified 2026-12-27: the GHCR index and both arch configs report version 0.17.0 and revision 2cb0d6c6. KAS engine pin 0.66.179-node22.23.4, manifest sha256 be7c4397...af702, from the research notes section 0; not re-checked inside the image. kiro-cli is removed from the image, and every Kiro chat runs on the KAS engine (TRN-440). The KAS bundle adds about 370 MB per pull. Outstanding: the amd64 build and the rootless Podman build (TRN-440 task 8.2). The upstream scratch-root seal fails with EACCES under rootless Podman with SELinux enforcing; the descriptor-based scratch and signing-key seals stay. Ghostship explicitly disables MCP backend sharing and keeps Playwright direct; Academy agent MCP declarations remain selected per persona. Ghostship provisions no KiroCrew apps; operators who install apps must trust their local owner-token capability.
   - id: kiro-cli
     name: Kiro CLI bundled in KiroCrew
     category: derived component
@@ -24,7 +24,7 @@ components:
     version_policy: Inherited from the pinned KiroCrew image; verify the installed label and migration schema at each image upgrade.
     compatibility: {status: unknown, evidence: TRN-396}
     review: {owner: Ghostship maintainers, last_reviewed: 2026-12-11, outcome: v0-15-0-cli-schema-and-auth-injection-verified-local-runtime-pending, next_review: 2027-01-10, evidence: TRN-396}
-    notes: KiroCrew v0.16.1 image labels on amd64 and arm64 report Kiro CLI 2.37.1, unchanged from v0.15.0. The v0.15.0 initialized databases matched the existing seed (migrations 0-10, eight tables, two indexes); the runtime seed re-check and fresh authenticated crew dispatch for v0.16.1 remain pending (TRN-431). Auth-injection unit checks pass.
+    notes: Removed in KiroCrew 0.17.0 (TRN-440); kiro-cli is no longer in the image. Record for 0.16.1 the image labels reported Kiro CLI 2.37.1. The seed/schema check on 0.16.1 passed 2026-12-24 (TRN-431 task 3.1, Containerfile comment). The seed is retired with 0.17.0 (TRN-440 task 6.1), so this record is superseded.
   - id: codex-acp
     name: Codex ACP adapter
     category: agent adapter
