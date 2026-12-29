@@ -14,5 +14,5 @@
 
 ## 3. Crew verification (needs human input)
 
-- [ ] 3.1 Build the admission and spec-ops images with the patch on a host with rootless Podman. Verification: both images build. Needs a build host (same host requirement as TRN-440 task 8.2).
+- [x] 3.1 Build the admission and spec-ops images with the patch on a host with rootless Podman. Verification: both images build. Needs a build host (same host requirement as TRN-440 task 8.2).
 - [ ] 3.2 Run one Codex chat in a crew built from the image, with a shell command. Verification: the command runs and reports its output, through Crew's gate. Needs a Codex login: the operator has one on the Mac, and the carrier supply profile also works.
