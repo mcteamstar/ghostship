@@ -54,9 +54,12 @@ ORIGINAL_PREFERRED_DOC = '''#: Codex's ``read-only`` mode makes Codex build its 
 #: leave that sandbox and Crew's gate approves the ask, still inside Crew's wrap.
 #: ``external-sandbox`` (offered only when the harness sets
 #: ``CODEX_ACP_EXTERNAL_SANDBOX=true``) runs commands inside Crew's wrap with
-#: Codex's ``untrusted`` approvals, so commands and edits still ask.
+#: Codex's ``untrusted`` approvals, so unsafe commands and edits still ask, while a
+#: command Codex counts as safe (a plain read) runs without reaching Crew's gate.
 #: ``resolve_spawn_masks`` refuses every unwrapped tier, so the host sandbox this
-#: mode relies on is always there.'''
+#: mode relies on is always there. Crew writes it only while the operator turned
+#: ``agent.codex_external_sandbox`` on (:func:`codex_external_sandbox_enabled`); the
+#: spawn env always lets the adapter offer it, and an offer alone changes nothing.'''
 REPLACEMENT_PREFERRED_DOC = '''#: Keep Codex's preferred ACP mode aligned with the required ``agent-full-access``
 #: value below. Codex does not start its nested OS sandbox or ask for approval;
 #: Ghostship confines the crew with the rootless Podman container.'''
@@ -67,14 +70,14 @@ REPLACEMENT_PREFERRED = '''    # TRN-396: never let adapter options restore a ne
 
 ORIGINAL_LIMITATION = '''#: Every known limitation, in the order a chat shows them.
 #:
-#: codex: Crew writes ``mode=external-sandbox`` only when the adapter offers it
-#: (:data:`ACP_BACKEND_PREFERRED_PERMISSION_CONFIG`); without it the session keeps
-#: ``read-only``, whose own OS sandbox Crew's sandbox refuses, so no command runs
-#: inside Codex's own sandbox; one runs only when Codex asks to leave that sandbox
-#: and Crew's gate approves the ask, still inside Crew's wrap. The condition is
-#: that same offer, so the notice cannot disagree with what the session writes. No
-#: codex-acp release offers it yet (agentclientprotocol/codex-acp#732 is
-#: unmerged), so ``fixed_in`` is empty.
+#: codex: Crew writes ``mode=external-sandbox`` only when the adapter offers it and
+#: ``agent.codex_external_sandbox`` is on (:func:`permission_value_for`); otherwise
+#: the session keeps ``read-only``, whose own OS sandbox Crew's sandbox refuses, so
+#: no command runs inside Codex's own sandbox; one runs only when Codex asks to
+#: leave that sandbox and Crew's gate approves the ask, still inside Crew's wrap.
+#: The condition is that same write, so the notice cannot disagree with what the
+#: session writes. No codex-acp release offers the mode yet
+#: (agentclientprotocol/codex-acp#732 is unmerged), so ``fixed_in`` is empty.
 KNOWN_LIMITATIONS: tuple[KnownLimitation, ...] = (
     KnownLimitation(
         id="codex_shell_in_crew_sandbox",
@@ -82,14 +85,16 @@ KNOWN_LIMITATIONS: tuple[KnownLimitation, ...] = (
         missing_config_value=ACP_BACKEND_PREFERRED_PERMISSION_CONFIG[ACP_BACKEND_CODEX],
         message=(
             "Shell commands, git included, cannot run inside Codex's own sandbox in "
-            "this codex chat: this codex-acp does not offer the external-sandbox "
-            "mode Kiro Crew's sandbox needs. Codex may then ask to run a command "
-            "outside its own sandbox. Kiro Crew answers that request as it answers "
-            "any other command: it asks you unless this chat already lets the "
-            "command run, and the command still runs inside Kiro Crew's sandbox. "
-            "No codex-acp release adds the mode yet "
-            "(agentclientprotocol/codex-acp#732). "
-            "Once one does, a Kiro Crew update will name the release to install."
+            "this codex chat: Kiro Crew keeps Codex in its read-only mode, whose own "
+            "sandbox cannot start inside Kiro Crew's sandbox. Codex may then ask to "
+            "run a command outside its own sandbox. Kiro Crew answers that request "
+            "as it answers any other command: it asks you unless this chat already "
+            "lets the command run, and the command still runs inside Kiro Crew's "
+            "sandbox. A command that runs can read every file Codex reads, "
+            "including ~/.codex/auth.json, so avoid Trust mode in codex chats. "
+            "codex-acp's external-sandbox mode avoids the failed first try; no "
+            "release adds it yet (agentclientprotocol/codex-acp#732), and Kiro Crew "
+            "uses it only when agent.codex_external_sandbox is on."
         ),
         # ``ACP_BACKEND_NODE_ADAPTER_PACKAGES[codex]``, spelled out: this leaf may not
         # import ``backends_launch``; a test holds the two equal.
