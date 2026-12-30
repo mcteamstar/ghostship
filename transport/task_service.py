@@ -713,6 +713,12 @@ class TaskService:
                 return {**out, "reason": "timeout"}
             except CrewUnresponsiveError as e:
                 return {"error": str(e), "task_id": task_id, "crew_id": crew_id}
+            except httpx.HTTPStatusError as e:
+                # The crew gateway answers 404 for a task it never spawned.
+                if e.response.status_code != 404:
+                    raise
+                return {"error": f"Task {task_id} not found in crew {crew_id}.",
+                        "task_id": task_id, "crew_id": crew_id}
             done = r.get("done", False)
 
             # Single exec reads all mailboxes at once.
