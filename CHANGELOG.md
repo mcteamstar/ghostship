@@ -2,7 +2,34 @@
 
 ## v0.17.0
 
-- (in development)
+- Upgrade new-crew base image to KiroCrew 0.17.1 at multi-arch index digest
+  `sha256:4036e27429a43685f096e509e44a0adf1bed8a2c7ddb34cd73e582c62ed2bce8`
+  (replaces 0.16.1). KiroCrew 0.17.0 removes kiro-cli from the image, so every
+  Kiro chat runs on the KAS engine bundled in KiroCrew. The KAS bundle adds
+  about 370 MB per image pull (TRN-440).
+- Kiro sign-in runs through the KiroCrew gateway (`/api/kas-login`). Builder ID
+  and Identity Center use a device-code flow in the login container, replacing
+  the kiro-cli PTY flow. An empty Identity Center region is derived from the
+  start URL. Operators sign in to Kiro once after upgrading (TRN-440).
+- Store the Kiro sign-in as a KAS vault bundle and install it into each crew's
+  KAS data home. The legacy `ga-kiro-auth` file is ignored and kept for
+  rollback; `--purge-auth` still removes it.
+- Block Kiro dispatch when the KAS status route reports the sign-in as signed
+  out or not usable, with login guidance. An unreachable gateway does not block
+  dispatch.
+- Prefer the injected `KIRO_API_KEY` over a stored sign-in for api-key Kiro crews
+  (`agent.kas_api_key_first`).
+- Retire the kiro-cli database seed (`seed_kiro_db.py`) from the graduation
+  image. Stop writing `agent.subagent_max_turns`, which KiroCrew 0.17.1 retired.
+  Subagent bounds now come from spawn `max_turns`, `agent.subagent_max_credits`
+  (default 5000), and `subagent_timeout_secs`.
+- Port the Codex container-boundary patch to KiroCrew 0.17.x text. The patch
+  fails closed if upstream text changes (TRN-441).
+- Return `Task <id> not found in crew <name>.` for an unknown pickup task instead
+  of a generic tool error.
+- Raise the transport keep-alive timeout to 300 s. The 5 s default let the portal
+  reuse closed connections and return 502s.
+- Fix an idle-monitor KeyError on crews that have no stored cookie.
 
 ## v0.16.0
 
