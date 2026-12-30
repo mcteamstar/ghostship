@@ -88,8 +88,8 @@ yaml config defaults. Nothing new is added for the variable.
 
 ## 6. Retire the kiro-cli DB seed
 
-- [ ] 6.1 Delete `crews/_base/graduation/seed_kiro_db.py`, its COPY/RUN step in `crews/_base/graduation/Containerfile` (:34, :36), the matching "MUST" note and stale kiro-cli comment block in `crews/_base/admission/Containerfile` (:26-66), `tests/unit/test_seed_kiro_db.py`, and the `RELEASING.md:90` release-checklist row (rewrite it as the KAS login smoke step, with the rollback note from design.md). Verification: image builds clean; grep across `crews/`, `tests/`, `docs/`, and `RELEASING.md` shows no seed references (except `docs/dependencies.md`, handled in 7.1); the `installation/crew-images` REMOVED delta and the `crew-lifecycle/memory-retrieval` REMOVED delta apply.
-- [ ] 6.2 Keep `bin/uninstall.sh` `ga-kiro-auth` handling unchanged: the legacy file stays, and `--purge-auth` still removes it. Update only the help and summary text to call the file legacy and ignored on KiroCrew 0.17.1. Verification: `pytest tests/unit/test_uninstall.py` passes with no behavior change.
+- [x] 6.1 Delete `crews/_base/graduation/seed_kiro_db.py`, its COPY/RUN step in `crews/_base/graduation/Containerfile` (:34, :36), the matching "MUST" note and stale kiro-cli comment block in `crews/_base/admission/Containerfile` (:26-66), `tests/unit/test_seed_kiro_db.py`, and the `RELEASING.md:90` release-checklist row (rewrite it as the KAS login smoke step, with the rollback note from design.md). Verification: image builds clean; grep across `crews/`, `tests/`, `docs/`, and `RELEASING.md` shows no seed references (except `docs/dependencies.md`, handled in 7.1); the `installation/crew-images` REMOVED delta and the `crew-lifecycle/memory-retrieval` REMOVED delta apply.
+- [x] 6.2 Keep `bin/uninstall.sh` `ga-kiro-auth` handling unchanged: the legacy file stays, and `--purge-auth` still removes it. Update only the help and summary text to call the file legacy and ignored on KiroCrew 0.17.1. Verification: `pytest tests/unit/test_uninstall.py` passes with no behavior change.
 
 ## 7. Documentation sweep
 

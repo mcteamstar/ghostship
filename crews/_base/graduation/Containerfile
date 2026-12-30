@@ -11,26 +11,6 @@
 ARG MID_IMAGE
 FROM ${MID_IMAGE}
 
-# Pre-seed the kiro-cli SQLite DB with schema + all migrations applied.
-# At launch, transport only needs to INSERT auth_kv rows — no migration wait,
-# no restart needed.
-#
-# ⚠️  FRAGILITY WARNING — read before updating KiroCrew:
-# This schema and migration count (11 rows, versions 0–10) were extracted from
-# KiroCrew v0.12.2 and verified unchanged in the stable v0.13.0 arm64 image on
-# 2026-11-20, then checked against KiroCrew v0.14.1 / Kiro CLI 2.37.1 on amd64
-# and arm64 on 2026-12-06 against KiroCrew v0.14.2 (see seed_kiro_db.py). The
-# active kiro-cli-chat runtime includes migrations through
-# 010_pinned_bin_versions, including a BLOB state value and conversation tables.
-# Re-verify both CLI and chat migrations when the base image changes.
-#
-# When updating the FROM image pin:
-#   1. Start a disposable crew and run the normal CLI and chat task paths
-#   2. Inspect the migrations table and all resulting table definitions in the
-#      running container, including auth_kv and state
-#   3. Update seed_kiro_db.py and its focused schema test to match
-#
-# Tracked in: README.md — "Extending the crew image"
-COPY --chown=kirocrew:kirocrew seed_kiro_db.py /tmp/seed_kiro_db.py
+# kiro-cli DB seed retired (TRN-440 task 6.1): KiroCrew 0.17.x has no kiro-cli and no
+# kiro-cli SQLite DB. The gateway seeds its own data home at first run.
 USER kirocrew
-RUN python3 /tmp/seed_kiro_db.py && rm /tmp/seed_kiro_db.py

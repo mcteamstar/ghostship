@@ -11,7 +11,7 @@
 #                    for GA_MACHINE_NAME, so a customised dedicated-machine
 #                    name is actually found and torn down.
 #   --yes           Skip the confirmation prompt.
-#   --purge-auth    Also remove the ga-kiro-auth file and the credentials/
+#   --purge-auth    Also remove the legacy ga-kiro-auth file and the credentials/
 #                   directory. Off by default — removing them means the next
 #                   install needs fresh logins (`ghostship auth login`) instead
 #                   of inheriting the existing credentials.
@@ -109,9 +109,9 @@ if [[ -n "$_HAS_DEDICATED_MACHINE" ]]; then
   fi
 fi
 if [[ -n "$PURGE_AUTH" ]]; then
-  echo "  - transport state under ${DATA_DIR}, including the ga-kiro-auth file and the credentials/ directory (--purge-auth given — next install needs a fresh login)"
+  echo "  - transport state under ${DATA_DIR}, including the legacy ga-kiro-auth file and the credentials/ directory (--purge-auth given — next install needs a fresh login)"
 else
-  echo "  - transport state under ${DATA_DIR} (${DATA_DIR}/ga-kiro-auth and ${DATA_DIR}/credentials/ are KEPT — pass --purge-auth to remove them)"
+  echo "  - transport state under ${DATA_DIR} (legacy ${DATA_DIR}/ga-kiro-auth and ${DATA_DIR}/credentials/ are KEPT — pass --purge-auth to remove them)"
 fi
 echo ""
 echo "Left alone (shared with other Podman workloads on this machine):"
