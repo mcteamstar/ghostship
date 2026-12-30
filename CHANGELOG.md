@@ -33,7 +33,20 @@
 
 ## v0.16.0
 
-- (in development)
+- Advance the new-crew base image to KiroCrew 0.16.1 at multi-arch index digest
+  `sha256:a7c5bc8472bb7bffb5e83c39094a5e4863482d9aed706bbb67fdc11d847e3bbc`
+  (TRN-431). The 0.16.1 hotfix fixes MCP OAuth KAS sign-in, adds a git panel
+  submodule filter, and hardens browser SSRF handling. Ghostship also fixes the
+  signing-key seal anchor for upstream's UTF-8 path change.
+- `launch` waits up to 60 s for the built-in agent files before it reports
+  `ready`. If they never appear, `launch` tears the crew down and returns an
+  error. Previously it waited 10 s and returned `ready` regardless (TRN-439).
+- The radar fleet view gains an Afloat group, shows launching crews as active,
+  and adds a capacity header.
+- Add `--prune` to remove old ghostship image layers (TRN-432).
+- Pin Playwright MCP to 0.0.88, with the matching Chromium build (1259) in the
+  spec-ops image.
+- Fix sandbox teardown so every sandbox directory is removed.
 
 ## v0.15.1
 
