@@ -43,13 +43,13 @@ MCP tools and resources (registered by ``transport.tools.register_tools``):
   transport://jobs         — scheduled jobs across all running crews
 
 Auth flow:
-  On first launch (no ga-kiro-auth file), the crew container initiates
-  kiro-cli login and returns a device auth URL. After the user completes
-  the flow, launch is called again to finish setup and save the auth
-  rows to the ga-kiro-auth file for future launches.
+  Kiro sign-in runs through KiroCrew's KAS gateway in an ephemeral login
+  container. The device URL is returned to the caller. When the sign-in
+  completes, the KAS vault is stored in the credential store and installed
+  into each running Kiro crew.
 
-  On subsequent launches, auth rows are read from the ga-kiro-auth file
-  and injected into each crew's isolated kiro-cli SQLite DB.
+  On launch, the stored vault is installed into the new crew's KiroCrew
+  data home.
 
 Networking:
   All crew containers join ga-starboard. Transport reaches them by name:
@@ -446,7 +446,7 @@ GA_GIT_AUTHOR_EMAIL = os.environ.get("GA_GIT_AUTHOR_EMAIL", "").strip()
 
 # ── ACP backend ───────────────────────────────────────────────────────────────
 # Controls the ACP runtime used inside crew containers.
-# "kiro" (default): kiro-cli auth injection (existing behaviour).
+# "kiro" (default): KAS vault injection.
 # "claude": skip kiro auth, inject ANTHROPIC_API_KEY (or CLAUDE_CODE_OAUTH_TOKEN).
 # "codex": skip kiro auth, inject OPENAI_API_KEY.
 GA_CREW_ACP_BACKEND = cfg.ga_crew_agent.split(",")[0].strip().lower()
@@ -655,7 +655,6 @@ try:
         GA_PORTSIDE_NETWORK,
         GA_STARBOARD_NETWORK,
         KIRO_AGENTS_DIR,
-        KIRO_CLI_DB,
         KIRO_CREW_DIR,
         KIRO_MCP_JSON,
         KIRO_SKILLS_DIR,
@@ -687,9 +686,6 @@ try:
         _nuke_login_container,
         _nuke_claude_login_container,
         _nuke_codex_login_container,
-        _auth_file_path,
-        _read_auth_file,
-        _write_auth_file,
         _claude_auth_file_path,
         _claude_auth_exists,
         _write_claude_auth_file,
@@ -712,7 +708,6 @@ try:
         _task_timestamps_lock,
         _probe_gateway,
         _prewarm_crew,
-        _read_auth_from_crew,
         _reconcile_registry,
         _refresh_cookie,
         _require_crew,
@@ -742,7 +737,6 @@ except ModuleNotFoundError:
         GA_PORTSIDE_NETWORK,
         GA_STARBOARD_NETWORK,
         KIRO_AGENTS_DIR,
-        KIRO_CLI_DB,
         KIRO_CREW_DIR,
         KIRO_MCP_JSON,
         KIRO_SKILLS_DIR,
@@ -774,9 +768,6 @@ except ModuleNotFoundError:
         _nuke_login_container,
         _nuke_claude_login_container,
         _nuke_codex_login_container,
-        _auth_file_path,
-        _read_auth_file,
-        _write_auth_file,
         _claude_auth_file_path,
         _claude_auth_exists,
         _write_claude_auth_file,
@@ -799,7 +790,6 @@ except ModuleNotFoundError:
         _task_timestamps_lock,
         _probe_gateway,
         _prewarm_crew,
-        _read_auth_from_crew,
         _reconcile_registry,
         _refresh_cookie,
         _require_crew,

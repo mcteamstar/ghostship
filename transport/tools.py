@@ -189,7 +189,6 @@ try:
         _nuke_login_container,
         _prewarm_crew,
         _probe_gateway,
-        _read_auth_from_crew,
         _require_crew,
         _task_service,
         _to_crew,
@@ -213,7 +212,6 @@ except ModuleNotFoundError:
         _nuke_login_container,
         _prewarm_crew,
         _probe_gateway,
-        _read_auth_from_crew,
         _require_crew,
         _task_service,
         _to_crew,
@@ -1016,53 +1014,8 @@ def launch(
             _payload = _cred["payload"]
             auth_b64 = _payload.decode("utf-8") if isinstance(_payload, bytes) else _payload
         if not _kiro_api_key and not auth_b64:
-            # If a login is already in progress, poll the DB before giving up —
-            # the user may have just completed the device flow but GET /login
-            # hasn't been called yet to store the credential.
-            pending = login.KIRO_FLOW.state
-            if pending is not None and pending.get("profile", "default") == resolved_profile:
-                _poll_consumed = False
-                _cancelled = False
-                try:
-                    auth_b64 = _read_auth_from_crew(podman, pending["container"]) or None
-                    if auth_b64:
-                        # Store via credential store (TRN-233 hard break — no legacy file write).
-                        _provider = pending.get("provider")
-                        _method = "identity-center" if _provider else "builder-id"
-                        # Commit only if the flow was not cancelled by logout while we polled.
-                        _committed = login.KIRO_FLOW.commit_if_current(
-                            pending,
-                            lambda: _cred_store.put("kiro", _method, auth_b64, provider=_provider, profile=resolved_profile),
-                        )
-                        if _committed:
-                            _nuke_login_container(podman, pending["container"])
-                            _poll_consumed = True
-                            logger.info("Auth completed via launch poll — login container cleaned up")
-                        else:
-                            _cancelled = True
-                            auth_b64 = None
-                            logger.info("Launch poll found a login cancelled by logout; credential discarded")
-                except Exception as e:
-                    logger.warning("Auth poll in launch failed: %s", e)
-                finally:
-                    # D7a: if the poll did not complete the login (read raised or
-                    # returned no auth) we fall through to _initiate_login below,
-                    # which starts a NEW login container. The stale one from the
-                    # prior flow would then leak. Nuke it and clear the sentinel
-                    # here so the retry starts clean. A cancelled flow is already
-                    # cleared, so skip the abort: it could cancel a newer flow.
-                    if not _poll_consumed:
-                        try:
-                            _nuke_login_container(podman, pending["container"])
-                        except Exception:
-                            pass
-                        if not _cancelled:
-                            login.KIRO_FLOW.abort(podman)
-                if _cancelled:
-                    return report_disk({
-                        "error": "not_authenticated",
-                        "instructions": "Login was cancelled by logout. Start a kiro login, then call launch again.",
-                    })
+            # A sign-in already in progress is completed by GET /login, which polls the
+            # gateway's KAS status. Launch does not read the sign-in itself.
             if not auth_b64:
                 result = _initiate_login(podman)
                 if result.get("login_pending"):

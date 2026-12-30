@@ -370,19 +370,3 @@ class TestLaunchGatePerBackend(unittest.TestCase):
         # No Identity Center config → use builder-id flow
         self.assertFalse(bool(cfg_builder_id.kiro_identity_provider))
 
-    def test_pending_flow_reuse_no_new_flow(self):
-        """When a flow is already pending, launch reuses it (no duplicate)."""
-        from transport.login import KIRO_FLOW
-        # No pending state → flow would be started
-        self.assertIsNone(KIRO_FLOW.state)
-        # With state set → existing flow is reused (implementation detail,
-        # tested here at the state-machine level)
-        KIRO_FLOW._pending = {"container": "ga-login-test", "state": "started", "login_url": None, "code": None, "started_at": 0.0}
-        try:
-            self.assertIsNotNone(KIRO_FLOW.state)
-        finally:
-            KIRO_FLOW._pending = None
-
-
-if __name__ == "__main__":
-    unittest.main()

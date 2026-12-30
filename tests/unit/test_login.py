@@ -65,10 +65,6 @@ class TestLoginFlowMetadata(unittest.TestCase):
 class TestLoginFlowBinaryNames(unittest.TestCase):
     """_binary_name() returns the correct CLI binary for each flow."""
 
-    def test_kiro_binary(self):
-        from transport.login import KiroLoginFlow
-        self.assertEqual(KiroLoginFlow()._binary_name(), "kiro-cli")
-
     def test_claude_binary(self):
         from transport.login import ClaudeLoginFlow
         self.assertEqual(ClaudeLoginFlow()._binary_name(), "claude")
@@ -80,14 +76,6 @@ class TestLoginFlowBinaryNames(unittest.TestCase):
 
 class TestLoginFlowLoginCmds(unittest.TestCase):
     """_login_cmd() returns a non-empty list starting with the binary name."""
-
-    def test_kiro_login_cmd(self):
-        from transport.login import KiroLoginFlow
-        cmd = KiroLoginFlow()._login_cmd()
-        self.assertIsInstance(cmd, list)
-        self.assertGreater(len(cmd), 0)
-        self.assertEqual(cmd[0], "kiro-cli")
-        self.assertIn("login", cmd)
 
     def test_claude_login_cmd(self):
         from transport.login import ClaudeLoginFlow
@@ -105,10 +93,6 @@ class TestLoginFlowLoginCmds(unittest.TestCase):
 class TestLoginFlowTTL(unittest.TestCase):
     """_ttl_secs() returns a positive float for each flow."""
 
-    def test_kiro_ttl_positive(self):
-        from transport.login import KiroLoginFlow
-        self.assertGreater(KiroLoginFlow()._ttl_secs(), 0)
-
     def test_claude_ttl_positive(self):
         from transport.login import ClaudeLoginFlow
         self.assertGreater(ClaudeLoginFlow()._ttl_secs(), 0)
@@ -116,10 +100,6 @@ class TestLoginFlowTTL(unittest.TestCase):
     def test_codex_ttl_positive(self):
         from transport.login import CodexLoginFlow
         self.assertGreater(CodexLoginFlow()._ttl_secs(), 0)
-
-    def test_kiro_ttl_is_900(self):
-        from transport.login import KiroLoginFlow
-        self.assertAlmostEqual(KiroLoginFlow()._ttl_secs(), 900.0)
 
     def test_codex_ttl_is_900(self):
         from transport.login import CodexLoginFlow
@@ -299,60 +279,6 @@ class TestNukeContainer(unittest.TestCase):
         # Should not raise
         flow._nuke_container(podman, "ga-login-test")
         self.assertTrue(podman.was_called("container_remove"))
-
-
-class TestKiroLoginCmdLicense(unittest.TestCase):
-    """--license is derived from the login method, never from config."""
-
-    def _cmd_for(self, pending):
-        from transport.login import KiroLoginFlow
-        flow = KiroLoginFlow()
-        flow._pending = pending
-        return flow._login_cmd()
-
-    def test_identity_center_passes_license_pro_and_provider(self):
-        cmd = self._cmd_for({
-            "method": "identity-center",
-            "provider": {"start_url": "https://d-123.awsapps.com/start/#/", "region": "eu-west-1"},
-        })
-        self.assertEqual(cmd[cmd.index("--license") + 1], "pro")
-        self.assertEqual(
-            cmd[cmd.index("--identity-provider") + 1], "https://d-123.awsapps.com/start/#/"
-        )
-        self.assertEqual(cmd[cmd.index("--region") + 1], "eu-west-1")
-        self.assertIn("--use-device-flow", cmd)
-
-    def test_builder_id_passes_license_free(self):
-        cmd = self._cmd_for({"method": "builder-id", "provider": None})
-        self.assertEqual(cmd[cmd.index("--license") + 1], "free")
-        self.assertNotIn("--identity-provider", cmd)
-        self.assertNotIn("--region", cmd)
-
-    def test_no_pending_defaults_to_builder_id(self):
-        cmd = self._cmd_for(None)
-        self.assertEqual(cmd[cmd.index("--license") + 1], "free")
-
-
-class TestKiroPromptAnswers(unittest.TestCase):
-    """Pre-filled Start URL/Region prompts are accepted with a bare Enter."""
-
-    def test_identity_center_prompts_answer_enter_only(self):
-        from transport.login import KiroLoginFlow
-        flow = KiroLoginFlow()
-        flow._pending = {
-            "method": "identity-center",
-            "provider": {"start_url": "https://d-123.awsapps.com/start/", "region": "eu-west-1"},
-        }
-        answers = {p.pattern: a for p, a in flow._prompt_patterns()}
-        self.assertEqual(answers["Start URL"], b"\n")
-        self.assertEqual(answers["Region"], b"\n")
-
-    def test_builder_id_has_no_idc_prompts(self):
-        from transport.login import KiroLoginFlow
-        flow = KiroLoginFlow()
-        flow._pending = {"method": "builder-id", "provider": None}
-        patterns = [p.pattern for p, _ in flow._prompt_patterns()]
-        self.assertNotIn("Start URL", patterns)
 
 
 class TestKiroInitiateResolvesMethod(unittest.TestCase):
@@ -781,18 +707,6 @@ class TestLoginFlowSingletons(unittest.TestCase):
 class TestLoginFlowURLPatterns(unittest.TestCase):
     """_url_patterns() returns non-empty lists of compiled regexes."""
 
-    def test_kiro_url_patterns_nonempty(self):
-        from transport.login import KiroLoginFlow
-        patterns = KiroLoginFlow()._url_patterns()
-        self.assertGreater(len(patterns), 0)
-
-    def test_kiro_url_patterns_match_url(self):
-        from transport.login import KiroLoginFlow
-        patterns = KiroLoginFlow()._url_patterns()
-        url = "https://auth.example.com/device?user_code=ABC123"
-        matched = any(p.search(url) for p in patterns)
-        self.assertTrue(matched, f"Expected a pattern to match {url!r}")
-
     def test_claude_url_patterns_nonempty(self):
         from transport.login import ClaudeLoginFlow
         patterns = ClaudeLoginFlow()._url_patterns()
@@ -806,12 +720,6 @@ class TestLoginFlowURLPatterns(unittest.TestCase):
 
 class TestLoginFlowCodePattern(unittest.TestCase):
     """_code_pattern() returns a compiled regex that extracts device codes."""
-
-    def test_kiro_code_pattern(self):
-        from transport.login import KiroLoginFlow
-        pattern = KiroLoginFlow()._code_pattern()
-        m = pattern.search("user_code=ABC1-XYZ2")
-        self.assertIsNotNone(m)
 
     def test_claude_code_pattern(self):
         from transport.login import ClaudeLoginFlow
@@ -828,18 +736,6 @@ class TestLoginFlowCodePattern(unittest.TestCase):
 
 class TestLoginFlowPromptPatterns(unittest.TestCase):
     """_prompt_patterns() returns correctly structured lists."""
-
-    def test_kiro_prompt_patterns_nonempty(self):
-        from transport.login import KiroLoginFlow
-        patterns = KiroLoginFlow()._prompt_patterns()
-        self.assertIsInstance(patterns, list)
-        self.assertGreater(len(patterns), 0)
-
-    def test_kiro_prompt_patterns_are_tuples(self):
-        from transport.login import KiroLoginFlow
-        for p in KiroLoginFlow()._prompt_patterns():
-            self.assertIsInstance(p, tuple)
-            self.assertEqual(len(p), 2)
 
     def test_claude_prompt_patterns_is_list(self):
         from transport.login import ClaudeLoginFlow
@@ -1084,37 +980,6 @@ class TestCodexDeviceLoginOutput(unittest.TestCase):
             self._parse([b"https://auth.openai.com/codex/device\n"], require_code=False),
             ("https://auth.openai.com/codex/device", None),
         )
-
-
-class TestKiroPostUrlProfileSelector(unittest.TestCase):
-    """kiro-cli's Identity Center profile selector, shown after the device
-    grant, is answered with Enter (the default profile) by the PTY drain."""
-
-    def test_identity_center_answers_profile_selector_with_enter(self):
-        from transport.login import KiroLoginFlow
-        flow = KiroLoginFlow()
-        flow._pending = {
-            "method": "identity-center",
-            "provider": {"start_url": "https://d-123.awsapps.com/start/", "region": "ap-southeast-2"},
-        }
-        answers = {p.pattern: a for p, a in flow._post_url_prompt_patterns()}
-        self.assertEqual(answers, {"Select an IAM Identity Center profile": b"\n"})
-        # Not answered pre-URL: it would never appear before the grant.
-        self.assertNotIn(
-            "Select an IAM Identity Center profile",
-            [p.pattern for p, _ in flow._prompt_patterns()],
-        )
-
-    def test_builder_id_has_no_post_url_prompts(self):
-        from transport.login import KiroLoginFlow
-        flow = KiroLoginFlow()
-        flow._pending = {"method": "builder-id", "provider": None}
-        self.assertEqual(flow._post_url_prompt_patterns(), [])
-
-    def test_other_backends_default_to_none(self):
-        from transport.login import ClaudeLoginFlow, CodexLoginFlow
-        self.assertEqual(ClaudeLoginFlow()._post_url_prompt_patterns(), [])
-        self.assertEqual(CodexLoginFlow()._post_url_prompt_patterns(), [])
 
 
 class TestPtyDrainAnswersPostUrlPrompts(unittest.TestCase):

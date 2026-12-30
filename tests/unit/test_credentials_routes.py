@@ -268,69 +268,8 @@ class TestKiroDeviceFlowRoutesPassMethod(_BaseRouteTest):
         calls = self._call("_handle_login_kiro_builder_id_post", {})
         self.assertEqual(calls, [{"method": "builder-id", "provider": None}])
 
-    def test_named_builder_id_login_allows_existing_default_credential(self):
-        import transport.login as login_mod
-        lc = types.SimpleNamespace(
-            _read_auth_file=lambda: "synthetic-default",
-            _initiate_login=lambda podman, **kwargs: {"login_url": "https://example.invalid", "profile": kwargs["profile"]},
-        )
-        with patch.object(login_mod, "_lc", return_value=lc), \
-             patch.object(login_mod, "_get_podman", return_value=FakePodmanClient()), \
-             patch.object(login_mod.KIRO_FLOW, "_pending", None):
-            req = _make_request({"profile": "work"})
-            response = _run(login_mod._handle_login_kiro_builder_id_post(req))
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(req._kiro_profile, "work")
-
-
 class TestGetLoginStatus(_BaseRouteTest):
     """GET /login/{backend} returns status with no secret values."""
-
-    def test_kiro_get_unconfigured(self):
-        from transport.login import _handle_login_kiro_get
-        req = _make_request()
-        resp = _run(_handle_login_kiro_get(req))
-        self.assertEqual(resp.status_code, 200)
-        data = _json_data(resp)
-        self.assertFalse(data["configured"])
-        self.assertIsNone(data["method"])
-        self.assertIsNone(data["pending_flow"])
-
-    def test_kiro_get_configured(self):
-        self._store.put("kiro", "api-key", "kiro-secret-key-value")
-        from transport.login import _handle_login_kiro_get
-        req = _make_request()
-        resp = _run(_handle_login_kiro_get(req))
-        data = _json_data(resp)
-        self.assertTrue(data["configured"])
-        self.assertEqual(data["method"], "api-key")
-        # Secret value must not appear
-        raw = resp.body.decode() if isinstance(resp.body, bytes) else json.dumps(data)
-        self.assertNotIn("kiro-secret-key-value", raw)
-
-    def test_kiro_get_identity_center_defaults(self):
-        """Spec: GET /login/kiro exposes configured Identity Center defaults as
-        identity_center.start_url / identity_center.region."""
-        import transport.login as login_mod
-        from transport.config import Config
-        orig_cfg = login_mod.cfg
-        try:
-            login_mod.cfg = Config(
-                ga_crew_agent="kiro",
-                kiro_identity_provider="https://my-sso.awsapps.com/start",
-                kiro_region="us-east-1",
-            )
-            from transport.login import _handle_login_kiro_get
-            resp = _run(_handle_login_kiro_get(_make_request()))
-            data = _json_data(resp)
-            self.assertIn("identity_center", data)
-            self.assertEqual(
-                data["identity_center"]["start_url"],
-                "https://my-sso.awsapps.com/start",
-            )
-            self.assertEqual(data["identity_center"]["region"], "us-east-1")
-        finally:
-            login_mod.cfg = orig_cfg
 
     def test_kiro_get_identity_center_defaults_while_flow_pending(self):
         """A pending (possibly stale) flow must not hide the IDC defaults."""
@@ -357,12 +296,6 @@ class TestGetLoginStatus(_BaseRouteTest):
         finally:
             login_mod.cfg = orig_cfg
             login_mod.KIRO_FLOW._pending = orig_pending
-
-    def test_kiro_get_no_identity_center_when_unconfigured(self):
-        """No identity_center block when KIRO_IDENTITY_PROVIDER/KIRO_REGION unset."""
-        from transport.login import _handle_login_kiro_get
-        resp = _run(_handle_login_kiro_get(_make_request()))
-        self.assertNotIn("identity_center", _json_data(resp))
 
     def test_claude_get_unconfigured(self):
         from transport.login import _handle_login_claude_get_new
@@ -565,7 +498,7 @@ class TestLogoutCancelsAndClears(_LogoutHarness):
                 self.assertIsNone(self._store.get(backend, "work"))
 
     def test_pending_flow_with_nothing_stored_is_cancelled(self):
-        for backend in ("kiro", "claude", "codex"):
+        for backend in ("claude", "codex"):
             with self.subTest(backend=backend):
                 self.abort_calls.clear()
                 self.audits.clear()
@@ -577,7 +510,7 @@ class TestLogoutCancelsAndClears(_LogoutHarness):
                 self.assertEqual(self.audits, [])
 
     def test_nothing_pending_or_stored_is_idempotent_and_silent(self):
-        for backend in ("kiro", "claude", "codex"):
+        for backend in ("claude", "codex"):
             with self.subTest(backend=backend):
                 self.audits.clear()
                 resp = self._logout(backend)
@@ -600,14 +533,6 @@ class TestLogoutCancelsAndClears(_LogoutHarness):
                 self.assertEqual(_json_data(resp), {"status": "logged_out"})
                 self.assertIsNone(self._store.get(backend))
                 self.assertEqual(self.audits, [("logout", "success", self.ACCOUNTS[backend])])
-
-    def test_legacy_device_credential_file_is_removed(self):
-        for backend in ("kiro", "claude", "codex"):
-            with self.subTest(backend=backend):
-                self._write_legacy(backend)
-                resp = self._logout(backend)
-                self.assertEqual(resp.status_code, 200)
-                self.assertFalse(os.path.exists(self.legacy[backend]))
 
     def test_pending_flow_and_store_credential_both_cleared(self):
         self._store.put("claude", "oauth", b"tar-bytes")
@@ -636,17 +561,9 @@ class TestLogoutCancelsAndClears(_LogoutHarness):
         self.assertEqual(resp.status_code, 500)
         self.assertEqual(_json_data(resp)["status"], "error")
         self.assertIsNone(self._store.get("kiro"))
-        self.assertFalse(os.path.exists(self.legacy["kiro"]))
+        # The legacy ga-kiro-auth file is kept for rollback; logout no longer touches it.
+        self.assertTrue(os.path.exists(self.legacy["kiro"]))
         self.assertEqual(self.abort_calls, [])
-
-    def test_legacy_file_removal_failure_is_500(self):
-        # A directory at the legacy path cannot be unlinked, so the removal fails.
-        os.mkdir(self.legacy["kiro"])
-        resp = self._logout("kiro")
-        self.assertEqual(resp.status_code, 500)
-        self.assertEqual(_json_data(resp)["status"], "error")
-        self.assertEqual(self.audits, [("logout", "failure", "academy")])
-
 
 class TestLogoutLeavesRunningCrews(_LogoutHarness):
     """POST /logout/{backend} never executes into, restarts or stops a running crew (TRN-258)."""
@@ -660,7 +577,7 @@ class TestLogoutLeavesRunningCrews(_LogoutHarness):
         before = {cid: dict(info) for cid, info in self.crews.items()}
         self._store.put("kiro", "builder-id", "rows")
         self._write_legacy("claude")
-        for backend in ("kiro", "claude", "codex"):
+        for backend in ("claude", "codex"):
             resp = self._logout(backend)
             self.assertEqual(resp.status_code, 200)
         self.assertEqual(self.podman.calls, [])
@@ -776,7 +693,6 @@ class TestCompletionCommitsOnlyWhileCurrent(_CompletionRouteHarness):
     def test_completion_cancelled_between_poll_and_commit_for_each_backend(self):
         import transport.login as login_mod
         cases = (
-            ("kiro", login_mod.KIRO_FLOW, login_mod._handle_login_get, "ga-login-k1", "started", "kiro-auth-rows"),
             ("claude", login_mod.CLAUDE_FLOW, login_mod._handle_claude_login_get, "ga-claude-login-c1", "awaiting_code", b"tar-bytes"),
             ("codex", login_mod.CODEX_FLOW, login_mod._handle_codex_login_get, "ga-codex-login-c1", "started", b"tar-bytes"),
         )
@@ -809,23 +725,6 @@ class TestCompletionCommitsOnlyWhileCurrent(_CompletionRouteHarness):
                     self.assertIsNone(status["pending_flow"])
                     self.assertFalse(status["configured"])
 
-    def test_kiro_completion_injects_only_into_kiro_crews(self):
-        import transport.login as login_mod
-        login_mod.KIRO_FLOW._pending = self._pending("ga-login-k2")
-        self.lc._read_auth_from_crew = lambda podman, container, *_a, **_k: "kiro-auth-rows"
-        self.crews.update({
-            "kiro-run": {"status": "running", "container": "c-kiro", "acp_backend": "kiro"},
-            "no-field": {"status": "running", "container": "c-nofield"},
-            "claude-run": {"status": "running", "container": "c-claude", "acp_backend": "claude"},
-            "codex-run": {"status": "running", "container": "c-codex", "acp_backend": "codex"},
-        })
-        from transport.login import _handle_login_get
-        resp = _run(_handle_login_get(_make_request()))
-        self.assertEqual(_json_data(resp), {"status": "complete"})
-        self.assertEqual(sorted(self.injected), ["c-kiro", "c-nofield"])
-        self.assertEqual(self._store.get("kiro")["method"], "builder-id")
-        self.assertIsNone(login_mod.KIRO_FLOW.state)
-
     def test_claude_completion_commits_when_current(self):
         import transport.login as login_mod
         login_mod.CLAUDE_FLOW._pending = self._pending("ga-claude-login-c2", "awaiting_code")
@@ -856,7 +755,6 @@ class TestCompletionCommitsOnlyWhileCurrent(_CompletionRouteHarness):
     def test_store_failure_keeps_flow_pending_and_allows_retry_for_each_backend(self):
         import transport.login as login_mod
         cases = (
-            ("kiro", login_mod.KIRO_FLOW, login_mod._handle_login_get, "started", "synthetic rows"),
             ("claude", login_mod.CLAUDE_FLOW, login_mod._handle_claude_login_get, "awaiting_code", b"synthetic archive"),
             ("codex", login_mod.CODEX_FLOW, login_mod._handle_codex_login_get, "started", b"synthetic archive"),
         )
@@ -902,7 +800,6 @@ class TestCompletionCommitsOnlyWhileCurrent(_CompletionRouteHarness):
     def test_completion_propagates_only_to_matching_backend_and_profile_crews(self):
         import transport.login as login_mod
         cases = (
-            ("kiro", login_mod.KIRO_FLOW, login_mod._handle_login_get, "_inject_auth", "claude", "started", "synthetic rows"),
             ("claude", login_mod.CLAUDE_FLOW, login_mod._handle_claude_login_get, "_inject_claude_auth", "codex", "awaiting_code", b"synthetic archive"),
             ("codex", login_mod.CODEX_FLOW, login_mod._handle_codex_login_get, "_inject_codex_auth", "claude", "started", b"synthetic archive"),
         )
@@ -936,7 +833,6 @@ class TestCompletionCommitsOnlyWhileCurrent(_CompletionRouteHarness):
     def test_propagation_failure_after_commit_does_not_change_outcome_for_each_backend(self):
         import transport.login as login_mod
         cases = (
-            ("kiro", login_mod.KIRO_FLOW, login_mod._handle_login_get, "_inject_auth", "started", "synthetic rows"),
             ("claude", login_mod.CLAUDE_FLOW, login_mod._handle_claude_login_get, "_inject_claude_auth", "awaiting_code", b"synthetic archive"),
             ("codex", login_mod.CODEX_FLOW, login_mod._handle_codex_login_get, "_inject_codex_auth", "started", b"synthetic archive"),
         )
@@ -989,20 +885,6 @@ class TestCompletionCommitsOnlyWhileCurrent(_CompletionRouteHarness):
         self.crews["selected"] = {"status": "running", "container": "c-selected", "acp_backend": "codex", "acp_profile": "work"}
         self.assertEqual(login_mod._propagate_oauth(self.podman, "codex", "work", b"x"), [])
         self.assertEqual(sent, [])
-
-    def test_named_kiro_completion_does_not_replace_default_archive(self):
-        import transport.login as login_mod
-        login_mod.KIRO_FLOW._pending = {**self._pending("login-container"), "profile": "work"}
-        self.lc._read_auth_from_crew = lambda podman, container, *_a, **_k: "synthetic rows"
-        resp = _run(login_mod._handle_login_get(_make_request()))
-        self.assertEqual(_json_data(resp), {"status": "complete"})
-        self.assertEqual(self._store.get("kiro", "work")["payload"], b"synthetic rows")
-        self.assertEqual(self.written, [])
-
-
-if __name__ == "__main__":
-    unittest.main()
-
 
 # ── Task 2.10: TestProfileParam, TestProfilesRoute, TestProfileTargetedLogout ─
 
@@ -1179,91 +1061,6 @@ class TestFlowNotAbortedByDifferentProfileLogout(_LogoutHarness):
         resp = _run(handler(_make_request(query_params={"profile": "corp"})))
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(_json_data(resp)["status"], "logged_out")
-
-
-class TestKiroIdcCompletionWaitsForProfile(_CompletionRouteHarness):
-    """Identity Center completion stores a credential only once kiro-cli has
-    written api.codewhisperer.profile; until then it reports pending, and it
-    never stores a profile-less credential."""
-
-    @staticmethod
-    def _payload(with_profile: bool) -> str:
-        import base64
-        import json
-        state = [["api.codewhisperer.profile", json.dumps({"arn": "arn:x", "profile_name": "P"})]] if with_profile else []
-        return base64.b64encode(json.dumps(
-            {"v": 2, "auth_kv": [["kirocli:odic:token", "t"]], "state": state}
-        ).encode()).decode()
-
-    def setUp(self) -> None:
-        super().setUp()
-        from transport.lifecycle import _auth_payload_has_profile
-        self.lc._auth_payload_has_profile = _auth_payload_has_profile
-
-    def _idc_pending(self, container: str) -> dict:
-        p = self._pending(container)
-        p["provider"] = {"start_url": "https://x.awsapps.com/start/", "region": "ap-southeast-2"}
-        return p
-
-    def test_token_without_profile_is_pending_and_keeps_container(self):
-        import transport.login as login_mod
-        login_mod.KIRO_FLOW._pending = self._idc_pending("ga-login-p1")
-        self.lc._read_auth_from_crew = lambda podman, container, *_a, **_k: self._payload(False)
-        from transport.login import _handle_login_get
-        resp = _json_data(_run(_handle_login_get(_make_request())))
-        self.assertEqual(resp["status"], "pending")
-        self.assertIsNone(self._store.get("kiro"))
-        self.assertEqual(self.injected, [])
-        self.assertIsNotNone(login_mod.KIRO_FLOW.state)  # container kept for kiro-cli
-        self.assertIn("profile_wait_started", login_mod.KIRO_FLOW._pending)
-
-    def test_profile_arrives_on_later_poll_then_stored(self):
-        import transport.login as login_mod
-        login_mod.KIRO_FLOW._pending = self._idc_pending("ga-login-p2")
-        payloads = iter([self._payload(False), self._payload(True)])
-        self.lc._read_auth_from_crew = lambda podman, container, *_a, **_k: next(payloads)
-        from transport.login import _handle_login_get
-        self.assertEqual(_json_data(_run(_handle_login_get(_make_request())))["status"], "pending")
-        self.assertEqual(_json_data(_run(_handle_login_get(_make_request()))), {"status": "complete"})
-        self.assertEqual(self._store.get("kiro")["method"], "identity-center")
-
-    def test_no_profile_after_deadline_fails_and_stores_nothing(self):
-        import transport.login as login_mod
-        pending = self._idc_pending("ga-login-p3")
-        pending["profile_wait_started"] = self._time.time() - login_mod._KIRO_PROFILE_WAIT_SECS - 1
-        login_mod.KIRO_FLOW._pending = pending
-        self.lc._read_auth_from_crew = lambda podman, container, *_a, **_k: self._payload(False)
-        from transport.login import _handle_login_get
-        resp = _run(_handle_login_get(_make_request()))
-        body = _json_data(resp)
-        self.assertEqual(body["status"], "error")
-        self.assertIn("did not select a Kiro profile", body["error"])
-        self.assertIsNone(self._store.get("kiro"))
-        self.assertEqual(self.written, [])
-        self.assertIsNone(login_mod.KIRO_FLOW.state)
-
-    def test_capture_is_non_blocking(self):
-        import transport.login as login_mod
-        login_mod.KIRO_FLOW._pending = self._idc_pending("ga-login-p4")
-        seen = {}
-
-        def capture(podman, container, *args, **kwargs):
-            seen["retries"] = args[0] if args else kwargs.get("profile_wait_retries")
-            return None
-
-        self.lc._read_auth_from_crew = capture
-        from transport.login import _handle_login_get
-        _run(_handle_login_get(_make_request()))
-        self.assertEqual(seen["retries"], 0)
-
-
-class TestAuthPayloadHasProfile(unittest.TestCase):
-    def test_detects_profile_row(self):
-        from transport.lifecycle import _auth_payload_has_profile
-        p = TestKiroIdcCompletionWaitsForProfile._payload
-        self.assertTrue(_auth_payload_has_profile(p(True)))
-        self.assertFalse(_auth_payload_has_profile(p(False)))
-        self.assertFalse(_auth_payload_has_profile("not-base64!"))
 
 
 # ── TRN-415: api-key login with optional URL ──────────────────────────────────

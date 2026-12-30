@@ -92,9 +92,7 @@ def _wait_for_gateway(base_url: str, timeout_secs: float = 60.0) -> None:
             last = exc.__class__.__name__
         time.sleep(1.0)
     raise RuntimeError(f"login gateway not ready after {timeout_secs:.0f}s ({last})")
-# How long an Identity Center login may wait, after the token lands, for
-# kiro-cli to fetch the account's Kiro profiles and write the selected one.
-_KIRO_PROFILE_WAIT_SECS = 180.0
+# How long a Claude login may wait for approval after the code is sent.
 _CLAUDE_LOGIN_APPROVAL_DEADLINE_SECS = 900.0
 _CLAUDE_LOGIN_CODE_DEADLINE_SECS = 120.0
 _CODEX_LOGIN_TTL_SECS = 900.0
@@ -246,7 +244,7 @@ class LoginFlow(ABC):
 
     @abstractmethod
     def _binary_name(self) -> str:
-        """Return the CLI binary name (e.g. "kiro-cli", "claude", "codex-acp")."""
+        """Return the CLI binary name (e.g. "claude", "codex-acp")."""
 
     @abstractmethod
     def _login_cmd(self) -> list[str]:
@@ -674,137 +672,40 @@ def _complete_response(failed: list[str]) -> JSONResponse:
 # ── Kiro flow ─────────────────────────────────────────────────────────────────
 
 
-class KiroLoginFlow(LoginFlow):
-    """Device-code login flow for the kiro-cli backend."""
+class KiroLoginFlow:
+    """KiroCrew (KAS) device sign-in in an ephemeral login container (TRN-440 section 4).
+
+    The container runs the pinned image's gateway. The owner cookie is minted in
+    the container, and the device flow runs through ``/api/kas-login``. No PTY
+    and no kiro-cli are involved. The pending state, the TTL, and the commit
+    guard follow the same rules the PTY flows used.
+    """
 
     backend = "kiro"
     container_prefix = _GA_LOGIN_CONTAINER_PREFIX
     image_key = "kc_base_image"
 
-    def _binary_name(self) -> str:
-        return "kiro-cli"
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._pending: dict | None = None
 
-    def initiate(
-        self, podman, method: str | None = None, provider: dict | None = None,
-        profile: str = "default",
-    ) -> dict:
-        """Start a kiro device flow for *method* (builder-id or identity-center).
+    # ── Shared state helpers ──────────────────────────────────────────────────
 
-        With no *method*, identity-center is used when KIRO_IDENTITY_PROVIDER and
-        KIRO_REGION are both configured, else builder-id. For identity-center a
-        missing *provider* falls back to the configured start URL and region.
+    @property
+    def state(self) -> dict | None:
+        """Current pending-flow state dict, or None when idle."""
+        return self._pending
 
-        *profile* is the credential profile this flow targets; recorded in
-        ``_pending`` so the completion handler stores the credential in the
-        correct profile slot.
-        """
-        if method is None:
-            method = (
-                "identity-center"
-                if cfg.kiro_identity_provider and cfg.kiro_region
-                else "builder-id"
-            )
-        if method == "identity-center":
-            provider = provider or {
-                "start_url": cfg.kiro_identity_provider,
-                "region": cfg.kiro_region,
-            }
-        else:
-            provider = None
-        return super().initiate(
-            podman,
-            pending_extra={"method": method, "provider": provider, "profile": profile},
-        )
-
-    def _provider(self) -> dict | None:
-        pending = self._pending
-        return pending.get("provider") if pending else None
-
-    def _login_cmd(self) -> list[str]:
-        # --license picks the login method, not a subscription tier: pro is
-        # Identity Center, free is Builder ID / social. Passing it explicitly
-        # skips kiro-cli's "Select login method" menu.
-        cmd = ["kiro-cli", "login", "--use-device-flow"]
-        provider = self._provider()
-        if provider:
-            cmd += [
-                "--license", "pro",
-                "--identity-provider", provider["start_url"],
-                "--region", provider["region"],
-            ]
-        else:
-            cmd += ["--license", "free"]
-        return cmd
-
-    def _prompt_patterns(self) -> list:
-        # --license skips the method menu (kept as a fallback). With
-        # --identity-provider/--region, kiro-cli still shows the Start URL and
-        # Region prompts but pre-fills them, so a bare Enter accepts the value;
-        # typing it again would append to the pre-filled text.
-        import re
-        patterns = [(re.compile(r"Select login method"), b"\n")]
-        if self._provider():
-            patterns += [
-                (re.compile(r"Start URL"), b"\n"),
-                (re.compile(r"Region"), b"\n"),
-            ]
-        return patterns
-
-    def _post_url_prompt_patterns(self) -> list:
-        # After an Identity Center grant kiro-cli asks which Kiro profile to
-        # use ("Select an IAM Identity Center profile") unless it can pick one
-        # itself. Enter accepts the highlighted (default) profile. Unanswered,
-        # kiro-cli never writes api.codewhisperer.profile and every crew the
-        # credential is injected into fails with "No profile selected".
-        import re
-        if not self._provider():
-            return []
-        return [(re.compile(r"Select an IAM Identity Center profile"), b"\n")]
-
-    def _url_patterns(self) -> list:
-        import re
-        return [
-            re.compile(r"Open this URL[:\s]+(https?://\S+)"),
-            re.compile(r"(https?://\S+user_code=\S+)"),
-        ]
-
-    def _code_pattern(self):
-        import re
-        return re.compile(r"(?:user_code=|[Cc]ode[:\s]+)([A-Z0-9-]{4,})")
-
-    def _ttl_secs(self) -> float:
-        return _KIRO_LOGIN_TTL_SECS
-
-    def auth_exists(self) -> bool:
-        try:
-            from lifecycle import _read_auth_file  # container
-        except ModuleNotFoundError:
-            from transport.lifecycle import _read_auth_file  # local dev
-        return bool(_read_auth_file())
-
-    def write_auth(self, podman, container: str, auth_b64: str) -> None:
-        try:
-            from lifecycle import _write_auth_file  # container
-        except ModuleNotFoundError:
-            from transport.lifecycle import _write_auth_file  # local dev
-        _write_auth_file(auth_b64)
-
-    def inject_auth(self, podman, container: str) -> None:
-        try:
-            from lifecycle import _inject_auth  # container
-        except ModuleNotFoundError:
-            from transport.lifecycle import _inject_auth  # local dev
-        _inject_auth(podman, container, "")  # auth_b64 read from file in inject_auth
-
-    def poll(self, podman):
-        try:
-            from lifecycle import _read_auth_from_crew  # container
-        except ModuleNotFoundError:
-            from transport.lifecycle import _read_auth_from_crew  # local dev
-        container = self._pending.get("container") if self._pending else None
-        if not container:
-            return None
-        return _read_auth_from_crew(podman, container)
+    def is_expired(self) -> bool:
+        """True when the in-progress flow has exceeded its TTL."""
+        with self._lock:
+            pending = self._pending
+        if pending is None:
+            return False
+        started_at = pending.get("started_at")
+        if started_at is None:
+            return False
+        return time.time() - started_at > _KIRO_LOGIN_TTL_SECS
 
     def _container_create_payload(self, name: str) -> dict:
         return {
@@ -814,16 +715,56 @@ class KiroLoginFlow(LoginFlow):
             "Networks": {GA_STARBOARD_NETWORK: {}},
         }
 
+    def start_container(self, podman) -> str:
+        """Create and start an ephemeral login container. Not registered in the crew registry."""
+        token = secrets.token_hex(8)
+        name = f"{self.container_prefix}{token}"
+        podman._req(
+            "POST", "/libpod/containers/create",
+            json=self._container_create_payload(name),
+        )
+        try:
+            podman.container_start(name)
+        except Exception:
+            removed = self._nuke_container(podman, name)
+            if removed is False:
+                raise RuntimeError(f"Login container failed to start and cleanup failed: {name}") from None
+            raise RuntimeError("Login container failed to start and was removed.") from None
+        logger.info("[kiro] Started ephemeral login container %s", name)
+        return name
 
-    # ── KAS sign-in through the login container's gateway (TRN-440 section 4) ──
+    def _nuke_container(self, podman, name: str) -> bool:
+        """Best-effort stop and remove of a login container. Refuses any non-login name."""
+        if not name.startswith(self.container_prefix):
+            logger.warning("[kiro] Refusing to nuke non-login container: %r", name)
+            return False
+        try:
+            podman.container_stop(name)
+        except Exception:
+            pass
+        try:
+            podman.container_remove(name)
+        except Exception as exc:
+            if getattr(getattr(exc, "response", None), "status_code", None) != 404:
+                logger.warning("[kiro] Login container removal failed: %s", name)
+                return False
+        return True
+
+    def commit_if_current(self, pending: dict, store_fn) -> bool:
+        """Store a completed sign-in only if its flow is still live (see LoginFlow.commit_if_current)."""
+        with _credential_transaction_lock:
+            with self._lock:
+                if self._pending is not pending:
+                    return False
+                store_fn()
+                self._pending = None
+                return True
+
+    # ── Sign-in ───────────────────────────────────────────────────────────────
 
     def initiate(self, podman, method: str | None = None, provider: dict | None = None,
                  profile: str = "default") -> dict:
         """Start a KiroCrew (KAS) device sign-in in an ephemeral login container.
-
-        The container runs the pinned image's gateway. The owner cookie is minted
-        in the container, and the device flow runs through ``/api/kas-login``, so
-        no PTY or kiro-cli is involved.
 
         Returns ``{"login_url", "code"}``, ``{"login_pending": True}``, or
         ``{"error": str}``, as the lifecycle wrapper expects.
@@ -846,7 +787,6 @@ class KiroLoginFlow(LoginFlow):
                     "container": None,
                     "started_at": time.time(),
                     "state": "starting",
-                    "kas": True,
                     "method": method,
                     "provider": provider,
                     "profile": profile,
@@ -950,6 +890,7 @@ class KiroLoginFlow(LoginFlow):
                 self._pending = None
         logger.info("[kiro] Aborted pending KAS sign-in")
         return True
+
 
 # ── Claude flow ───────────────────────────────────────────────────────────────
 
@@ -1248,10 +1189,10 @@ def _backend_not_enabled_message(backend: str) -> str:
 async def _handle_login_post(
     request: Request, method: str | None = None, provider: dict | None = None
 ) -> Response:
-    """POST /login — initiate kiro-cli device auth via an ephemeral temp container.
+    """POST /login — start a Kiro (KAS) device sign-in in an ephemeral login container.
 
     State machine guard:
-      - 409 if ga-kiro-auth already exists and is non-empty (already authenticated)
+      - 409 if a Kiro credential is already stored (already authenticated)
       - 409 if a login flow is already pending
 
     Delegates to _lc()._initiate_login() for the actual container start and PTY flow.
@@ -1264,7 +1205,7 @@ async def _handle_login_post(
     """
     # The legacy bare /login route retains its existing guard. Profile-aware
     # device routes replace the selected profile only when login completes.
-    if method is None and _lc()._read_auth_file():
+    if method is None and _cred_store.get("kiro", "default"):
         return PlainTextResponse(
             "Already authenticated. Run 'ghostship auth logout kiro' first.",
             status_code=409,
@@ -1300,10 +1241,10 @@ async def _handle_login_post(
 
 
 async def _handle_login_get(request: Request) -> Response:
-    """GET /login — poll whether the kiro-cli device auth flow has completed.
+    """GET /login — poll whether the Kiro (KAS) sign-in has completed.
 
     Returns {status: "pending"} while the browser flow is in progress.
-    On completion: writes ga-kiro-auth, injects auth into all running crews,
+    On completion: stores the KAS vault, injects it into all running crews,
     nukes the temp container, clears _login_pending, returns {status: "complete"}.
     Returns 404 if no login flow is in progress.
     """
@@ -1325,100 +1266,12 @@ async def _handle_login_get(request: Request) -> Response:
     if pending.get("kas"):
         return await _handle_kas_login_get(request, pending, podman)
 
-    # Non-blocking read: this is an async handler polled by the CLI, so it must
-    # not sleep waiting for the profile. The profile wait is tracked across
-    # polls below instead.
-    auth_b64 = await asyncio.to_thread(
-        _lc()._read_auth_from_crew, podman, container, 0,
+    # Every Kiro sign-in is a KAS sign-in (see _handle_kas_login_get). Anything else is
+    # stale state from an earlier release; the user starts the sign-in again.
+    return JSONResponse(
+        {"status": "error", "error": "Unsupported sign-in state. Start the Kiro sign-in again."},
+        status_code=409,
     )
-    if not auth_b64:
-        return JSONResponse({"status": "pending"})
-
-    _provider = pending.get("provider")
-
-    # Identity Center: after the grant kiro-cli still has to fetch the account's
-    # Kiro profiles and write api.codewhisperer.profile, which can take well
-    # over 30s. Keep the login container alive and report pending until it
-    # does; a credential without a profile fails every crew with "No profile
-    # selected", so never store one.
-    if _provider and not _lc()._auth_payload_has_profile(auth_b64):
-        with KIRO_FLOW._lock:
-            if KIRO_FLOW._pending is not pending:
-                return JSONResponse({"status": "cancelled"})
-            waited_since = pending.setdefault("profile_wait_started", time.time())
-        if time.time() - waited_since < _KIRO_PROFILE_WAIT_SECS:
-            return JSONResponse({"status": "pending", "detail": "waiting for kiro-cli to select a Kiro profile"})
-        logger.error(
-            "[kiro] No Kiro profile after %.0fs; not storing a profile-less credential",
-            _KIRO_PROFILE_WAIT_SECS,
-        )
-        with KIRO_FLOW._lock:
-            if KIRO_FLOW._pending is pending:
-                KIRO_FLOW._pending = None
-        _nuke_pending_container(KIRO_FLOW, podman, pending)
-        _security.audit_auth_event(
-            action="login", outcome="failure", account="academy",
-            source=_request_source(request), emit=logger.info,
-        )
-        return JSONResponse(
-            {"status": "error",
-             "error": (
-                 "Signed in, but kiro-cli did not select a Kiro profile within "
-                 f"{_KIRO_PROFILE_WAIT_SECS:.0f}s, so no credential was stored. "
-                 "Check the transport log for the login CLI output and retry."
-             )},
-            status_code=502,
-        )
-
-    # ── Auth complete ─────────────────────────────────────────────────────────
-    # The legacy file write and the credential-store put run inside the flow's
-    # commit, so a logout that cancels this flow first stores nothing.
-    _method = "identity-center" if _provider else "builder-id"
-    _profile = pending.get("profile", "default")
-
-    def _store() -> None:
-        _cred_store.put(
-            "kiro", _method,
-            auth_b64.encode("utf-8") if isinstance(auth_b64, str) else auth_b64,
-            provider=_provider, profile=_profile,
-        )
-        if _profile == "default":
-            _lc()._write_auth_file(auth_b64)
-
-    try:
-        committed = KIRO_FLOW.commit_if_current(pending, _store)
-    except Exception as e:
-        # Keep the login container and pending state so the next poll can retry,
-        # rather than discarding the only copy of the credential.
-        logger.error("Could not persist kiro credential for profile %s", _profile)
-        _security.audit_auth_event(
-            action="login", outcome="failure", account="academy",
-            source=_request_source(request), emit=logger.info,
-        )
-        return JSONResponse(
-            {"status": "error",
-             "error": "Login completed but the credential could not be saved; poll again to retry."},
-            status_code=500,
-        )
-    if not committed:
-        _nuke_pending_container(KIRO_FLOW, podman, pending)
-        return JSONResponse({"status": "cancelled"})
-
-    _nuke_pending_container(KIRO_FLOW, podman, pending)
-
-    # The credential is durably stored; propagation cannot change the outcome.
-    failed = await asyncio.to_thread(
-        _propagate_credential, podman, "kiro", _profile,
-        lambda pm, container: _lc()._inject_auth(pm, container, auth_b64),
-    )
-    _forget_kiro_signin_state(_profile)
-
-    _security.audit_auth_event(
-        action="login", outcome="success", account="academy",
-        source=_request_source(request),
-        emit=logger.info,
-    )
-    return _complete_response(failed)
 
 
 async def _handle_kas_login_get(request: Request, pending: dict, podman) -> Response:
@@ -1427,7 +1280,7 @@ async def _handle_kas_login_get(request: Request, pending: dict, podman) -> Resp
     ``choose_profile`` is answered by picking the first offered profile, as the
     plan specifies (parity with accepting the default). The vault is stored only
     after the gateway reports ``authorized``. Propagation to running crews is not
-    done here: section 5 replaces the kiro-cli injection it used to do.
+    then injected into running Kiro crews of the same profile.
     """
     result = await asyncio.to_thread(KIRO_FLOW.kas_poll, podman, pending, None)
     status = result.get("status")
@@ -1475,12 +1328,18 @@ async def _handle_kas_login_get(request: Request, pending: dict, podman) -> Resp
         return JSONResponse({"status": "cancelled"})
 
     _nuke_pending_container(KIRO_FLOW, podman, pending)
+
+    # The credential is durably stored; propagation cannot change the outcome.
+    failed = await asyncio.to_thread(
+        _propagate_credential, podman, "kiro", _profile,
+        lambda pm, container: _lc()._inject_auth(pm, container, bundle_b64),
+    )
     _forget_kiro_signin_state(_profile)
     _security.audit_auth_event(
         action="login", outcome="success", account="academy",
         source=_request_source(request), emit=logger.info,
     )
-    return _complete_response([])
+    return _complete_response(failed)
 
 
 async def _fail_kas_login(podman, pending: dict, message: str) -> Response:
@@ -1827,7 +1686,7 @@ async def _handle_login_kiro_get(request: Request) -> Response:
             resp["identity_center"] = ic
         return JSONResponse(resp)
     # Flow in progress — delegate to the existing polling handler
-    # which also drives completion and writes ga-kiro-auth. Keep the Identity
+    # which also drives completion. Keep the Identity
     # Center defaults on its JSON responses too, or the CLI loses them while a
     # stale flow is pending.
     poll = await _handle_login_get(request)
@@ -2000,7 +1859,8 @@ def _logout_locked(backend: str, request: Request) -> Response:
 
     lc = _lc()
     if backend == "kiro":
-        abort_fn, legacy_path, account = lc._abort_pending_login, lc._auth_file_path(), "academy"
+        # Kiro (KAS) keeps no legacy file: the credential store is the only copy.
+        abort_fn, legacy_path, account = lc._abort_pending_login, None, "academy"
         flow = KIRO_FLOW
     elif backend == "claude":
         abort_fn, legacy_path, account = lc._abort_claude_pending_login, lc._claude_auth_file_path(), "claude"
@@ -2037,7 +1897,7 @@ def _logout_locked(backend: str, request: Request) -> Response:
         logger.error("Could not delete %s credential from store: %s", backend, e)
         failed = True
     # Legacy auth file corresponds to the default profile only; skip for others.
-    if profile == "default":
+    if legacy_path is not None and profile == "default":
         try:
             legacy_path.unlink()
             legacy_removed = True
