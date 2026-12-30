@@ -467,8 +467,8 @@ class TestLoginFlowInitiateCancelledDuringStart(unittest.TestCase):
         self.assertFalse(podman.container_exists("ga-login-old"))
 
 
-class TestLoginFlowInitiateCancelledDuringPTY(unittest.TestCase):
-    """LoginFlow.initiate: a logout during the PTY URL read must not clear or hand out a newer flow."""
+class TestLoginFlowInitiateCancelledDuringStart(unittest.TestCase):
+    """KiroLoginFlow.initiate (KAS): a logout during the sign-in start must not clear or hand out a newer flow."""
 
     def _flow(self):
         from transport.login import KiroLoginFlow
@@ -480,37 +480,42 @@ class TestLoginFlowInitiateCancelledDuringPTY(unittest.TestCase):
         return _Flow()
 
     def _podman(self):
-        podman = mock.Mock()
-        podman.container_exec.return_value = "kiro-cli"
-        podman.container_exec_pty_stdin.return_value = ("exec-a", mock.Mock(), b"")
-        return podman
+        return mock.Mock()
 
-    def test_failed_pty_read_does_not_clear_a_newer_flow(self):
-        from transport import lifecycle
+    def _patches(self, begin_side_effect):
+        return (
+            mock.patch("transport.login._wait_for_gateway", return_value=None),
+            mock.patch("transport.lifecycle._mint_cookie", return_value="owner-cookie"),
+            mock.patch("transport.login.kas_login_api.begin_device", side_effect=begin_side_effect),
+        )
+
+    def test_failed_start_does_not_clear_a_newer_flow(self):
         podman = self._podman()
         flow = self._flow()
         newer = {"container": "ga-login-b", "state": "started", "started_at": time.time()}
 
-        def pty_read(**kwargs):
+        def begin(*args, **kwargs):
             flow.abort(podman)     # logout cancels flow A
             flow._pending = newer  # login B takes the idle slot
-            return None, None      # A's container is gone, so no URL
+            raise RuntimeError("gateway went away")
 
-        with mock.patch.object(lifecycle, "_run_pty_login_flow", side_effect=pty_read):
+        wait, cookie, begin_patch = self._patches(begin)
+        with wait, cookie, begin_patch:
             result = flow.initiate(podman)
-        self.assertEqual(result, {"error": "cancelled"})
+        self.assertIn("error", result)
         self.assertIs(flow._pending, newer)
 
-    def test_url_read_after_cancel_is_not_returned(self):
-        from transport import lifecycle
+    def test_url_after_cancel_is_not_returned(self):
         podman = self._podman()
         flow = self._flow()
 
-        def pty_read(**kwargs):
+        def begin(*args, **kwargs):
             flow.abort(podman)
-            return "https://example.invalid/login", "ABCD-1234"
+            return {"login_id": "L1", "user_code": "ABCD-1234",
+                    "verification_uri_complete": "https://example.invalid/login"}
 
-        with mock.patch.object(lifecycle, "_run_pty_login_flow", side_effect=pty_read):
+        wait, cookie, begin_patch = self._patches(begin)
+        with wait, cookie, begin_patch:
             result = flow.initiate(podman)
         self.assertEqual(result, {"error": "cancelled"})
         self.assertIsNone(flow._pending)

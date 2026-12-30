@@ -64,6 +64,34 @@ cfg = Config.from_env()
 # ── Shared constants ──────────────────────────────────────────────────────────
 
 _KIRO_LOGIN_TTL_SECS = 900.0
+
+# KiroCrew 0.17.x gateway: port inside the login container, and the data home
+# where the KAS vault (kas/) is written by a completed sign-in (TRN-440 section 4).
+_KAS_GATEWAY_PORT = 5476
+_KAS_DATA_DIR = "/home/kirocrew/.kiro/crew"
+
+try:
+    import kas_login_api  # container: flat layout
+except ModuleNotFoundError:
+    from transport import kas_login_api  # local dev
+
+
+def _wait_for_gateway(base_url: str, timeout_secs: float = 60.0) -> None:
+    """Block until the login container's gateway answers /health, or raise."""
+    import httpx2 as httpx
+
+    deadline = time.time() + timeout_secs
+    last = "no response"
+    while time.time() < deadline:
+        try:
+            resp = httpx.get(f"{base_url}/health", timeout=5.0)
+            if resp.status_code == 200:
+                return
+            last = f"HTTP {resp.status_code}"
+        except Exception as exc:  # noqa: BLE001 - any failure means not ready yet
+            last = exc.__class__.__name__
+        time.sleep(1.0)
+    raise RuntimeError(f"login gateway not ready after {timeout_secs:.0f}s ({last})")
 # How long an Identity Center login may wait, after the token lands, for
 # kiro-cli to fetch the account's Kiro profiles and write the selected one.
 _KIRO_PROFILE_WAIT_SECS = 180.0
@@ -787,6 +815,142 @@ class KiroLoginFlow(LoginFlow):
         }
 
 
+    # ── KAS sign-in through the login container's gateway (TRN-440 section 4) ──
+
+    def initiate(self, podman, method: str | None = None, provider: dict | None = None,
+                 profile: str = "default") -> dict:
+        """Start a KiroCrew (KAS) device sign-in in an ephemeral login container.
+
+        The container runs the pinned image's gateway. The owner cookie is minted
+        in the container, and the device flow runs through ``/api/kas-login``, so
+        no PTY or kiro-cli is involved.
+
+        Returns ``{"login_url", "code"}``, ``{"login_pending": True}``, or
+        ``{"error": str}``, as the lifecycle wrapper expects.
+        """
+        if method is None:
+            method = "identity-center" if cfg.kiro_identity_provider else "builder-id"
+        if method == "identity-center":
+            provider = provider or {
+                "start_url": cfg.kiro_identity_provider,
+                "region": cfg.kiro_region,
+            }
+        else:
+            provider = None
+
+        with _credential_transaction_lock:
+            with self._lock:
+                if self._pending is not None:
+                    return {"login_pending": True}
+                pending = {
+                    "container": None,
+                    "started_at": time.time(),
+                    "state": "starting",
+                    "kas": True,
+                    "method": method,
+                    "provider": provider,
+                    "profile": profile,
+                }
+                self._pending = pending
+
+        try:
+            container = self.start_container(podman)
+        except Exception as e:
+            logger.error("[kiro] Failed to start login container: %s", e)
+            with self._lock:
+                if self._pending is pending:
+                    self._pending = None
+            return {"error": f"Failed to start login container: {e}"}
+
+        with self._lock:
+            cancelled = self._pending is not pending
+            if not cancelled:
+                pending["container"] = container
+                pending["state"] = "started"
+        if cancelled:
+            self._nuke_container(podman, container)
+            return {"error": "cancelled"}
+
+        base_url = f"http://{container}:{_KAS_GATEWAY_PORT}"
+        try:
+            _wait_for_gateway(base_url)
+            try:
+                from lifecycle import _mint_cookie  # container
+            except ModuleNotFoundError:
+                from transport.lifecycle import _mint_cookie  # local dev
+            cookie = _mint_cookie(podman, container, base_url)
+            if not cookie:
+                raise RuntimeError("could not mint an owner cookie for the login gateway")
+            begun = kas_login_api.begin_device(
+                base_url, cookie, method=method,
+                start_url=(provider or {}).get("start_url", ""),
+                region=(provider or {}).get("region", ""),
+            )
+        except Exception as e:
+            logger.error("[kiro] KAS sign-in did not start: %s", e)
+            self._nuke_container(podman, container)
+            with self._lock:
+                if self._pending is pending:
+                    self._pending = None
+            return {"error": f"Could not start the Kiro sign-in: {e}"}
+
+        with self._lock:
+            if self._pending is not pending:
+                cancelled = True
+            else:
+                pending.update(
+                    login_id=begun["login_id"], base_url=base_url, cookie=cookie,
+                    state="waiting", expires_at=begun.get("expires_at"),
+                )
+        if cancelled:
+            self._nuke_container(podman, container)
+            return {"error": "cancelled"}
+        return {"login_url": begun["verification_uri_complete"], "code": begun["user_code"]}
+
+    def kas_poll(self, podman, pending: dict, profile_arn: str | None = None) -> dict:
+        """One gateway poll of a KAS sign-in. Returns the gateway's answer, or an error status."""
+        try:
+            return kas_login_api.poll(
+                pending["base_url"], pending["cookie"], pending["login_id"],
+                profile_arn=profile_arn or "",
+            )
+        except kas_login_api.KasLoginError as e:
+            return {"status": "error", "error": str(e), "code": e.code}
+
+    def kas_bundle(self, podman, pending: dict) -> str:
+        """Base64 of the KAS vault directory written by the completed sign-in."""
+        container = pending.get("container")
+        if not container:
+            return ""
+        out = podman.container_exec(
+            container,
+            ["sh", "-c", f"tar -C {_KAS_DATA_DIR} -c kas | base64 -w0"],
+        )
+        return (out or "").strip() if isinstance(out, str) else ""
+
+    def abort(self, podman) -> bool:
+        """Cancel a pending KAS sign-in at the gateway, remove the container, and clear state."""
+        with self._lock:
+            pending = self._pending
+            if pending is None:
+                return False
+        login_id = pending.get("login_id")
+        base_url = pending.get("base_url")
+        cookie = pending.get("cookie")
+        if login_id and base_url and cookie:
+            try:
+                kas_login_api.cancel(base_url, cookie, login_id)
+            except Exception:
+                logger.debug("[kiro] gateway cancel failed; removing the container anyway", exc_info=True)
+        container = pending.get("container")
+        if container:
+            self._nuke_container(podman, container)
+        with self._lock:
+            if self._pending is pending:
+                self._pending = None
+        logger.info("[kiro] Aborted pending KAS sign-in")
+        return True
+
 # ── Claude flow ───────────────────────────────────────────────────────────────
 
 
@@ -1158,6 +1322,9 @@ async def _handle_login_get(request: Request) -> Response:
     except Exception as e:
         return PlainTextResponse(str(e), status_code=500)
 
+    if pending.get("kas"):
+        return await _handle_kas_login_get(request, pending, podman)
+
     # Non-blocking read: this is an async handler polled by the CLI, so it must
     # not sleep waiting for the profile. The profile wait is tracked across
     # polls below instead.
@@ -1252,6 +1419,77 @@ async def _handle_login_get(request: Request) -> Response:
         emit=logger.info,
     )
     return _complete_response(failed)
+
+
+async def _handle_kas_login_get(request: Request, pending: dict, podman) -> Response:
+    """GET /login for a KAS sign-in: poll the gateway and store the vault when authorized.
+
+    ``choose_profile`` is answered by picking the first offered profile, as the
+    plan specifies (parity with accepting the default). The vault is stored only
+    after the gateway reports ``authorized``. Propagation to running crews is not
+    done here: section 5 replaces the kiro-cli injection it used to do.
+    """
+    result = await asyncio.to_thread(KIRO_FLOW.kas_poll, podman, pending, None)
+    status = result.get("status")
+    if status == "choose_profile":
+        offered = result.get("profiles") or []
+        if not offered:
+            return await _fail_kas_login(podman, pending, "The sign-in offered no Kiro profile.")
+        result = await asyncio.to_thread(
+            KIRO_FLOW.kas_poll, podman, pending, offered[0].get("arn", "")
+        )
+        status = result.get("status")
+    if status == "pending" or status == "choose_profile":
+        return JSONResponse({"status": "pending"})
+    if status != "authorized":
+        return await _fail_kas_login(
+            podman, pending,
+            result.get("error") or f"The Kiro sign-in ended with status {status!r}.",
+        )
+
+    bundle_b64 = await asyncio.to_thread(KIRO_FLOW.kas_bundle, podman, pending)
+    if not bundle_b64:
+        return await _fail_kas_login(podman, pending, "The sign-in finished but no vault was found.")
+
+    _method = pending.get("method", "builder-id")
+    _provider = pending.get("provider")
+    _profile = pending.get("profile", "default")
+
+    def _store() -> None:
+        _cred_store.put(
+            "kiro", _method, bundle_b64.encode("utf-8"),
+            provider=_provider, profile=_profile,
+        )
+
+    try:
+        committed = KIRO_FLOW.commit_if_current(pending, _store)
+    except Exception:
+        logger.error("Could not persist the Kiro sign-in for profile %s", _profile)
+        return JSONResponse(
+            {"status": "error",
+             "error": "Sign-in completed but the credential could not be saved; poll again to retry."},
+            status_code=500,
+        )
+    if not committed:
+        _nuke_pending_container(KIRO_FLOW, podman, pending)
+        return JSONResponse({"status": "cancelled"})
+
+    _nuke_pending_container(KIRO_FLOW, podman, pending)
+    _forget_kiro_signin_state(_profile)
+    _security.audit_auth_event(
+        action="login", outcome="success", account="academy",
+        source=_request_source(request), emit=logger.info,
+    )
+    return _complete_response([])
+
+
+async def _fail_kas_login(podman, pending: dict, message: str) -> Response:
+    """End a KAS sign-in that cannot complete: remove its container and clear the pending state."""
+    with KIRO_FLOW._lock:
+        if KIRO_FLOW._pending is pending:
+            KIRO_FLOW._pending = None
+    _nuke_pending_container(KIRO_FLOW, podman, pending)
+    return JSONResponse({"status": "error", "error": message}, status_code=502)
 
 
 async def _handle_claude_login_post(request: Request) -> Response:
