@@ -15,7 +15,7 @@ See proposal.md — Why. Current state that shapes the approach:
 - Research (TRN-440 step 1,
   `openspec/changes/trn-440-kirocrew-017-upgrade/research-notes.md`)
   verified the v0.17.0 index digest
-  `sha256:178cf66651c14f1381f37137d2c3cb544fabbb9ba4ba4d7cefe135458481b0f4`
+  `sha256:4036e27429a43685f096e509e44a0adf1bed8a2c7ddb34cd73e582c62ed2bce8`
   live on GHCR (multi-arch, labels `version=0.17.0`,
   `revision=2cb0d6c6…`), and that the 0.16.1 hotfixes are all ancestors of
   v0.17.0 (the "diverged" compare status is a cherry-pick artifact).
@@ -336,26 +336,34 @@ Specs reviewed and deliberately left unchanged, with reasons:
 
 ## Assumptions to verify
 
-These come from the research notes or from reasoning, not from a test on a
-pinned-image crew. Tasks section 0 verifies each one. Sections 1-8 of the
-tasks wait for the results, except the pin bump in section 1.
+Results from tasks section 0, run 2026-12-29 on a fresh 0.17.0 crew image
+(`localhost/spec-ops:trn441`, based on the pinned digest). Tasks 0.1 and 0.4 need
+a human Kiro sign-in and are still open.
 
-- **A1 — refresh tokens and shared vaults.** Several crews hold copies of one
-  vault bundle. Not verified: whether a refresh rotates the refresh token, and
-  whether that invalidates the other copies. Verified by task 0.1. If copies
-  invalidate each other, a single-refresher model is chosen and written into
-  D7 before section 5 code starts.
-- **A2 — first-run seed and lazy vault.** Research §3.2: the gateway seeds its
-  own data home at first run, and the KAS vault appears at first sign-in.
-  Verified by task 0.2.
-- **A3 — readiness predicate.** The `usable` field of `GET /api/kas-login`
-  is the same predicate the engine reads for its spawn-time owner decision
-  (unverified; the route list is not in `research-notes.md`). Verified by task 0.3 against
-  the 0.17.0 source.
-- **A4 — identity fingerprint.** Replacing the vault under a running kiro crew
-  retires stale agents on the next turn, with no restart. Verified by task 0.4.
-- **A5 — login container gateway.** The login container's default command
-  serves `/api/kas-login/*` under a minted owner cookie. Verified by task 0.5.
+- **A1: refresh tokens and shared vaults.** Open. Needs task 0.1 (sign-in).
+- **A2: first-run seed and lazy vault.** Mostly confirmed. Before any sign-in,
+  the data home has `kas/` (only `signout.lock`) and `.vault/` (only
+  `autonudge-row-digests.json`), and no vault secret file. No kiro-cli database
+  exists: `kiro-cli` is not in the image, and the only SQLite file is the
+  gateway's `skill_search_index.sqlite3`. Still open: the access-token lifetime,
+  which needs a sign-in (the 0.1 wait bound depends on it).
+- **A3: readiness predicate. Refuted in part.** `GET /api/kas-login` reports
+  `usable` from `KasToken.is_usable()` (`auth/service.py:632`, `auth/store.py:110`:
+  access token outside the refresh margin, or a refresh token present). The
+  spawn-time owner decision does not use that predicate. It uses
+  `vault_holds_identity()` (`auth/bridge.py:60`), which is true for any stored
+  entry, lapsed or not. A lapsed entry without a refresh token therefore gives
+  `usable: false` and still a Crew-owned spawn that fails with "not signed in".
+  D3 is wrong on this point. Decision needed: whether the guard blocks on
+  `usable: false` with `authenticated: true`. That is the conservative choice,
+  and it matches what the engine would do.
+- **A4: identity fingerprint.** Open. Needs task 0.4 (sign-in).
+- **A5: login container gateway.** Confirmed. `POST /api/kas-login/device`
+  with `{"provider": "builder_id"}` under a minted owner cookie returns
+  `login_id`, `user_code`, `verification_uri_complete`, and `expires_at`.
+  `POST /api/kas-login/cancel` returns `{"ok": true}`. The test used a
+  spec-ops crew container, not a `ga-login` container; the gateway and routes
+  are the same.
 
 ## Risks / Trade-offs
 

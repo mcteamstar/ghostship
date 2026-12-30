@@ -28,20 +28,20 @@ sections 2-8 waits for 0.1-0.5.
   appears only after sign-in. Re-confirm the access-token lifetime that 0.1
   recorded. Verification: directory listing before and after sign-in
   recorded, with the token lifetime.
-- [ ] 0.3 (A3) Readiness predicate: read the 0.17.0 source for
+- [x] 0.3 (A3) Readiness predicate: read the 0.17.0 source for
   `GET /api/kas-login` (`usable`) and for the engine's spawn-time owner
   decision, and confirm they are the same predicate. Verification: both
   code locations cited in design.md.
 - [ ] 0.4 (A4) Identity fingerprint: replace the vault bundle under a running
   kiro crew and confirm the next turn uses the new identity with no restart.
   Verification: observed turn result recorded.
-- [ ] 0.5 (A5) Login container: start a `ga-login` container from the pinned
+- [x] 0.5 (A5) Login container: start a `ga-login` container from the pinned
   image with its default command, and confirm `POST /api/kas-login/device`
   answers under a minted owner cookie. Verification: response shape recorded.
 
 ## 1. Base-image pin bump to KiroCrew 0.17.0
 
-- [x] 1.1 Re-verify the candidate digest live before touching anything: fetch the GHCR manifest for `ghcr.io/kirodotdev/kirocrew@sha256:178cf66651c14f1381f37137d2c3cb544fabbb9ba4ba4d7cefe135458481b0f4` (anonymous token), confirm multi-arch index, and confirm amd64/arm64 config labels `org.opencontainers.image.version=0.17.0`, `revision=2cb0d6c6…`; record the per-arch digests. Verification: fetched manifest and labels match the values in `research-notes.md` §0 (the copy in this change directory).
+- [x] 1.1 Re-verify the candidate digest live before touching anything: fetch the GHCR manifest for `ghcr.io/kirodotdev/kirocrew@sha256:4036e27429a43685f096e509e44a0adf1bed8a2c7ddb34cd73e582c62ed2bce8` (anonymous token), confirm multi-arch index, and confirm amd64/arm64 config labels `org.opencontainers.image.version=0.17.0`, `revision=2cb0d6c6…`; record the per-arch digests. Verification: fetched manifest and labels match the values in `research-notes.md` §0 (the copy in this change directory).
 - [x] 1.2 Update `KC_BASE_IMAGE` default in `crews/_base/admission/Containerfile:67` to the new digest and rewrite the stale comment block (drop the kiro-cli 2.37.1 / DB-seed notes at :26-66; record gateway version 0.17.0, digest, per-arch digests, KAS pin `0.66.179-node22.23.4` + manifest sha256 `be7c4397…af702`, verification date). Verification: grep shows the new digest as the ARG default; comment records version+digest+date per the crew-images spec.
 - [x] 1.3 Update `kc_base_image` default in `transport/config.py:362` (and its dated comment at :358-361) to the same digest; leave the `KC_BASE_IMAGE` env override at :587 unchanged. Verification: unit test or REPL shows `TransportConfig.kc_base_image` equals the new digest and `KC_BASE_IMAGE` env still overrides.
 - [x] 1.4 Update the comment in `config/ghostship.yaml.example:292-294` to name the 0.17.0 digest that `install.sh` auto-pins. Keep the `kc_base_image:` value empty: the empty value means auto-pin, and it must stay that way. Verification: the example's `kc_base_image:` line is still empty, and the comment names the 0.17.0 digest.

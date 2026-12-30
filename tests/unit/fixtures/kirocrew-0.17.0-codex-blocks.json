@@ -1,6 +1,6 @@
 {
-  "kirocrew_version": "0.17.0",
-  "image_digest": "sha256:178cf66651c14f1381f37137d2c3cb544fabbb9ba4ba4d7cefe135458481b0f4",
+  "kirocrew_version": "0.17.1",
+  "image_digest": "sha256:4036e27429a43685f096e509e44a0adf1bed8a2c7ddb34cd73e582c62ed2bce8",
   "blocks": {
     "tool_gate_floor": "    if credential_mask_applies(mode):\n        return \"\"",
     "routing_permission_doc": "#: codex-acp's default ``agent`` mode permits writes inside the workspace without\n#: asking. Its ACP v1 ``mode`` selector is the enforceable boundary: ``read-only``\n#: still permits passive READS -- ACP v1 has no way to require a prompt for those\n#: -- but commands and changes request approval. That residual read gap does not\n#: close and this option cannot close it; what makes it survivable is the\n#: OS-boundary mask in ``acp_tool_gate.adapter_hidden_credential_dirs``, which\n#: denies the child everything on the read-gate floor except the harness's own\n#: token store.",

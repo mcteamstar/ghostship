@@ -290,7 +290,7 @@ machine:
     kc_image: "localhost/spec-ops:latest"
 
     # KiroCrew base image. Empty = pinned by install.sh automatically.
-    # Current auto-pin: KiroCrew 0.17.0, sha256:178cf66651c14f1381f37137d2c3cb544fabbb9ba4ba4d7cefe135458481b0f4 (TRN-440).
+    # Current auto-pin: KiroCrew 0.17.1, sha256:4036e27429a43685f096e509e44a0adf1bed8a2c7ddb34cd73e582c62ed2bce8 (TRN-440).
     # Set explicitly only to test a specific KiroCrew version.
     kc_base_image: ""
 

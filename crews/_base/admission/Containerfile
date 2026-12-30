@@ -50,15 +50,15 @@
 # TRN-431: pin KiroCrew v0.16.1 stable (2026-12-19), revision bc4211ad.
 #           Index: sha256:a7c5bc8472bb7bffb5e83c39094a5e4863482d9aed706bbb67fdc11d847e3bbc.
 #           Superseded by TRN-440 below.
-# TRN-440: pin KiroCrew v0.17.0 stable (2026-12-24), revision 2cb0d6c6.
-#           Gateway 0.17.0. kiro-cli is removed from the image; every Kiro chat runs on KAS.
-#           Index: sha256:178cf66651c14f1381f37137d2c3cb544fabbb9ba4ba4d7cefe135458481b0f4.
-#           amd64: sha256:e57bbd3b0268d8133a98b3c422cd5ee96995ce5b3e78ef5024cacbe41dc21b61.
-#           arm64: sha256:93cd961277bb4b4e1fd8dbd311baab56796968ca157625d9fb5adc264e017e5d.
+# TRN-440: pin KiroCrew v0.17.1 stable (hot patch on 0.17.0), revision c25b9ce0.
+#           Gateway 0.17.1. kiro-cli is removed from the image; every Kiro chat runs on KAS.
+#           Index: sha256:4036e27429a43685f096e509e44a0adf1bed8a2c7ddb34cd73e582c62ed2bce8.
+#           amd64: sha256:0b9077c2e9763b48b0d54e854d174958cf6e5ac797bd990624a9b7575b71b1dd.
+#           arm64: sha256:734270990c1eb1787f7eefb64a6b4faccdb0e9562421f1ee1282380e38fa4191.
 #           KAS engine pin: 0.66.179-node22.23.4, manifest sha256 be7c4397...af702 (research notes section 0).
-#           Verified: 2026-12-27. Index and per-arch config labels fetched from GHCR; version 0.17.0.
+#           Verified: 2026-12-30. Index and per-arch config labels fetched from GHCR; version 0.17.1.
 #           The kiro-cli DB seed is retired with this pin (TRN-440 task 6.1).
-ARG KC_BASE_IMAGE=ghcr.io/kirodotdev/kirocrew@sha256:178cf66651c14f1381f37137d2c3cb544fabbb9ba4ba4d7cefe135458481b0f4
+ARG KC_BASE_IMAGE=ghcr.io/kirodotdev/kirocrew@sha256:4036e27429a43685f096e509e44a0adf1bed8a2c7ddb34cd73e582c62ed2bce8
 FROM ${KC_BASE_IMAGE}
 
 USER root

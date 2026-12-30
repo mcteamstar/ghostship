@@ -355,11 +355,11 @@ class Config:
     # Index:  sha256:61f623458cef3193fb9810af8db0d089a87ed102489da456aacc9be3b5fe9464
     # amd64:  sha256:e5c0e6def867ed9cdd12cce5651512e1e5fe04df2a23282061457203b7b5f9e0
     # arm64:  sha256:5e58f09afe9b6597873ad36169569ce3bc460217c6c6eba0313d699aa0634921
-    # 2026-12-27: pinned KiroCrew v0.17.0 stable (TRN-440).
-    # Index:  sha256:178cf66651c14f1381f37137d2c3cb544fabbb9ba4ba4d7cefe135458481b0f4
-    # amd64:  sha256:e57bbd3b0268d8133a98b3c422cd5ee96995ce5b3e78ef5024cacbe41dc21b61
-    # arm64:  sha256:93cd961277bb4b4e1fd8dbd311baab56796968ca157625d9fb5adc264e017e5d
-    kc_base_image: str = "ghcr.io/kirodotdev/kirocrew@sha256:178cf66651c14f1381f37137d2c3cb544fabbb9ba4ba4d7cefe135458481b0f4"
+    # 2026-12-30: pinned KiroCrew v0.17.1 stable (TRN-440).
+    # Index:  sha256:4036e27429a43685f096e509e44a0adf1bed8a2c7ddb34cd73e582c62ed2bce8
+    # amd64:  sha256:0b9077c2e9763b48b0d54e854d174958cf6e5ac797bd990624a9b7575b71b1dd
+    # arm64:  sha256:734270990c1eb1787f7eefb64a6b4faccdb0e9562421f1ee1282380e38fa4191
+    kc_base_image: str = "ghcr.io/kirodotdev/kirocrew@sha256:4036e27429a43685f096e509e44a0adf1bed8a2c7ddb34cd73e582c62ed2bce8"
 
     # ── Crew lifecycle ───────────────────────────────────────────────────────
     ga_max_crews: int = 100

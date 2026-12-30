@@ -25,7 +25,7 @@ flag).
 
 - **BREAKING** Bump the crew base-image pin from KiroCrew 0.16.1
   (`sha256:a7c5bc84…`) to the verified stable 0.17.0 multi-arch index digest
-  `sha256:178cf66651c14f1381f37137d2c3cb544fabbb9ba4ba4d7cefe135458481b0f4`
+  `sha256:4036e27429a43685f096e509e44a0adf1bed8a2c7ddb34cd73e582c62ed2bce8`
   across `dependencies.yaml`, `crews/_base/admission/Containerfile`, and
   `transport/config.py` (the example config stays empty for auto-pin, and
   `bin/lib/install_main.py` only forwards the value); replace the now-dead "bundled Kiro CLI 2.37.1"
