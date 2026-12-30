@@ -2585,7 +2585,13 @@ if __name__ == "__main__":
         _uvicorn_kwargs["ssl_context_factory"] = _ssl_context_factory
         logger.info("Direct TLS termination enabled (min TLS %s)", GA_TLS_MIN_VERSION)
 
-    config = uvicorn.Config(app, host=HOST, port=PORT, log_level="info", **_uvicorn_kwargs)
+    # Keep idle connections open longer than the portal's upstream idle timeout.
+    # uvicorn's default of 5 s closes a connection that Caddy still pools, so a
+    # request sent on it reaches a closed socket and the portal returns 502.
+    config = uvicorn.Config(
+        app, host=HOST, port=PORT, log_level="info", timeout_keep_alive=300,
+        **_uvicorn_kwargs,
+    )
     server = uvicorn.Server(config)
 
     async def _main() -> None:
