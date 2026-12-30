@@ -708,11 +708,20 @@ class KiroLoginFlow:
         return time.time() - started_at > _KIRO_LOGIN_TTL_SECS
 
     def _container_create_payload(self, name: str) -> dict:
+        # The gateway accepts the transport's Host only when KIROCREW_CORS_ORIGINS
+        # names it, exactly as for crews (tools.py): the container's own address
+        # and the transport's public origin.
+        from urllib.parse import urlparse
+        parsed = urlparse(cfg.public_base_url())
+        transport_origin = f"{parsed.scheme}://{parsed.netloc}"
         return {
             "name": name,
             "image": cfg.kc_base_image,
             "netns": {"nsmode": "bridge"},
             "Networks": {GA_STARBOARD_NETWORK: {}},
+            "env": {
+                "KIROCREW_CORS_ORIGINS": f"http://{name}:{_KAS_GATEWAY_PORT},{transport_origin}",
+            },
         }
 
     def start_container(self, podman) -> str:
