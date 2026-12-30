@@ -77,14 +77,14 @@ except ModuleNotFoundError:
 
 
 def _wait_for_gateway(base_url: str, timeout_secs: float = 60.0) -> None:
-    """Block until the login container's gateway answers /health, or raise."""
+    """Block until the login container's gateway answers /api/ready (the crew readiness check), or raise."""
     import httpx2 as httpx
 
     deadline = time.time() + timeout_secs
     last = "no response"
     while time.time() < deadline:
         try:
-            resp = httpx.get(f"{base_url}/health", timeout=5.0)
+            resp = httpx.get(f"{base_url}/api/ready", timeout=5.0)
             if resp.status_code == 200:
                 return
             last = f"HTTP {resp.status_code}"
