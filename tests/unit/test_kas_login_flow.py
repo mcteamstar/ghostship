@@ -62,6 +62,19 @@ class TestKasLoginGet(unittest.TestCase):
         self.assertIs(self.flow._pending, pending)
         self.store.put.assert_not_called()
 
+    def test_starting_flow_without_a_login_id_reports_pending(self):
+        # A poll that lands while the login container is still coming up must
+        # not touch the gateway: login_id/base_url/cookie are not set yet.
+        pending = _pending(state="starting")
+        for key in ("login_id", "base_url", "cookie"):
+            pending.pop(key)
+        with mock.patch.object(self.flow, "kas_poll") as kas_poll:
+            response = self._get(pending)
+        kas_poll.assert_not_called()
+        self.assertEqual(self._body(response), {"status": "pending"})
+        self.assertIs(self.flow._pending, pending)
+        self.store.put.assert_not_called()
+
     def test_choose_profile_is_answered_with_the_first_offered_profile(self):
         pending = _pending()
         polls = [

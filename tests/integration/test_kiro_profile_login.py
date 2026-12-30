@@ -1,5 +1,6 @@
 """Exercise profile-aware Kiro login routes with a synthetic provider boundary."""
 
+import time
 from unittest.mock import Mock
 
 from starlette.applications import Starlette
@@ -16,21 +17,38 @@ def test_named_kiro_key_and_device_login_are_independent(tmp_path, monkeypatch):
     flow = login.KiroLoginFlow()
     podman = FakePodmanClient()
     name = "ga-login-fixture"
+    bundle_b64 = "Zml4dHVyZS12YXVsdC1idW5kbGU="
     monkeypatch.setattr(login, "_cred_store", store)
     monkeypatch.setattr(login, "KIRO_FLOW", flow)
     monkeypatch.setattr(login, "_get_podman", lambda: podman)
     monkeypatch.setattr(login, "_propagate_credential", lambda *_: [])
     monkeypatch.setattr(login, "_forget_kiro_signin_state", lambda *_: None)
-    monkeypatch.setattr(lifecycle, "_write_auth_file", Mock(side_effect=AssertionError("named login wrote the default file")))
 
     def start(_podman, method, provider, profile):
         assert (method, provider, profile) == ("builder-id", None, "work")
         podman.add_container(name)
-        flow._pending = {"container": name, "profile": profile}
+        flow._pending = {
+            "container": name,
+            "state": "waiting",
+            "started_at": time.time(),
+            "kas": True,
+            "login_id": "L1",
+            "base_url": f"http://{name}:5476",
+            "cookie": "owner",
+            "method": "builder-id",
+            "provider": None,
+            "profile": profile,
+        }
         return {"login_url": "https://login.example.com/device", "code": "TEST"}
 
     monkeypatch.setattr(lifecycle, "_initiate_login", start)
-    monkeypatch.setattr(lifecycle, "_read_auth_from_crew", Mock(side_effect=[None, "fixture-device-auth"]))
+    # The KAS completion path polls the login gateway and then extracts the
+    # vault bundle from the container: first poll pending, second authorized.
+    monkeypatch.setattr(
+        flow, "kas_poll",
+        Mock(side_effect=[{"status": "pending"}, {"status": "authorized"}]),
+    )
+    monkeypatch.setattr(flow, "kas_bundle", Mock(return_value=bundle_b64))
     app = Starlette(routes=[
         Route("/login/kiro/api-key", login._handle_login_kiro_api_key_post, methods=["POST"]),
         Route("/login/kiro/builder-id", login._handle_login_kiro_builder_id_post, methods=["POST"]),
@@ -47,4 +65,4 @@ def test_named_kiro_key_and_device_login_are_independent(tmp_path, monkeypatch):
         assert not client.get("/login/kiro").json()["configured"]
     assert not podman.container_exists(name)
     assert store.get("kiro", "local")["payload"] == b"fixture-key"
-    assert store.get("kiro", "work")["payload"] == b"fixture-device-auth"
+    assert store.get("kiro", "work")["payload"] == bundle_b64.encode()

@@ -1037,8 +1037,8 @@ class CrewLauncher:
                 _seed_codex_api_key(podman, container, _cred["payload"], inference_route)
         else:
             # kiro path: api-key credential was already injected as KIRO_API_KEY
-            # env var at container_create time. For device flows (builder-id,
-            # identity-center), inject the SQLite auth rows.
+            # env var at container_create time. For device sign-ins
+            # (builder-id, identity-center), install the KAS vault bundle.
             if not (_cred and _cred["method"] == "api-key"):
                 _inject_auth(podman, container, auth_b64)
 

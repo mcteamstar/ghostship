@@ -356,7 +356,7 @@ These are deliberate hacks for upstream limitations, marked `# WORKAROUND:` in t
 
 KiroCrew 0.17.x has no kiro-cli, so this design no longer applies. It is kept for 0.16.x crews. The replacement is the KAS vault bundle (TRN-440 section 5).
 
-**Location:** `_inject_auth`, `_read_auth_from_crew` in `transport/lifecycle.py`.
+**Location (0.16.x only):** `_inject_auth`, `_read_auth_from_crew` in `transport/lifecycle.py`; both were removed in KiroCrew 0.17.x.
 
 **What we do:** Write auth rows directly into kiro-cli's `auth_kv` SQLite table using `INSERT OR REPLACE`, bypassing kiro-cli's own ORM layer. We also read rows back to copy auth between containers.
 

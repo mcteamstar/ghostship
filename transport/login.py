@@ -1292,6 +1292,11 @@ async def _handle_kas_login_get(request: Request, pending: dict, podman) -> Resp
     after the gateway reports ``authorized``. Propagation to running crews is not
     then injected into running Kiro crews of the same profile.
     """
+    if not pending.get("login_id"):
+        # The flow is still starting: the login container is coming up and the
+        # device sign-in has not begun (no login_id/cookie yet). Report pending
+        # instead of polling a gateway that is not reachable yet.
+        return JSONResponse({"status": "pending"})
     result = await asyncio.to_thread(KIRO_FLOW.kas_poll, podman, pending, None)
     status = result.get("status")
     if status == "choose_profile":
