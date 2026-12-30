@@ -34,9 +34,14 @@ class KasLoginError(Exception):
 
 
 def _client(base_url: str, cookie: str) -> httpx.Client:
+    # Like every transport call to a crew gateway (crew_gateway.py), send the
+    # cookie with the gateway's own URL as Origin: the gateway checks the origin
+    # of state-changing requests.
+    base = base_url.rstrip("/")
     return httpx.Client(
-        base_url=base_url.rstrip("/"),
+        base_url=base,
         cookies={"mc_token_5476": cookie},
+        headers={"Origin": base},
         timeout=_TIMEOUT_SECS,
     )
 
