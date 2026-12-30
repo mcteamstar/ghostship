@@ -32,6 +32,7 @@ than passing collaborators in.
 
 from __future__ import annotations
 
+import json
 import threading
 import unittest
 from types import SimpleNamespace
@@ -1537,6 +1538,11 @@ class TestPatchFollowsCrewBackend(unittest.TestCase):
         self.assertEqual(agent["acp_backend"], "codex")
         self.assertEqual(agent["sandbox"], "off")
         self.assertTrue(agent["sandbox_allow_unsandboxed_exec"])
+
+    def test_retired_subagent_max_turns_is_never_written(self):
+        for backend in ("kiro", "claude", "codex"):
+            with self.subTest(backend=backend):
+                self.assertNotIn("subagent_max_turns", json.dumps(self._config_overrides(backend)))
 
     def test_kiro_preserves_legacy_sandbox_settings(self):
         agent = self._agent_overrides("kiro")

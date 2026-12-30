@@ -430,8 +430,6 @@ GA_RESOURCE_CRITICAL_GB = cfg.ga_resource_critical_gb
 GA_SPAWN_PRESSURE_ESCALATE_CYCLES = cfg.ga_spawn_pressure_escalate_cycles
 GA_SUBAGENT_TIMEOUT_SECS = cfg.ga_subagent_timeout_secs
 # Hardcoded: subagent max turns is an internal constant.
-_SUBAGENT_MAX_TURNS = 200
-GA_SUBAGENT_MAX_TURNS = _SUBAGENT_MAX_TURNS
 
 # ── Crew UI port allocation ───────────────────────────────
 # GA_DASHBOARD_PORT_ENABLED was removed; dashboard access is exclusively

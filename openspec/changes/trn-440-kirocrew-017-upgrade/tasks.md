@@ -14,8 +14,9 @@ Prerequisites:
   inconclusive and stop.
 
 Record each result in design.md under "Assumptions to verify". Section 1 (pin
-bump) may proceed in parallel. Task 8.2 (build only) is exempt and runs as soon as 1.2 lands. Every other task in
-sections 2-8 waits for 0.1-0.5.
+bump) may proceed in parallel. Task 8.2 (build only) is exempt and runs as soon as 1.2 lands. Section 2
+(retire the turn limit) does not depend on the sign-in and was done early on 2026-12-30. Every other task in
+sections 3-8 waits for 0.1-0.5.
 
 - [ ] 0.1 (A1) Shared-vault refresh: start two crews from the pinned image,
   inject the same KAS vault bundle into both, sign in once, let the access
@@ -59,11 +60,11 @@ The key is written in exactly one place: `transport/lifecycle.py`. The
 `tests/unit/test_yaml_config.py:357-364` asserts the variable is absent from the
 yaml config defaults. Nothing new is added for the variable.
 
-- [ ] 2.1 Remove `"subagent_max_turns": GA_SUBAGENT_MAX_TURNS` from `agent_overrides` in `transport/lifecycle.py`, the `_SUBAGENT_MAX_TURNS = 200` constant at :260, the `GA_SUBAGENT_MAX_TURNS` alias at :261, and the comment at :1291. Verification: a test launch generates no `subagent_max_turns` key, and `grep -rn GA_SUBAGENT_MAX_TURNS transport bin` returns nothing.
-- [ ] 2.2 Remove the mirrored constant at `transport/server.py:433` and its alias at :434. Verification: grep shows no `subagent_max_turns` or `GA_SUBAGENT_MAX_TURNS` in `transport/server.py`.
-- [ ] 2.3 Verify the variable is inert. Starting the transport with `GA_SUBAGENT_MAX_TURNS=300` set produces no `subagent_max_turns` key and no startup error. Do not add a warning or new config code. Verification: the launch test shows both results.
-- [ ] 2.4 Add an absence assertion for `subagent_max_turns` to the lifecycle config-generation tests in `tests/unit/test_lifecycle.py`, so task 2.1 has a regression test. (`tests/unit/test_yaml_config.py:357` already asserts absence and needs no change.) Verification: `pytest tests/unit/test_lifecycle.py -k agent_overrides` passes and fails if the write is restored.
-- [ ] 2.5 Add to `docs/configuration.md` the 0.17.1 bounding model: `agent.subagent_max_turns` is retired in KiroCrew 0.17.1, and the effective bounds are the spawn `max_turns`, `agent.subagent_max_credits` (default 5000, 0 = off; stated as fact, with no Ghostship override or policy task per the TRN-440 steering), and `subagent_timeout_secs`. The file never documented `GA_SUBAGENT_MAX_TURNS` or a 1000 ceiling, so nothing is removed. Verification: docs match the scenarios in `specs/crew-lifecycle/configuration/spec.md`.
+- [x] 2.1 Remove `"subagent_max_turns": GA_SUBAGENT_MAX_TURNS` from `agent_overrides` in `transport/lifecycle.py`, the `_SUBAGENT_MAX_TURNS = 200` constant at :260, the `GA_SUBAGENT_MAX_TURNS` alias at :261, and the comment at :1291. Verification: a test launch generates no `subagent_max_turns` key, and `grep -rn GA_SUBAGENT_MAX_TURNS transport bin` returns nothing.
+- [x] 2.2 Remove the mirrored constant at `transport/server.py:433` and its alias at :434. Verification: grep shows no `subagent_max_turns` or `GA_SUBAGENT_MAX_TURNS` in `transport/server.py`.
+- [x] 2.3 Verify the variable is inert. Starting the transport with `GA_SUBAGENT_MAX_TURNS=300` set produces no `subagent_max_turns` key and no startup error. Do not add a warning or new config code. Verification: the launch test shows both results.
+- [x] 2.4 Add an absence assertion for `subagent_max_turns` to the lifecycle config-generation tests in `tests/unit/test_lifecycle.py`, so task 2.1 has a regression test. (`tests/unit/test_yaml_config.py:357` already asserts absence and needs no change.) Verification: `pytest tests/unit/test_lifecycle.py -k agent_overrides` passes and fails if the write is restored.
+- [x] 2.5 Add to `docs/configuration.md` the 0.17.1 bounding model: `agent.subagent_max_turns` is retired in KiroCrew 0.17.1, and the effective bounds are the spawn `max_turns`, `agent.subagent_max_credits` (default 5000, 0 = off; stated as fact, with no Ghostship override or policy task per the TRN-440 steering), and `subagent_timeout_secs`. The file never documented `GA_SUBAGENT_MAX_TURNS` or a 1000 ceiling, so nothing is removed. Verification: docs match the scenarios in `specs/crew-lifecycle/configuration/spec.md`.
 
 ## 3. KAS-aware dispatch readiness guard
 

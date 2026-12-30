@@ -257,8 +257,6 @@ GA_RESOURCE_PRESSURE_GB = cfg.ga_resource_pressure_gb
 GA_RESOURCE_CRITICAL_GB = cfg.ga_resource_critical_gb
 GA_SUBAGENT_TIMEOUT_SECS = cfg.ga_subagent_timeout_secs
 # Hardcoded: subagent max turns and prewarm TTL are internal constants.
-_SUBAGENT_MAX_TURNS = 200
-GA_SUBAGENT_MAX_TURNS = _SUBAGENT_MAX_TURNS
 _PREWARM_TTL_SECS = 300
 GA_PREWARM_TTL_SECS = _PREWARM_TTL_SECS
 # GA_PREWARM_ENABLED: prewarm always fires when triggered (gate removed).
@@ -1288,7 +1286,7 @@ def _patch_crew_config(
     #   spawn_min_memory_gb: >= 0 (0 disables the spawn memory gate); no upper cap.
     #   resource_pressure_gb: >= 0; must be >= resource_critical_gb.
     #   resource_critical_gb: >= 0, and <= resource_pressure_gb.
-    #   subagent_timeout_secs: > 0. subagent_max_turns: >= 1 (UI cap 1000, raised in KiroCrew 0.6.0).
+    #   subagent_timeout_secs: > 0. subagent_max_turns is retired in KiroCrew 0.17.x and is not written.
     #
     # Memory thresholds default to 0 (disabled). Inside a container, memory is
     # dynamically allocated by the host (balloon on Linux, Podman VM on macOS).
@@ -1312,7 +1310,6 @@ def _patch_crew_config(
         "default_agent": "ghost",
         "reasoning_effort": "max",
         "subagent_timeout_secs": GA_SUBAGENT_TIMEOUT_SECS,
-        "subagent_max_turns": GA_SUBAGENT_MAX_TURNS,
         # KiroCrew 0.9.0 sandbox bypass for Podman rootless hosts.
         #
         # Podman rootless cannot perform user-namespace bind mounts inside the
