@@ -352,7 +352,9 @@ podman-gs images
 
 These are deliberate hacks for upstream limitations, marked `# WORKAROUND:` in the source.
 
-### Direct SQLite writes into kiro-cli's internal database
+### Direct SQLite writes into kiro-cli's internal database (retired in KiroCrew 0.17.x)
+
+KiroCrew 0.17.x has no kiro-cli, so this design no longer applies. It is kept for 0.16.x crews. The replacement is the KAS vault bundle (TRN-440 section 5).
 
 **Location:** `_inject_auth`, `_read_auth_from_crew` in `transport/lifecycle.py`.
 
@@ -436,9 +438,9 @@ initialised — run `./install.sh` to create it.
 
 **Symptoms:**
 
-- `ghostship auth login kiro --method identity-center` completes in the
+- On KiroCrew 0.16.x, `ghostship auth login kiro --method identity-center` completes in the
   browser, then fails after about three minutes with "Signed in, but kiro-cli
-  did not select a Kiro profile within 180s". The transport log shows the
+  did not select a Kiro profile within 180s". This is a kiro-cli symptom and does not occur on 0.17.x. The transport log shows the
   login CLI printing "Fetching profiles..." then "Logged in successfully".
 - `npm ci` hangs while building the Radar image, or fails with
   `getaddrinfo EAI_AGAIN registry.npmjs.org`.

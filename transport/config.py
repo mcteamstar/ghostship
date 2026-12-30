@@ -340,8 +340,8 @@ class Config:
 
     # ── Images ───────────────────────────────────────────────────────────────
     kc_image: str = "localhost/spec-ops:latest"
-    # Upstream base image used for ephemeral containers that only need kiro-cli
-    # (e.g. login containers). Must match the FROM pin in
+    # Upstream base image used for ephemeral containers that only need the Kiro
+    # sign-in gateway (e.g. login containers). Must match the FROM pin in
     # crews/_base/admission/Containerfile.
     # 2026-10-26: bumped v0.9.0 → v0.10.0 stable (TRN-271). Multi-arch index
     # digest — resolves correctly on amd64 (Linux) and arm64 (macOS).
@@ -500,11 +500,11 @@ class Config:
     # Has no effect for non-Codex backends. Default: unset.
     openai_base_url: str = ""
 
-    # ── kiro-cli identity ────────────────────────────────────────────────────
+    # ── Kiro sign-in (KiroCrew 0.17.x KAS engine) ────────────────────────────
     kiro_identity_provider: str = ""
     kiro_region: str = ""
-    # When set, kiro-cli authenticates via this API key (Pro+, headless) and the
-    # device-code auth flow is skipped entirely. Injected as an env var into crew
+    # When set, the KAS engine authenticates via this API key (headless) and the
+    # device-code sign-in is skipped entirely. Injected as an env var into crew
     # containers at creation. Unset (default) => device-code flow is used.
     kiro_api_key: str = ""
 

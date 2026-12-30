@@ -863,7 +863,7 @@ def launch(
 
                    MEMORY COST: when dashboard=True, dispatching enrolled persona
                    agents with the default slot (slot=None) routes them into
-                   their member DM slot, which spawns a kiro-cli-chat process
+                   their member DM slot, which spawns a Kiro chat process
                    per task (~300-400 MB each). For autonomous/unattended work
                    (SDD, batch jobs, background tasks) where you don't need
                    browser visibility, pass dashboard=False (or dispatch with
@@ -1107,7 +1107,7 @@ def launch(
 
         # Build container env — always include CORS and sandbox flag.
         # all four git identity vars so they are part of the container's process
-        # environment from startup and inherited by the gateway and every kiro-cli
+        # environment from startup and inherited by the gateway and every Kiro
         # child it spawns.  /etc/environment is NOT used because it is only read
         # by PAM login sessions, not by non-login processes like the gateway.
         #
@@ -1267,7 +1267,7 @@ def launch(
             return report_disk(_rollback_launch(podman, crew_id, container, volume, home_volume, dashboard_port, result))
         result["acp_profile"] = resolved_profile
         if backend == "kiro":
-            # Off the launch path: the gateway check runs kiro-cli (~12s).
+            # Off the launch path: the gateway check takes about 12s.
             _kiro_signin.check_in_background(crew_id)
         # Persist dashboard_port in registry and register with Caddy.
         # Portal is the sole dashboard proxy.
@@ -2187,7 +2187,7 @@ def dispatch(
             not affect slot resolution. For ``tasks=[...]``, one resolved slot
             is shared by every task in the batch.
 
-            MEMORY COST: a member-slot attachment spawns a kiro-cli-chat process
+            MEMORY COST: a member-slot attachment spawns a Kiro chat process
             inside the crew container (~300-400 MB RSS). For autonomous or
             unattended tasks (SDD, batch jobs, Raven check-ins) where dashboard
             visibility is not needed, pass ``slot=False`` to dispatch headless

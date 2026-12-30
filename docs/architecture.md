@@ -16,7 +16,7 @@ For keyed installs, Transport also validates the original `gs_session` before it
 
 1. **`base-admission`** — mail stack and auth layer: installs `s-nail`, `hostname`, provisions Maildir structure, adds `maildeliver` and `verify-admiral-sig`.
 2. **`spec-ops` comp** — adds Node.js 24 LTS and the `openspec` CLI. Optional backend toolchains (`claude`, `codex`) are layered here when enabled.
-3. **`base-graduation`** — pre-seeds the kiro-cli SQLite DB schema so auth injection works at launch without running migrations.
+3. **`base-graduation`** — restores `USER kirocrew`. The kiro-cli DB seed was retired with KiroCrew 0.17.x; the gateway seeds its own data home at first run.
 
 See [configuration.md](configuration.md#extending-the-crew-image) to add packages.
 
@@ -66,7 +66,7 @@ launch(crew_id, backend=None, profile=None)
   4. Generate Admiral Ed25519 keypair; register public key as Podman secret.
   5. Start crew container with the public key at /run/secrets/.admiral_public_key.
   6. Wait for gateway ready (:5476, 60 s timeout)
-  7. Inject kiro-cli auth rows into SQLite DB
+  7. Inject the stored sign-in into the crew data home. On KiroCrew 0.17.x this is the KAS vault bundle (TRN-440 section 5, not yet built); kiro-cli rows are no longer valid.
   8. Patch KiroCrew config (agents, memory thresholds, reasoning, subagent limits)
   9. Restart container (picks up auth + config)
   10. Wait for gateway ready again

@@ -700,7 +700,7 @@ class AcademyLoader:
         """Copy selected personas and their composition MCP entries to ~/.kiro/agents/.
 
         Required for every backend: ``~/.kiro/agents/`` is KiroCrew's persona
-        registry, not a kiro-cli-only location. Without it a claude or codex
+        registry, not a Kiro-only location. Without it a claude or codex
         crew's gateway knows only its built-in agents and refuses named
         dispatch (``Agent 'ghost' not found``).
         """

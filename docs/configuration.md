@@ -438,7 +438,7 @@ The crew image is built in three stages at install time:
 
 1. **`base-admission`** — extends the upstream KiroCrew image; adds the mail stack, auth scripts, and Maildir structure.
 2. **`spec-ops` (mid-stage)** — extends `base-admission`; adds Node.js 24 LTS, the `openspec` CLI, and any optional backend toolchains (`claude`, `codex`).
-3. **`base-graduation`** — extends the mid-stage image; pre-seeds the kiro-cli SQLite migration schema.
+3. **`base-graduation`** — extends the mid-stage image; restores `USER kirocrew`. The kiro-cli DB seed was retired with KiroCrew 0.17.x.
 
 To add packages, edit `crews/spec-ops/Containerfile` (which extends `localhost/base-admission:latest`) and re-run `./install.sh`:
 
@@ -693,8 +693,9 @@ kiro-cli mcp add --name ghostship \
 - **File transfer** — presigned URLs travel in plaintext when `GA_PORTAL_TLS_MODE=off`; use a non-`off` TLS mode or an external reverse proxy for remote deployments.
 - **Podman socket security** — restrict access to `DATA_DIR` and the Podman socket to the service account running the transport on shared hosts.
 
-For a KiroCrew base image rollback, restore the previous image digest and its
-matching Kiro CLI database seed together, then rebuild Ghostship. Existing crews
+For a KiroCrew base image rollback, restore the previous image digest together
+with its graduation layer (the kiro-cli DB seed, in git history before TRN-440),
+then rebuild Ghostship. Existing crews
 keep their original image. Verify authentication on a fresh crew.
 
 ### Inference routing by credential profile

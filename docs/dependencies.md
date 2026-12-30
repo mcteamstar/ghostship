@@ -51,7 +51,7 @@ For every component, record `last_reviewed`, `outcome`, `next_review` and `evide
 
 ## Compatibility and upgrade checks
 
-Before changing a declaration, review coupled components together. For ACP adapters, verify KiroCrew's supported adapter range, login/authentication, model discovery and a fresh-crew turn using the actual selected model. For a KiroCrew image change, inspect the Kiro CLI and re-check `seed_kiro_db.py` against the image's migration table. For OpenSpec, check the CLI against the generated skills. For Node.js, verify the NodeSource script checksum. For Python changes, run the affected transport or Radar tests. Rebuild the affected images, inspect their resolved component versions and verify a fresh crew adopts them.
+Before changing a declaration, review coupled components together. For ACP adapters, verify KiroCrew's supported adapter range, login/authentication, model discovery and a fresh-crew turn using the actual selected model. For a KiroCrew image change, check the version and revision labels and the KAS engine pin (TRN-440), and run a KAS sign-in and a turn on a fresh crew. For OpenSpec, check the CLI against the generated skills. For Node.js, verify the NodeSource script checksum. For Python changes, run the affected transport or Radar tests. Rebuild the affected images, inspect their resolved component versions and verify a fresh crew adopts them.
 
 Keep the previous reviewed declarations and image digest available for rollback. If an upgrade fails an acceptance check, restore the previous declaration and rebuild from it; do not deploy until the normal explicit deployment approval is recorded. See the [release checklist](../RELEASING.md#dependency-review-before-release).
 
