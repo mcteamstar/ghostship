@@ -211,8 +211,9 @@ container gateway's KAS login HTTP API instead of a PTY running
 1. `initiate`: start the login container, wait for the gateway, mint the
    owner cookie (reuse `_mint_cookie`), then
    `POST /api/kas-login/device {"provider": "builder_id" | "idc",
-   "start_url"?, "region"?}`. A start URL is required for `idc`. An empty region is allowed:
-   0.17.1 derives it from the start URL host (`auth/service.py:_portal_region`). The response's `verification_uri_complete`
+   "start_url"?, "region"?}`. A start URL and a region are required for `idc`. Ghostship keeps that
+   check. 0.17.1 can derive a region from the start URL host
+   (`auth/service.py:_portal_region`), but Ghostship does not rely on it. The response's `verification_uri_complete`
    and `user_code` map onto the existing `login_url`/`code` fields;
    `login_id` is kept in `_login_pending`.
 2. Poll (`GET /login/kiro`): `POST /api/kas-login/poll {login_id}`.
@@ -225,7 +226,7 @@ container gateway's KAS login HTTP API instead of a PTY running
    bundle is self-contained and decryptable in any crew container of the
    same image), store it as the flow profile's kiro credential payload
    (method tag `builder-id`/`identity-center` unchanged; IdC credentials
-   also record start URL/region and the profile's region/account),
+   also record the start URL and the requested region),
    propagate to running kiro crews, nuke the container.
 
 All calls to the login container are bounded by timeouts; a failure at any
@@ -247,7 +248,7 @@ Profile selection, two distinct concepts kept apart: Ghostship credential
 profiles (`kiro/default`, `kiro/corp`, …) are unchanged; the Kiro IdC
 profile (which Kiro profile a company sign-in runs as) is chosen by the
 gateway during sign-in — the flow takes the first offered profile ARN and
-records its region/account with the credential. Re-picking a stored
+records the start URL and requested region, not the profile's region or account. Re-picking a stored
 sign-in's Kiro profile later is available through the same gateway API but
 is not part of this change's contract.
 
@@ -270,6 +271,8 @@ unchanged (the 0.17.1 entrypoint persists it into the data-home `.env`),
 and api-key-method kiro crews get `agent.kas_api_key_first: true` in their
 generated config so the injected key wins over any stale stored sign-in
 already in the crew home. Sign-in-method crews get no `KIRO_API_KEY`.
+
+**Waiver (2026-12-31, KAS login rulings decision 1).** The single-refresher model is not adopted for 0.17.0. Task 5.4 is waived on the evidence in design A1: both refresh rounds passed. Refresh rotation itself was not observed, and direct observation is a follow-up.
 
 ### D8. The kiro-cli DB seed is retired, not reworked (was flagged conflict C1 / research open question 4)
 
@@ -371,7 +374,7 @@ a human Kiro sign-in and are still open.
 
 Compared the 0.17.0 and 0.17.1 image trees (2026-12-30). 15 modules changed, 1 added. Relevant to us:
 
-- **Identity Center region (`auth/service.py`, `auth/login/control_plane.py`).** A portal start URL names its region, and GovCloud `us-gov-home` hosts default to us-gov-west-1. An empty region is valid now. The Ghostship check that requires a region is the one to remove (`transport/login.py:1716`, task 4.1).
+- **Identity Center region (`auth/service.py`, `auth/login/control_plane.py`).** A portal start URL names its region, and GovCloud `us-gov-home` hosts default to us-gov-west-1. An empty region is valid upstream now. Ghostship keeps its own check that requires a region (`transport/login.py` lines 1827 to 1830), per KAS login rulings decision 2.
 - **Company SSO loopback (`auth/login/external_idp.py`, `auth/login/endpoints.py`).** A typed GovCloud region must match the organisation's partition. Ghostship uses the device flow (`begin_device`), not this loopback path, so no code change follows.
 - **Claude history (`agent_sdk/capabilities.py`).** Claude now keeps history when a turn fails without an answer. Ghostship claude crews need no change, but the Bot retry fix should be checked in task 8.3(c).
 - **Unchanged.** The KAS login handler (`dashboard/handlers/kas_login.py`), the KAS pin, the spawn path, and the config schema. The route contract in design D6 still holds.

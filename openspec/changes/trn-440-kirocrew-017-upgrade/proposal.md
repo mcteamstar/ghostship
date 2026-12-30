@@ -42,11 +42,11 @@ flag).
     minted via the existing `kirocrew token` cookie path) instead of PTY-
     scraping `kiro-cli login`. Provider mapping: builder-id → `builder_id`,
     identity-center → `idc` (start URL from the request or
-    `KIRO_IDENTITY_PROVIDER`; region from the request, `KIRO_REGION`, or the start URL,
-    which 0.17.1 derives for portal and GovCloud hosts). An IdC multi-profile sign-in
+    `KIRO_IDENTITY_PROVIDER`; region from the request or `KIRO_REGION`; a region is required).
+    An IdC multi-profile sign-in
     answers `choose_profile`; the flow takes the first offered profile
-    (parity with today's accept-the-default behavior) and records the
-    profile's region/account with the credential.
+    (parity with today's accept-the-default behavior). The stored credential
+    records the start URL and requested region.
   - **Credential storage:** a completed sign-in stores the KiroCrew KAS
     vault credential bundle (from `<data_home>/kas`) as the kiro profile's
     credential payload — replacing the `ga-kiro-auth` kiro-cli SQLite rows.
