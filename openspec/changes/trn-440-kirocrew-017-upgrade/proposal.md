@@ -2,9 +2,9 @@
 
 ## Why
 
-Upstream KiroCrew v0.17.0 is published as a stable release (2026-12-24,
+Upstream KiroCrew v0.17.1 is published as a stable release (2026-12-24,
 digest-verified on GHCR) and Ghostship is pinned at 0.16.1. The upgrade is
-not optional drift: v0.17.0 removes kiro-cli from the base image entirely —
+not optional drift: v0.17.1 removes kiro-cli from the base image entirely —
 every Kiro Agent chat now runs on Crew's own KAS engine — which kills the
 kiro-cli device-flow login, the SQLite auth-row injection, and the DB seed
 that Ghostship's kiro backend is built on; it also retires
@@ -24,7 +24,7 @@ flag).
 ## What Changes
 
 - **BREAKING** Bump the crew base-image pin from KiroCrew 0.16.1
-  (`sha256:a7c5bc84…`) to the verified stable 0.17.0 multi-arch index digest
+  (`sha256:a7c5bc84…`) to the verified stable 0.17.1 multi-arch index digest
   `sha256:4036e27429a43685f096e509e44a0adf1bed8a2c7ddb34cd73e582c62ed2bce8`
   across `dependencies.yaml`, `crews/_base/admission/Containerfile`, and
   `transport/config.py` (the example config stays empty for auto-pin, and
@@ -41,15 +41,16 @@ flag).
     (`/api/kas-login/device`, `/poll`, `/profiles`, `/cancel`, owner-gated,
     minted via the existing `kirocrew token` cookie path) instead of PTY-
     scraping `kiro-cli login`. Provider mapping: builder-id → `builder_id`,
-    identity-center → `idc` (start URL + region from the request or
-    `KIRO_IDENTITY_PROVIDER`/`KIRO_REGION`). An IdC multi-profile sign-in
+    identity-center → `idc` (start URL from the request or
+    `KIRO_IDENTITY_PROVIDER`; region from the request, `KIRO_REGION`, or the start URL,
+    which 0.17.1 derives for portal and GovCloud hosts). An IdC multi-profile sign-in
     answers `choose_profile`; the flow takes the first offered profile
     (parity with today's accept-the-default behavior) and records the
     profile's region/account with the credential.
   - **Credential storage:** a completed sign-in stores the KiroCrew KAS
     vault credential bundle (from `<data_home>/kas`) as the kiro profile's
     credential payload — replacing the `ga-kiro-auth` kiro-cli SQLite rows.
-    Existing `ga-kiro-auth` data is dead on 0.17.0 crews; affected operators
+    Existing `ga-kiro-auth` data is dead on 0.17.1 crews; affected operators
     re-sign in once after the upgrade (documented migration).
   - **Injection:** a new stdin-delivered vault-injection script replaces
     `inject_auth.py`/`read_auth.py`: the stored vault bundle is installed
@@ -59,16 +60,16 @@ flag).
   - **API-key path (secondary):** kept. `KIRO_API_KEY` injection is
     unchanged, and api-key-method kiro crews get
     `agent.kas_api_key_first: true` in their crew config so the injected key
-    wins over any stale stored sign-in in the crew home (the 0.17.0
+    wins over any stale stored sign-in in the crew home (the 0.17.1
     entrypoint persists the key; `agent.kas_api_key_sign_in` defaults on).
   - **Seed retirement:** `crews/_base/graduation/seed_kiro_db.py`, its
     Containerfile step, and the `installation/crew-images` seed requirement
-    are removed — the 0.17.0 image carries no kiro-cli and no kiro-cli
+    are removed — the 0.17.1 image carries no kiro-cli and no kiro-cli
     SQLite DB; the gateway seeds its own data home at first run and the KAS
     vault is created lazily at sign-in.
   - **Dispatch readiness guard:** `transport/kiro_signin.py` stops reading
     the `authenticated` field of `GET /api/kiro-prerequisite` (permanently
-    blind to KAS sign-in on 0.17.0) and keys on the crew gateway's KAS
+    blind to KAS sign-in on 0.17.1) and keys on the crew gateway's KAS
     sign-in state — `GET /api/kas-login` (`usable` for sign-in methods;
     credential-present check for api-key method) — with the existing
     `_AUTH_FAILURE_MARKERS` fail-closed path unchanged.
@@ -81,7 +82,7 @@ flag).
   removal, the KAS-only engine, KAS sign-in/injection, and the new bounding
   model.
 - Verify (no code change expected): sandbox seal patch anchors still match
-  (already verified against v0.17.0 by research), codex headless flow under
+  (already verified against v0.17.1 by research), codex headless flow under
   the new `mode=read-only` handling, claude project-settings consent gate in
   headless crews.
 
@@ -115,9 +116,9 @@ flag).
   KiroCrew's own KAS engine (no kiro-cli in the image), and launch
   authentication for kiro crews names the KAS sign-in flow. Backend names,
   registry values, and the `"backend": "kiro"` spawn spelling are unchanged
-  (0.17.0 translates the stored/requested `"kiro"` to KAS at the boundary).
+  (0.17.1 translates the stored/requested `"kiro"` to KAS at the boundary).
 - `installation/crew-images`: the base-image pin requirement moves to the
-  verified 0.17.0 digest with version/revision-label plus KAS-engine pin
+  verified 0.17.1 digest with version/revision-label plus KAS-engine pin
   verification; the kiro-cli DB seed requirement is removed (the image
   carries neither kiro-cli nor its DB); the dispatch-readiness requirement
   keys on the KAS sign-in state instead of the prerequisite `authenticated`
@@ -156,7 +157,7 @@ flag).
   row that names the seed script and Kiro CLI.
 - **Uninstall**: `bin/uninstall.sh` and `tests/unit/test_uninstall.py`. The
   legacy `ga-kiro-auth` file and its `--purge-auth` behavior stay unchanged
-  (the file is ignored on 0.17.0 and kept for rollback).
+  (the file is ignored on 0.17.1 and kept for rollback).
 - **Unverified assumptions**: five assumptions from the research notes gate
   implementation (tasks section 0), including refresh-token behavior for a
   vault shared across crews.
@@ -173,7 +174,7 @@ flag).
   `tests/unit/test_sandbox_seal_patch.py` expected unchanged (anchors
   verified compatible).
 - **No change needed**: `crews/spec-ops/patch_sandbox_seal.py` (anchors match
-  v0.17.0 exactly, verified by research), spawn-body contract (`"backend":
+  v0.17.1 exactly, verified by research), spawn-body contract (`"backend":
   "kiro"` is translated to KAS upstream; all other fields untouched),
   token-auth gate, `hooks.auto_approve_subagent_spawn` workaround at
   `transport/lifecycle.py:1413`, `auth/credential-profiles` and

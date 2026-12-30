@@ -17,16 +17,16 @@ See proposal.md — Why. Current state that shapes the approach:
   verified the v0.17.0 index digest
   `sha256:4036e27429a43685f096e509e44a0adf1bed8a2c7ddb34cd73e582c62ed2bce8`
   live on GHCR (multi-arch, labels `version=0.17.0`,
-  `revision=2cb0d6c6…`), and that the 0.16.1 hotfixes are all ancestors of
-  v0.17.0 (the "diverged" compare status is a cherry-pick artifact).
-- KiroCrew 0.17.0 removes kiro-cli from the image: every Kiro chat runs on
+  `revision=c25b9ce0…`), and that the 0.16.1 hotfixes are all ancestors of
+  v0.17.1 (the "diverged" compare status is a cherry-pick artifact).
+- KiroCrew 0.17.1 removes kiro-cli from the image: every Kiro chat runs on
   Crew's own KAS engine (bundled by default, pinned by `acp/kas_pin.py`),
   sign-in moves to Crew's vault under `<data_home>/kas` (AES-256-GCM, key
   co-located at `kas/.vault/.vault_key`), and the entrypoint persists an
   injected `KIRO_API_KEY` into the data-home `.env`
   (`agent.kas_api_key_sign_in` defaults on; a stored sign-in wins unless
   `agent.kas_api_key_first`).
-- The 0.17.0 gateway exposes an owner-gated KAS login HTTP API
+- The 0.17.1 gateway exposes an owner-gated KAS login HTTP API
   (the route list below comes from the research crew's design notes, not from
   `research-notes.md`, so it stays unverified until tasks 0.3 and 0.5 run): `GET /api/kas-login` (status:
   `authenticated`, `usable`, `expired`, `has_refresh_token`,
@@ -42,14 +42,14 @@ See proposal.md — Why. Current state that shapes the approach:
   login container's default entrypoint command already runs the gateway
   today; the kiro-cli PTY ran beside it.
 - `transport/kiro_signin.py` gates dispatch on `prereq.get("authenticated")`
-  from `GET /api/kiro-prerequisite`. On 0.17.0 that field is kiro-cli's own
+  from `GET /api/kiro-prerequisite`. On 0.17.1 that field is kiro-cli's own
   answer and can never observe KAS sign-in (kiro-cli removed; handler
   comment: "A workload host's chat runs on KAS with its JWT-SVID, which
   kiro-cli's probe cannot see"), so the guard would refuse every kiro
   dispatch.
 - `transport/lifecycle.py:260-261,1315` hardcodes `_SUBAGENT_MAX_TURNS = 200`
   and patches `subagent_max_turns` into crew configs. `transport/server.py:433-434`
-  holds a mirrored constant, with no write. The key is retired in 0.17.0
+  holds a mirrored constant, with no write. The key is retired in 0.17.1
   (warned at load, dropped on save).
 - The kiro credential path today: `KiroLoginFlow` PTY-scrapes
   `kiro-cli login --use-device-flow` in a `ga-login-<token>` container,
@@ -57,7 +57,7 @@ See proposal.md — Why. Current state that shapes the approach:
   `ga-kiro-auth`, and injects rows into crews via `inject_auth.py` against
   an image-baked seed (`crews/_base/graduation/seed_kiro_db.py`). Every
   link dies with kiro-cli.
-- Upstream 0.17.0 translates a stored or requested backend `"kiro"` to the
+- Upstream 0.17.1 translates a stored or requested backend `"kiro"` to the
   KAS runtime at the boundary (`agent_sdk/backends.py`: `STORED_BACKEND_KIRO
   = "kiro"` → `ACP_BACKEND_KAS`; "the removed Kiro CLI harness's id … is
   therefore the WIRE name, translated here"). Ghostship's registry values,
@@ -80,7 +80,7 @@ See proposal.md — Why. Current state that shapes the approach:
 
 **Goals:**
 
-- Move the pin to the verified 0.17.0 digest with build definition,
+- Move the pin to the verified 0.17.1 digest with build definition,
   config default, example config, install passthrough, and dependency
   inventory moving in one coherent change.
 - Replace the label-based ("bundled Kiro CLI 2.37.1") verification narrative
@@ -103,7 +103,7 @@ See proposal.md — Why. Current state that shapes the approach:
   `bin/lib/wizard.py:87`, the `ghostship` CLI help text, `.claude-plugin/PACKAGING.md` and its skills,
   and `academy/mcp/README.md:19`. Task 7.2 does not touch them.
 
-- No adoption of new 0.17.0 surfaces (new Crew API routes,
+- No adoption of new 0.17.1 surfaces (new Crew API routes,
   `computer_use.*`, feature previews, `agent.role_models`, failover,
   `hooks.fail_closed_unattended`, `agent.kas_auto_background`).
 - No codex-acp upgrade; `agent.codex_external_sandbox` stays absent until
@@ -123,7 +123,7 @@ Use `ghcr.io/kirodotdev/kirocrew@sha256:178cf666…b0f4` exactly as
 `dependencies.yaml`'s version policy demands ("tags are candidates only;
 correlate each release with the published image digest"). Research already
 correlated v0.17.0 ↔ this digest via `stable-publication.json` and confirmed
-the manifest live. Alternative considered: floating `0.17.0` tag — rejected,
+the manifest live. Alternative considered: floating `0.17.1` tag — rejected,
 violates the pin strategy and the "pin prefers an immutable reference"
 scenario.
 
@@ -170,14 +170,14 @@ kiro-cli (and is only forced True for workload pods, which Ghostship crews
 are not); `kas_bundle_route` is a constant route fact (`acp_backend ==
 "kas"`), not a sign-in state; a spawn probe costs a real dispatch and its
 side effects. `GET /api/kas-login` is the endpoint the gateway's own sign-in
-card polls — it reports exactly the state the engine consumes. Upstream 0.17.0
+card polls — it reports exactly the state the engine consumes. Upstream 0.17.1
 made the same call for its own dashboard: ordinary sends are ungated and
 "the real ACP attempt is the authority"; Ghostship keeps a guard only where
 it can be conclusive, and stays inconclusive otherwise.
 
 ### D4. Delete the `subagent_max_turns` write rather than keep writing an ignored key
 
-0.17.0 warns once and drops the key on save; keeping the write would only
+0.17.1 warns once and drops the key on save; keeping the write would only
 generate load-time warnings and confuse operators. Remove the key from
 `agent_overrides` (`transport/lifecycle.py`), the mirrored constant
 (`transport/server.py:433-434`), and the `GA_SUBAGENT_MAX_TURNS` alias. Nothing reads the alias after the
@@ -210,7 +210,8 @@ container gateway's KAS login HTTP API instead of a PTY running
 1. `initiate`: start the login container, wait for the gateway, mint the
    owner cookie (reuse `_mint_cookie`), then
    `POST /api/kas-login/device {"provider": "builder_id" | "idc",
-   "start_url"?, "region"?}`. The response's `verification_uri_complete`
+   "start_url"?, "region"?}`. A start URL is required for `idc`. An empty region is allowed:
+   0.17.1 derives it from the start URL host (`auth/service.py:_portal_region`). The response's `verification_uri_complete`
    and `user_code` map onto the existing `login_url`/`code` fields;
    `login_id` is kept in `_login_pending`.
 2. Poll (`GET /login/kiro`): `POST /api/kas-login/poll {login_id}`.
@@ -264,14 +265,14 @@ extraction from the login container uses the same stdin/argv hygiene (no
 credential bytes in `argv`, per the secret-delivery contract).
 
 The api-key path stays secondary but correct: `KIRO_API_KEY` injection is
-unchanged (the 0.17.0 entrypoint persists it into the data-home `.env`),
+unchanged (the 0.17.1 entrypoint persists it into the data-home `.env`),
 and api-key-method kiro crews get `agent.kas_api_key_first: true` in their
 generated config so the injected key wins over any stale stored sign-in
 already in the crew home. Sign-in-method crews get no `KIRO_API_KEY`.
 
 ### D8. The kiro-cli DB seed is retired, not reworked (was flagged conflict C1 / research open question 4)
 
-The 0.17.0 image carries no kiro-cli and no kiro-cli SQLite DB, so the seed
+The 0.17.1 image carries no kiro-cli and no kiro-cli SQLite DB, so the seed
 requirement ("seed matches the base-image migration schema") is
 unsatisfiable and its subject is gone. Nothing replaces it: the gateway
 seeds its own data home at first run (unchanged behavior, verified by
@@ -285,7 +286,7 @@ item "runtime seed/schema confirmation" is superseded by this decision.
 
 ### D9. Backend naming is unchanged; `"kiro"` remains the wire name
 
-0.17.0 translates a stored or requested `"kiro"` to the KAS runtime at the
+0.17.1 translates a stored or requested `"kiro"` to the KAS runtime at the
 boundary (`agent_sdk/backends.py`). The crew registry keeps `acp_backend:
 "kiro"`, `crews()` keeps reporting it, and every `/api/spawn` body keeps
 `"backend": "kiro"` — the `crew-lifecycle/backend` spawn-naming requirement
@@ -315,8 +316,8 @@ Specs reviewed and deliberately left unchanged, with reasons:
 - `crew-lifecycle/configuration` and `crew-lifecycle/governance` Codex requirements that say
   Ghostship SHALL set `INITIAL_AGENT_MODE=agent-full-access`: the variable is inert, per the
   research (B4), but setting it is harmless. This change keeps the requirements and the setting.
-  Task 8.3(d) confirms the 0.17.0 Codex mechanism. Only then is a MODIFIED delta written. Docs and
-  comments (task 7.2) say the variable is inert on 0.17.0.
+  Task 8.3(d) confirms the 0.17.1 Codex mechanism. Only then is a MODIFIED delta written. Docs and
+  comments (task 7.2) say the variable is inert on 0.17.1.
 
 - `auth/credential-profiles`: the profile contract is payload-opaque — the
   vault bundle is just the kiro payload like any other; method names,
@@ -373,13 +374,15 @@ a human Kiro sign-in and are still open.
   copies, the single-refresher model is chosen first. The earlier comparison
   to today's shared kiro-cli rows was never verified, so it is not relied on.
 - [Existing deployments carry `ga-kiro-auth` kiro-cli rows that are dead on
-  0.17.0] → documented one-time migration: after the upgrade, kiro crews
+  0.17.1] → documented one-time migration: after the upgrade, kiro crews
   report `not_authenticated` and the operator re-runs `ghostship auth login
   kiro` once; the stale file is ignored, not auto-migrated (there is
   nothing to migrate it into).
-- [KAS login API shape drift between 0.17.0 and later upstream releases] →
+- [KAS login API shape drift between 0.17.1 and later upstream releases] →
   the pin is immutable; any future gateway upgrade re-runs this change's
   smoke checklist per the dependencies review cadence.
+- [0.17.1 keeps each Kiro token inside its own AWS partition] → the credential bundle is copied
+  whole, so the partition travels with it. Verify on a GovCloud profile in task 8.3 if one is available.
 - [Podman build still unverified on this host class (TRN-431 carry-over)] →
   the smoke checklist requires a real rootless-Podman build + fresh-crew
   dispatch before the pin is called release-ready.
@@ -408,14 +411,14 @@ a human Kiro sign-in and are still open.
 5. Rollback: revert the pin sites and the adoption commits. 0.16.1 crews run
    the old kiro-cli path, which reads only the legacy `ga-kiro-auth` file.
    Task 5.1 ignores that file and never deletes it, so it survives the
-   upgrade. Sign-ins completed on 0.17.0 do not carry back; after a rollback,
+   upgrade. Sign-ins completed on 0.17.1 do not carry back; after a rollback,
    operators re-sign in on 0.16.1.
 
 ## Open Questions
 
 Deferrable — do not change the deltas above or the task breakdown:
 
-- Which new 0.17.0 config keys (if any) Ghostship adopts later
+- Which new 0.17.1 config keys (if any) Ghostship adopts later
   (`subagent_stall_idle_secs` noise tuning, `agent.kas_auto_background`,
   `browser.windows.*`) — future tuning, not this upgrade.
 - `agent.acp_failover` adoption if kiro-shaped backend refusals ever appear.
