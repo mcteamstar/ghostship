@@ -366,6 +366,15 @@ a human Kiro sign-in and are still open.
   spec-ops crew container, not a `ga-login` container; the gateway and routes
   are the same.
 
+## KiroCrew 0.17.1 delta review
+
+Compared the 0.17.0 and 0.17.1 image trees (2026-12-30). 15 modules changed, 1 added. Relevant to us:
+
+- **Identity Center region (`auth/service.py`, `auth/login/control_plane.py`).** A portal start URL names its region, and GovCloud `us-gov-home` hosts default to us-gov-west-1. An empty region is valid now. The Ghostship check that requires a region is the one to remove (`transport/login.py:1716`, task 4.1).
+- **Company SSO loopback (`auth/login/external_idp.py`, `auth/login/endpoints.py`).** A typed GovCloud region must match the organisation's partition. Ghostship uses the device flow (`begin_device`), not this loopback path, so no code change follows.
+- **Claude history (`agent_sdk/capabilities.py`).** Claude now keeps history when a turn fails without an answer. Ghostship claude crews need no change, but the Bot retry fix should be checked in task 8.3(c).
+- **Unchanged.** The KAS login handler (`dashboard/handlers/kas_login.py`), the KAS pin, the spawn path, and the config schema. The route contract in design D6 still holds.
+
 ## Risks / Trade-offs
 
 - [Shared vault across crews: refresh-token rotation could invalidate copies
