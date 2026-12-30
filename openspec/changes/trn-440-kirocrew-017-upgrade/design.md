@@ -342,7 +342,7 @@ Results from tasks section 0, run 2026-12-29 on a fresh 0.17.0 crew image
 (`localhost/spec-ops:trn441`, based on the pinned digest). Tasks 0.1 and 0.4 need
 a human Kiro sign-in and are still open.
 
-- **A1: refresh tokens and shared vaults.** Open. Needs task 0.1 (sign-in).
+- **A1: refresh tokens and shared vaults.** Partly observed, not settled. Two scratch crews (`login`, `copy`) held copies of one signed-in vault. The engine refreshed both before the access token expired at 02:33 UTC, at about 02:30:27 UTC, and both stayed usable: `usable` true and `refresh_rejected` false afterwards, with one Kiro turn each completing with `SHELL_OK`. The vault files then differed between the crews, so each refresh wrote its own bundle. The two refreshes landed within milliseconds of each other, so the test did not show that a refresh with an already-rotated token succeeds. Still needed: a staggered test, where one crew refreshes and rotates, and then the other crew refreshes from its older copy.
 - **A2: first-run seed and lazy vault.** Mostly confirmed. Before any sign-in,
   the data home has `kas/` (only `signout.lock`) and `.vault/` (only
   `autonudge-row-digests.json`), and no vault secret file. No kiro-cli database
