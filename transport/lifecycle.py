@@ -1169,8 +1169,13 @@ def _patch_crew_config(
     *,
     backend: str,
     model_default: str | None = None,
+    kas_api_key_first: bool = False,
 ) -> None:
     """Patch KiroCrew config while the container is running.
+
+    ``kas_api_key_first`` is set for a Kiro crew whose credential is an API key, so
+    the injected key wins over a stale sign-in in the crew home (TRN-440 section 5.3).
+    A sign-in crew writes it as False.
 
     ``backend`` is the crew's own backend (TRN-259): the launch-time choice, or
     the registry-recorded ``acp_backend`` on restart. It is required so no call
@@ -1266,6 +1271,8 @@ def _patch_crew_config(
     # KiroCrew consumes agent.model as its global fallback, below persona pins.
     # Always write auto when unset so reapplying config clears an earlier pin.
     agent_overrides["model"] = model_default or _resolve_backend_default_model(backend) or "auto"
+    if backend == "kiro":
+        agent_overrides["kas_api_key_first"] = bool(kas_api_key_first)
 
     # Build the full config override structure passed to patch_crew_config.py.
     # The script deep-merges every top-level key into config.local.json, so
