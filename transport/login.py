@@ -796,6 +796,7 @@ class KiroLoginFlow:
                     "container": None,
                     "started_at": time.time(),
                     "state": "starting",
+                    "kas": True,
                     "method": method,
                     "provider": provider,
                     "profile": profile,

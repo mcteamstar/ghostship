@@ -127,6 +127,21 @@ class TestKasLoginGet(unittest.TestCase):
         self.assertIsNone(self.flow._pending)
 
 
+class TestKasFlowMarker(unittest.TestCase):
+    def test_a_started_flow_is_marked_kas_so_polls_use_the_gateway(self):
+        flow = login.KiroLoginFlow()
+        seen = {}
+
+        def start(podman):
+            seen["pending"] = dict(flow._pending)
+            raise RuntimeError("stop after the marker")
+
+        flow.start_container = start
+        with mock.patch.object(login.KiroLoginFlow, "start_container", side_effect=start):
+            flow.initiate(mock.Mock(), method="builder-id")
+        self.assertTrue(seen["pending"]["kas"])
+
+
 class TestKiroFlowAbort(unittest.TestCase):
     def test_abort_cancels_at_the_gateway_then_removes_the_container(self):
         flow = login.KiroLoginFlow()
