@@ -18,7 +18,7 @@ bump) may proceed in parallel. Task 8.2 (build only) is exempt and runs as soon 
 (retire the turn limit) does not depend on the sign-in and was done early on 2026-12-30. Every other task in
 sections 3-8 waits for 0.1-0.5.
 
-- [ ] 0.1 (A1, partly observed 2026-12-30, see design A1; a staggered run is still needed) Shared-vault refresh: start two crews from the pinned image,
+- [x] 0.1 (A1, observed 2026-12-30 in two rounds, see design A1; rotation itself not directly observed) Shared-vault refresh: start two crews from the pinned image,
   inject the same KAS vault bundle into both, sign in once, let the access
   token expire, and run one turn on each. Record whether the refresh token
   rotates and whether the other copy still works. Verification: observed
