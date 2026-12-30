@@ -145,6 +145,7 @@ Decision (was research open question 3, now made): `transport/kiro_signin.py`
 stops calling `GET /api/kiro-prerequisite` for its verdict. The new signal
 is the crew gateway's own KAS sign-in state:
 
+- **Decision (2026-12-30):** a stored sign-in that is `authenticated` but not `usable` blocks dispatch. The engine would fail the spawn anyway.
 - **Sign-in methods (`builder-id`, `identity-center`):** poll
   `GET /api/kas-login` (owner cookie via the existing mint path).
   `usable: true` → signed in (this is the same predicate the engine's

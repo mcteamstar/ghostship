@@ -1,4 +1,4 @@
-"""Transport-side kiro sign-in state for crews.
+"""Transport-side Kiro sign-in state for crews (KiroCrew 0.17.x, KAS engine).
 
 A kiro crew whose sign-in is unusable does not fail at spawn: ``/api/spawn``
 returns a task id and the task fails seconds or minutes later, with an error
@@ -12,25 +12,30 @@ these checks so MCP callers never have to probe a crew themselves:
   signed out and returns ``not_authenticated`` with the login command;
 - ``pickup`` calls :func:`explain_failure`, which replaces a sign-in-shaped
   task error with ``not_authenticated`` once the check confirms it;
-- a successful kiro login calls :func:`clear` for running kiro crews.
+- a successful Kiro sign-in calls :func:`clear` for running kiro crews.
 
-"Signed in" means both: the stored kiro credential for the crew's profile
-exists and, for IAM Identity Center, carries a Kiro profile; and the crew's
-gateway reports kiro-cli authenticated (``GET /api/kiro-prerequisite``). The
-gateway alone is not enough: with a profile-less credential it still reports
-``authenticated`` while every task fails.
+The check reads the crew gateway's KAS sign-in state (``GET /api/kas-login``):
+
+- ``authenticated`` false: the crew holds no Kiro sign-in. Signed out.
+- ``authenticated`` true, ``usable`` false: the stored sign-in has expired and
+  cannot refresh. Signed out (decision recorded in TRN-440 design D3).
+- an IAM Identity Center sign-in with no Kiro profile: signed out.
+- an unreachable gateway or an unexpected answer: unknown, so the real
+  dispatch decides.
+
+An API-key credential is usable without a gateway call: the key is injected at
+container creation.
 """
 from __future__ import annotations
 
 import logging
 import threading
-import time
 from datetime import datetime, timezone
 from typing import Any
 
 logger = logging.getLogger(__name__)
 
-# Task error text that a broken kiro sign-in produces.
+# Task error text that a broken Kiro sign-in produces.
 _AUTH_FAILURE_MARKERS = (
     "No profile selected",
     "Auth refresh callback failed",
@@ -40,7 +45,7 @@ _AUTH_FAILURE_MARKERS = (
 # A recorded state older than this is re-checked before it blocks a dispatch
 # or explains a failure, so a crew fixed out of band recovers on its own.
 RECHECK_SECS = 60.0
-_PREREQ_TIMEOUT_SECS = 45.0  # the gateway runs kiro-cli to answer; ~12s observed
+_STATUS_TIMEOUT_SECS = 15.0
 _GATEWAY_WAIT_SECS = 90
 
 LOGIN_COMMAND = "ghostship auth login kiro"
@@ -64,7 +69,7 @@ def looks_like_auth_failure(error: Any) -> bool:
 
 
 def evaluate(crew_id: str, crew: dict) -> dict:
-    """Check the crew's kiro sign-in now. Returns ``{"ok", "reason", "checked_at"}``.
+    """Check the crew's Kiro sign-in now. Returns ``{"ok", "reason", "checked_at"}``.
 
     ``ok`` is True (usable), False (not usable, ``reason`` says why) or None
     (could not tell, e.g. the gateway was unreachable).
@@ -77,30 +82,26 @@ def evaluate(crew_id: str, crew: dict) -> dict:
     except Exception as exc:  # store unreadable: say nothing definite
         return {"ok": None, "reason": f"credential store unreadable: {exc}", "checked_at": now}
     if not cred:
-        return {"ok": False, "reason": f"no kiro credential is stored for profile '{profile}'",
+        return {"ok": False, "reason": f"no Kiro credential is stored for profile '{profile}'",
                 "checked_at": now}
-    if cred.get("method") == "identity-center" and not lc._auth_payload_has_profile(
-        cred.get("payload") or b""
-    ):
-        return {"ok": False,
-                "reason": "the stored IAM Identity Center credential has no Kiro profile",
-                "checked_at": now}
+    method = cred.get("method") or ""
+    if method == "api-key":
+        return {"ok": True, "reason": "", "checked_at": now}
     try:
-        prereq = lc._crew_api(crew, "GET", "/api/kiro-prerequisite", timeout=_PREREQ_TIMEOUT_SECS)
+        status = lc._crew_api(crew, "GET", "/api/kas-login", timeout=_STATUS_TIMEOUT_SECS)
     except Exception as exc:
         return {"ok": None, "reason": f"could not ask the crew: {exc}", "checked_at": now}
-    if not isinstance(prereq, dict) or not prereq.get("authenticated"):
-        if isinstance(prereq, dict) and prereq.get("sandbox_unavailable"):
-            # KiroCrew cannot prove the CLI sign-in when its prerequisite probe
-            # cannot establish the configured sandbox (rootless Podman can
-            # reject the read-only scratch mask). That is an unknown result, not
-            # a confirmed sign-out; let ACP verify auth on the real dispatch.
-            return {
-                "ok": None,
-                "reason": "KiroCrew could not verify Kiro sign-in because its sandbox is unavailable",
-                "checked_at": now,
-            }
-        return {"ok": False, "reason": "kiro-cli in the crew is not signed in", "checked_at": now}
+    if not isinstance(status, dict):
+        return {"ok": None, "reason": "the crew gave an unexpected sign-in status", "checked_at": now}
+    if not status.get("authenticated"):
+        return {"ok": False, "reason": "the crew holds no Kiro sign-in", "checked_at": now}
+    if not status.get("usable"):
+        return {"ok": False,
+                "reason": "the stored Kiro sign-in has expired and cannot refresh",
+                "checked_at": now}
+    if method == "identity-center" and not status.get("profile"):
+        return {"ok": False, "reason": "the Identity Center sign-in has no Kiro profile",
+                "checked_at": now}
     return {"ok": True, "reason": "", "checked_at": now}
 
 
@@ -142,7 +143,7 @@ def _fresh(state: dict | None) -> bool:
 
 
 def check_in_background(crew_id: str) -> None:
-    """Record the crew's kiro sign-in once its gateway is ready, off the caller's thread."""
+    """Record the crew's Kiro sign-in once its gateway is ready, off the caller's thread."""
     def _run() -> None:
         try:
             crew = _registry_entry(crew_id)
@@ -157,9 +158,9 @@ def check_in_background(crew_id: str) -> None:
             if state["ok"] is not None:
                 record(crew_id, state)
             if state["ok"] is False:
-                logger.warning("Crew %s kiro sign-in not usable: %s", crew_id, state["reason"])
+                logger.warning("Crew %s Kiro sign-in not usable: %s", crew_id, state["reason"])
         except Exception:
-            logger.debug("Background kiro sign-in check failed for %s", crew_id, exc_info=True)
+            logger.debug("Background Kiro sign-in check failed for %s", crew_id, exc_info=True)
 
     threading.Thread(target=_run, daemon=True, name=f"kiro-signin-{crew_id}").start()
 
@@ -170,7 +171,7 @@ def not_authenticated(crew_id: str, reason: str) -> dict:
         "backend": "kiro",
         "crew_id": crew_id,
         "message": (
-            f"Crew {crew_id}'s kiro sign-in is not usable: {reason}. Run "
+            f"Crew {crew_id}'s Kiro sign-in is not usable: {reason}. Run "
             f"`{LOGIN_COMMAND}` (add `--method identity-center` for IAM Identity "
             "Center); a successful sign-in is pushed to running crews."
         ),
@@ -193,7 +194,7 @@ def dispatch_guard(crew_id: str, crew: dict) -> dict | None:
     if not _fresh(state):
         state = evaluate(crew_id, crew)
         # Replace stale negatives even when the new probe is inconclusive;
-        # otherwise every dispatch repeats the same slow sandbox check.
+        # otherwise every dispatch repeats the same slow check.
         record(crew_id, state)
         if state["ok"] is not False:
             return None
@@ -201,7 +202,7 @@ def dispatch_guard(crew_id: str, crew: dict) -> dict | None:
 
 
 def explain_failure(crew_id: str, crew: dict | None, error: Any, *, probe: bool = True) -> dict | None:
-    """For a failed kiro task whose error looks like a sign-in failure, confirm
+    """For a failed Kiro task whose error looks like a sign-in failure, confirm
     and return ``{"error_code", "error", "upstream_error", "login_command"}``
     to merge into the task payload, or None to leave the error as it is.
 
