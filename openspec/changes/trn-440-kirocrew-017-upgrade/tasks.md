@@ -24,11 +24,12 @@ sections 3-8 waits for 0.1-0.5.
   rotates and whether the other copy still works. Verification: observed
   behavior written into design.md. If the copies invalidate each other,
   write the single-refresher model into design.md D7 before any section 5 code.
-- [ ] 0.2 (A2) First-run seed: on a fresh 0.17.1 crew, confirm the gateway
+- [x] 0.2 (A2) First-run seed: on a fresh 0.17.1 crew, confirm the gateway
   creates its own data home with no kiro-cli DB, and that the KAS vault
   appears only after sign-in. Re-confirm the access-token lifetime that 0.1
   recorded. Verification: directory listing before and after sign-in
   recorded, with the token lifetime.
+  Result (2026-12-31, corsair): listings and lifetime recorded in design.md A2. Before sign-in the vault is absent. A crew launched on the same profile after sign-in holds `kas/.vault/secrets.enc`. Access-token lifetime is about 3600 s.
 - [x] 0.3 (A3) Readiness predicate: read the 0.17.1 source for
   `GET /api/kas-login` (`usable`) and for the engine's spawn-time owner
   decision, and confirm they are the same predicate. Verification: both
