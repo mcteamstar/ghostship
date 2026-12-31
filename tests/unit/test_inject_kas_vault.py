@@ -69,6 +69,82 @@ class TestInstall(unittest.TestCase):
         self.assertEqual(Path(self.home, "kas", "new.txt").read_bytes(), b"new")
 
 
+def _bundle_with_modes(entries):
+    """Base64 tar of (name, data-or-None, kind, mode) tuples, with the modes recorded in the archive."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tf:
+        for name, data, kind, mode in entries:
+            info = tarfile.TarInfo(name)
+            info.mode = mode
+            if kind == "dir":
+                info.type = tarfile.DIRTYPE
+                tf.addfile(info)
+            else:
+                info.size = len(data)
+                tf.addfile(info, io.BytesIO(data))
+    return base64.b64encode(buf.getvalue())
+
+
+_WRAPPER = (
+    "import runpy, sys\n"
+    "{prelude}\n"
+    "sys.argv = [{script!r}] + sys.argv[1:]\n"
+    "runpy.run_path({script!r}, run_name='__main__')\n"
+)
+
+_OLD_INTERPRETER = 'sys.version_info = (3, 11, 3, "final", 0)'
+_FAILING_CHMOD = (
+    "import os\n"
+    "_real_chmod = os.chmod\n"
+    "def _chmod(path, mode, *args, **kwargs):\n"
+    "    if mode in (0o600, 0o700):\n"
+    "        raise PermissionError('denied by test')\n"
+    "    return _real_chmod(path, mode, *args, **kwargs)\n"
+    "os.chmod = _chmod"
+)
+
+
+def _run_with_prelude(prelude, data_home, stdin):
+    code = _WRAPPER.format(prelude=prelude, script=str(SCRIPT))
+    return subprocess.run([sys.executable, "-c", code, data_home], input=stdin, capture_output=True)
+
+
+class TestOwnerOnlyModes(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = os.path.join(self.tmp.name, "crew")
+        self.payload = _bundle_with_modes([
+            ("kas", None, "dir", 0o755),
+            ("kas/.vault", None, "dir", 0o755),
+            ("kas/.vault/secrets.enc", b"cipher", "file", 0o644),
+        ])
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _mode(self, *parts):
+        return os.stat(os.path.join(self.home, *parts)).st_mode & 0o777
+
+    def test_archive_mode_is_overridden_for_files_and_directories(self):
+        proc = _run(self.home, self.payload)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self._mode("kas", ".vault", "secrets.enc"), 0o600)
+        self.assertEqual(self._mode("kas", ".vault"), 0o700)
+        self.assertEqual(self._mode("kas"), 0o700)
+
+    def test_a_mode_failure_removes_the_partly_installed_vault(self):
+        proc = _run_with_prelude(_FAILING_CHMOD, self.home, self.payload)
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn(b"owner-only", proc.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "kas")))
+
+    def test_an_old_interpreter_refuses_before_writing(self):
+        proc = _run_with_prelude(_OLD_INTERPRETER, self.home, self.payload)
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn(b"3.11.4", proc.stderr)
+        self.assertFalse(os.path.exists(self.home))
+
+
 class TestRefusals(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
