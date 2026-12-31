@@ -471,7 +471,7 @@ Crew agents can be given MCP servers (external tools) that vary by comp. Server 
 
 Each file in `academy/mcp/` is a named MCP server definition in JSON. The filename stem is the server name referenced from a manifest. `install.sh` snapshots `academy/mcp/` into the data volume, mounted read-only at `/mcp`.
 
-Each JSON object conforms to the KiroCrew `mcpServers` entry format (not yet verified against the 0.17.1 gateway): at minimum a `type` field and either a `url` (HTTP/SSE) or a `command` (stdio) field.
+Each JSON object is a KiroCrew agent-spec `mcpServers` entry, checked against the 0.17.1 image's agent schema. It needs a `command` field (stdio) or a `url` field (HTTP/SSE). The `args`, `env` and `disabled` fields are optional. A `type` field is not required. The shipped example sets `"type": "stdio"`, and the gateway does not receive that field.
 
 **Stdio server** (`academy/mcp/playwright.json`, shipped as an example):
 

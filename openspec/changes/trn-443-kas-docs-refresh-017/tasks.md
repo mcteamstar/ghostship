@@ -21,14 +21,14 @@
 - [x] 3.3 Replace the kiro-cli-chat memory wording in `docs/configuration.md` lines 572 and 608 with generic terms (M13, D5).
 - [x] 3.4 Replace the kiro-cli model wording in `docs/configuration.md` lines 149 to 150 and 194 (L8).
 - [x] 3.5 Verify, then reword, the mcpServers format wording in `docs/configuration.md` line 474 (L9, D6).
-  Result: the gateway format was not checked in this pass. Per D6, the text now reads "the KiroCrew `mcpServers` entry format" and is marked "not yet verified against the 0.17.1 gateway".
+  Result: checked against the 0.17.1 image. The server entry in `agent_spec_schema.py` needs `command` or `url`, and does not need `type`. KAS's wire format has no `type` (`kas_agents_mcp_servers.py`). The wording now says so.
 - [x] 3.6 Change `README.md` line 47 to "A Kiro account, signed in through the KAS login flow" (L10).
 
 ## 4. Manual procedure
 
 - [x] 4.1 In `tests/manual/MANUAL_TEST_DEDICATED_MACHINE.md` lines 138 and 141, state that the legacy `data/ga-kiro-auth` is ignored and kept, and is not used (M9).
 - [x] 4.2 Add Test 8: Kiro sign-in on KiroCrew 0.17.x through Identity Center, covering the open TRN-440 task 8.3 scenarios. It needs a human sign-in (M9).
-  Scope: Test 8 covers the Identity Center sign-in crew and a launch refused on a signed-out profile. It does not cover the blocked-dispatch case of the readiness guard or the multi-crew token-refresh run. Both stay open in TRN-440 task 8.3.
+  Scope: Test 8 covers 8.3's Identity Center sign-in (steps 1 to 4), the guard (steps 5 and 6), and the multi-crew token refresh (step 7). Builder ID, api-key, Claude and Codex stay in their own checks. The procedure is written. It needs a person for the browser sign-in, and it has not been run end to end.
 
 ## 5. Verify
 

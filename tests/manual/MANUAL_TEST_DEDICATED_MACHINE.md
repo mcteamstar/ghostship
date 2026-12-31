@@ -172,7 +172,7 @@ podman --connection ghost-academy ps
 
 ## Test 8: Kiro sign-in on KiroCrew 0.17.x through Identity Center
 
-This test needs a person to finish the Identity Center sign-in in a browser. Use a host with a configured Identity Center start URL and region.
+Covers the Identity Center sign-in scenario of TRN-440 task 8.3, the readiness guard, and the multi-crew token-refresh run. Builder ID, api-key, Claude and Codex stay in their own checks. A person must finish the Identity Center sign-in in a browser, so use a host with a configured Identity Center start URL and region. Steps 5 to 7 use disposable test crews only. Do not run them against a crew whose sign-in you need.
 
 ```bash
 # 1. Sign in for a test profile. Open the URL it prints and enter the code.
@@ -191,9 +191,26 @@ ghostship auth logout kiro --profile test-idc
 # 4. Sign in again, launch a crew, and dispatch a short task.
 ghostship auth login kiro --method identity-center --profile test-idc
 # Expected: the task completes.
+
+# 5. Signed-out crew is blocked. Use a disposable crew that is running on test-idc.
+#    Remove its KAS vault inside the crew, then dispatch a short task to it.
+podman --connection ghost-academy exec <container> rm -rf /home/kirocrew/.kiro/crew/kas
+# Expected: the task fails with a sign-in error such as "No profile selected".
+#           pickup reports not_authenticated with the login command.
+#           A new dispatch to that crew is refused with not_authenticated, and no task starts.
+
+# 6. Unreachable gateway is inconclusive. Pause the crew's container, then dispatch a short task.
+podman --connection ghost-academy pause <container>
+# Expected: the readiness guard does not refuse the dispatch as signed out. The real dispatch decides.
+podman --connection ghost-academy unpause <container>
+
+# 7. Multi-crew token refresh. Start two kiro crews on test-idc.
+#    Leave both idle for the access-token lifetime recorded in TRN-440 task 0.1, plus 10 minutes,
+#    then dispatch a short task to each.
+# Expected: both tasks complete.
 ```
 
-**Pass criteria:** the signed-in dispatch completes, and a launch on a signed-out profile returns `not_authenticated`. Record the crew id and KiroCrew version in the TRN-440 change notes. The readiness guard's blocked case (a crew recorded as signed out) and the multi-crew token-refresh check stay separate steps of TRN-440 task 8.3.
+**Pass criteria:** steps 1 to 4 and 7 complete as expected, and steps 5 and 6 match their expected results. Record the crew ids, the KiroCrew version, and each outcome in the TRN-440 change notes.
 
 ## Checklist Summary
 
