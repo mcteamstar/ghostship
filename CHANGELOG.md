@@ -1,5 +1,26 @@
 # Changelog
 
+## v0.18.0
+
+- Codex-backend crews on a model slug that codex's bundled catalog does not
+  know now receive a ghostship-curated model catalog at seed time instead of
+  codex's synthetic fallback metadata. The `qwen4` slug (the supply profile's
+  default model) resolves with real metadata: the "Model metadata for `qwen4`
+  not found" warning is gone from every run, and context compaction is
+  budgeted against the serving configuration's input limit (519920 tokens
+  through the LiteLLM route) rather than a generic 272k guess. The catalog
+  entry mirrors codex's fallback in every other field, and the crew's base
+  instructions are codex's own vendored prompt for the pinned adapter, so
+  agent behavior is unchanged apart from the context budget (TRN-448).
+- The curated catalog ships with the transport (`transport/data/`) and is
+  gated on the crew's effective model slug; slugs without an entry behave
+  exactly as before. Existing codex crews pick the catalog up on their next
+  restart via a merge-add migration of the managed `config.toml`; drifted
+  crew state is refused with the existing managed-configuration error rather
+  than silently overwritten. A podman-integration lane test resolves the
+  catalog through the image's own codex binary and fails closed when a
+  codex-acp pin bump changes the catalog schema.
+
 ## v0.17.0
 
 - Upgrade new-crew base image to KiroCrew 0.17.1 at multi-arch index digest
