@@ -44,7 +44,12 @@ Transport SHALL resolve the backend's active credential at each crew launch. Cre
 - **THEN** the container environment remains fixed and applying the change requires workspace-preserving crew recreation
 
 ### Requirement: Credential delivered to crews according to its method
-At crew launch the transport SHALL deliver only the backend's active credential. `api-key` (kiro, claude, codex) SHALL be set as `KIRO_API_KEY`, `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` respectively. Claude `setup-token` SHALL be set as `CLAUDE_CODE_OAUTH_TOKEN`. Kiro device-flow, Claude authorisation-code and Codex `chatgpt` credentials SHALL be installed as the CLI's login state inside the crew (for codex, `~/.codex/auth.json`).
+
+At crew launch the transport SHALL deliver only the backend's active credential: an `api-key` as `KIRO_API_KEY`, `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` for kiro, claude or codex, and a Claude `setup-token` as `CLAUDE_CODE_OAUTH_TOKEN`. A kiro device-flow credential SHALL be installed as the KAS sign-in vault in the crew's KiroCrew data home, not as CLI login state. Claude authorisation-code and Codex `chatgpt` credentials SHALL be installed as CLI login state.
+
+#### Scenario: Kiro sign-in credential reaches the crew as its KAS vault
+- **WHEN** kiro's active method is `builder-id` or `identity-center` and a kiro crew launches
+- **THEN** the crew's KiroCrew data home holds the stored KAS sign-in vault, and `KIRO_API_KEY` is not set for that crew
 
 #### Scenario: Exactly one Claude credential reaches the crew
 - **WHEN** claude's active method is `setup-token` and a claude crew launches
@@ -55,14 +60,15 @@ At crew launch the transport SHALL deliver only the backend's active credential.
 - **THEN** the crew's `~/.codex/auth.json` holds the stored login and `OPENAI_API_KEY` is not set
 
 ### Requirement: Kiro auth reused across crews
-The system SHALL read the saved `ga-kiro-auth` file and inject its rows into every subsequent crew's kiro-cli database, so a single login authenticates all future crews without repeating the device auth flow. `ga-kiro-auth` is a single plain file under `DATA_DIR`, mode `0600` — not a Podman secret — so reading it never involves Podman's secret API or file-driver backing store.
+
+The system SHALL read the stored kiro credential, which is the KAS vault bundle for device-flow methods, and inject it into every later crew's KiroCrew data home, so one sign-in authenticates all future crews. The stored credential SHALL be a `0600` file under `DATA_DIR`, not a Podman secret, so reading it never uses Podman's secret API. No kiro-cli database exists or is read on KiroCrew 0.17.1 base images.
 
 #### Scenario: Auth file has content
-- **WHEN** `launch` creates a new crew and `DATA_DIR/ga-kiro-auth` exists with content
-- **THEN** the system injects the decoded auth rows into the new crew's kiro-cli SQLite database during setup, with no login prompt shown to the caller
+- **WHEN** `launch` creates a new kiro crew and the stored kiro credential exists with content
+- **THEN** the system installs the credential into the new crew's KiroCrew data home during setup, with no login prompt shown to the caller
 
 #### Scenario: Auth file is created or refreshed
-- **WHEN** a completed device-auth flow creates or replaces the auth file
+- **WHEN** a completed device-auth flow creates or replaces the credential
 - **THEN** the file is written in place with mode `0600`, flushed, for later launches to read
 
 #### Scenario: No fallback to running crews

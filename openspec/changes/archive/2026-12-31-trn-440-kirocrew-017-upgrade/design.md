@@ -73,8 +73,8 @@ See proposal.md — Why. Current state that shapes the approach:
 - TRN-431 status conflicts between records. `crews/_base/admission/Containerfile:60-62` says the
   runtime seed/schema check and the arm64 build were verified on 2026-12-24, with amd64 pending.
   `dependencies.yaml` lines 18 and 27 say seed/schema is pending, which is stale. The archived TRN-431
-  task 3.1 is checked. Task 1.9 updates `dependencies.yaml`. The outstanding items are the amd64 build
-  and the podman build (task 8.2). The seed/schema item is superseded by the seed retirement decision D8.
+  task 3.1 is checked. Task 1.9 updates `dependencies.yaml`. The outstanding items were the amd64 build
+  and the podman build (task 8.2). Both are now done: the amd64 build is verified on carrier (2026-12-31), and the podman build is task 8.2. The seed/schema item is superseded by the seed retirement decision D8.
 
 ## Goals / Non-Goals
 

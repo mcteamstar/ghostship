@@ -8,11 +8,11 @@ Defines crew image construction, versioning and installation.
 
 ### Requirement: Base-image pin tracks the target KiroCrew gateway version
 
-The admission build and shipped configuration SHALL default to the verified KiroCrew `0.16.1` multi-architecture digest. Before release, maintainers SHALL inspect the stable image, verify its bundled Kiro CLI and seed schema, review changed runtime defaults, verify Codex sandbox compatibility on supported rootless Podman hosts with SELinux enforcing, and smoke test fresh crews. The `KC_BASE_IMAGE` comment SHALL record the gateway version, CLI version, digest, and verification date.
+The admission build and shipped configuration SHALL default to the verified KiroCrew `0.17.1` multi-architecture index digest. Before release, maintainers SHALL run the release checks for that pin. The `KC_BASE_IMAGE` comment SHALL record the gateway version, digest, and verification date.
 
 #### Scenario: operator builds with the default base image
 - **WHEN** an operator builds the crew image without overriding the base-image selection
-- **THEN** the resulting image is based on KiroCrew v0.16.1
+- **THEN** the resulting image is based on KiroCrew v0.17.1
 - **AND** the resulting crew runs that gateway version.
 
 #### Scenario: build definition and configuration default stay in sync
@@ -30,24 +30,28 @@ The admission build and shipped configuration SHALL default to the verified Kiro
 - **THEN** that build uses the explicit override
 - **AND** a build without an override continues to use the pinned default.
 
+#### Scenario: release checks cover the image labels and runtime
+- **WHEN** a Ghostship release that targets the pinned KiroCrew version is prepared
+- **THEN** maintainers verify the `org.opencontainers.image.version` and `org.opencontainers.image.revision` labels, the bundled KAS engine pin (version and manifest sha256), the changed runtime defaults, Codex sandbox compatibility on supported rootless Podman hosts with SELinux enforcing, and fresh-crew smoke tests
+
 #### Scenario: release uses the verified stable pin
-- **WHEN** a Ghostship release targeting KiroCrew 0.16.1 is prepared
-- **THEN** the `KC_BASE_IMAGE` default names the verified stable `0.16.1` index digest
-- **AND** image inspection, seed verification, Codex sandbox verification, and fresh-crew smoke checks have passed against that image.
+- **WHEN** a Ghostship release targeting KiroCrew 0.17.1 is prepared
+- **THEN** the `KC_BASE_IMAGE` default names the verified stable `0.17.1` index digest
+- **AND** image inspection, KAS-pin verification, Codex sandbox verification, and fresh-crew smoke checks have passed against that image.
 
 #### Scenario: multi-architecture candidate is verified
 - **WHEN** a new multi-architecture base-image digest is selected
 - **THEN** maintainers record its index and supported architecture manifest digests
-- **AND** verify the bundled Kiro CLI and initialized database schema on each supported architecture.
+- **AND** verify the version/revision labels and the KAS engine pin on each supported architecture.
 
 #### Scenario: login containers use the pinned image
-- **WHEN** an operator runs a backend login after this change is applied
+- **WHEN** an operator runs a kiro backend login after this change is applied
 - **THEN** the ephemeral login container runs the same pinned KiroCrew image as new crews
-- **AND** the Kiro CLI that captures the kiro credential is the image's bundled version.
+- **AND** the sign-in it completes is a KiroCrew (KAS) sign-in, not a kiro-cli sign-in.
 
 #### Scenario: Codex shell skips its nested sandbox on the supported container policy
 - **WHEN** a fresh Codex crew starts on rootless Podman
-- **THEN** the Codex ACP adapter starts in `agent-full-access` mode and a Codex shell command executes successfully
+- **THEN** Crew writes `mode=read-only` at Codex session start (research B4), and a Codex shell command executes successfully
 - **AND** KiroCrew's Codex floor patch permits `agent.sandbox=off` only for Codex
 - **AND** the crew home credentials are accessible to Codex within the rootless container.
 - **AND** the crew container remains rootless with its existing mounts, seccomp policy, and capability restrictions.
@@ -56,69 +60,6 @@ The admission build and shipped configuration SHALL default to the verified Kiro
 - **WHEN** Codex starts a shell command inside a rootless Podman crew container
 - **THEN** Codex does not attempt to create its own bubblewrap sandbox
 - **AND** the command runs within the Podman crew container restrictions with access to the crew home.
-
-### Requirement: kiro-cli DB seed matches the base-image migration schema
-
-The CLI seed SHALL match the pinned image’s active chat runtime migration rows
-and SQLite schema, including `auth_kv` and `state`, so launch can inject auth
-without waiting for migrations. Each pin change SHALL reverify these against
-the image or its published layers. The seed annotation SHALL record the gateway
-and CLI versions, verification date, migration count, and maximum version.
-
-#### Scenario: seed verified and matching the base image
-
-- **WHEN** the base image's kiro-cli migration table reports a migration count and
-  maximum version
-- **AND** the seed pre-seeds exactly those migration rows and that table schema
-- **THEN** the auth-injection step finds the authentication table present with the
-  expected columns and the auth insert succeeds
-- **AND** agents authenticate on first launch with no migration or restart cycle.
-
-#### Scenario: base-image migration schema unchanged from the prior pin
-
-- **WHEN** the newly pinned base image reports the same migration count, maximum
-  version, and table set as the previously verified base image
-- **THEN** the seed's migration rows and table-creation statements remain unchanged
-- **AND** only the seed's verification annotation is updated to record the new
-  verified version and date.
-
-#### Scenario: base-image migration schema changed from the prior pin
-
-- **WHEN** the newly pinned base image reports a different migration count, maximum
-  version, or table set than the previously verified base image
-- **THEN** the seed MUST be updated so its migration rows span every version the
-  base image reports and its table-creation statements reflect every added,
-  removed, or altered table before the image is released
-- **AND** the authentication table MUST remain present with the columns the
-  auth-injection step requires.
-
-#### Scenario: base image bumped without re-verifying the seed (regression guard)
-
-- **WHEN** the base-image pin is advanced to a new gateway version whose migration
-  schema differs from the seed
-- **AND** the seed is not re-verified or updated
-- **THEN** the crew image still builds with no build-time error
-- **BUT** the auth-injection step fails at launch (for example, a missing
-  authentication table or an incomplete auth insert) and agents cannot
-  authenticate.
-- The re-verification of the seed against the newly pinned base image is therefore
-  a release gate, not optional.
-
-#### Scenario: v0.12.2 chat schema is fully pre-seeded
-
-- **WHEN** the previously pinned v0.12.2 image's active chat runtime is initialized
-- **THEN** its seed contained 11 migration rows for versions 0 through 10
-- **AND** that baseline is what the newly pinned image's schema is compared
-  against when deciding whether the seed must change.
-
-#### Scenario: injected Identity Center credential carries its profile
-
-- **WHEN** a kiro IAM Identity Center credential that includes
-  `api.codewhisperer.profile` is injected into a fresh crew built on the pinned
-  image
-- **THEN** the profile row lands in the seeded `state` table
-- **AND** a kiro task on that crew completes without a "No profile selected"
-  error.
 
 ### Requirement: OpenSpec Node runtime satisfies the gateway Node floor
 
@@ -266,16 +207,37 @@ Ghostship SHALL explicitly disable KiroCrew 0.14.1 MCP backend sharing in each c
 
 ### Requirement: Inconclusive sandbox probes do not deny authenticated Kiro dispatch
 
-Ghostship SHALL treat a KiroCrew prerequisite result that is unauthenticated only because its sandbox is unavailable as unknown, not as confirmed sign-out. A confirmed unauthenticated result without a sandbox failure SHALL continue to block dispatch.
+Ghostship SHALL gate kiro dispatch for a sign-in credential on the gateway's KAS sign-in status, not on the `authenticated` field of `GET /api/kiro-prerequisite`, which reflects the removed kiro-cli probe and SHALL NOT be consulted. An unanswered sign-in status SHALL be inconclusive, not a confirmed sign-out. A stored api-key SHALL satisfy the gate without a gateway call. A dispatch that fails with a known authentication failure SHALL still block dispatch with login guidance.
 
-#### Scenario: sandbox prevents a conclusive sign-in probe
-- **WHEN** the prerequisite API reports `authenticated: false` and `sandbox_unavailable: true`
+#### Scenario: KAS sign-in status reports a usable identity
+- **WHEN** the crew gateway's KAS sign-in status reports a usable stored identity for a kiro-backend crew
+- **THEN** Ghostship records the crew as signed in and allows dispatch
+
+#### Scenario: KAS vault holds no identity
+- **WHEN** the crew gateway's KAS sign-in status reports no stored identity and the crew's stored kiro credential is a sign-in method
+- **THEN** Ghostship records a confirmed sign-out and blocks dispatch with the login guidance
+
+#### Scenario: the crew gateway cannot answer the sign-in status
+- **WHEN** the KAS sign-in status call fails (gateway unreachable, unauthorized, or server error)
 - **THEN** Ghostship treats the probe as inconclusive instead of caching a confirmed sign-out
 - **AND** Ghostship allows the real dispatch request to determine whether the stored Kiro credential works.
 
+#### Scenario: sandbox prevents a conclusive sign-in probe
+- **WHEN** the crew's sign-in status cannot be established conclusively because its sandbox is unavailable and the gateway cannot answer the sign-in status call
+- **THEN** Ghostship treats the probe as inconclusive instead of caching a confirmed sign-out, without reading the prerequisite endpoint's `sandbox_unavailable` field
+- **AND** Ghostship allows the real dispatch request to determine whether the stored Kiro credential works.
+
+#### Scenario: api-key credential satisfies the gate without a gateway call
+- **WHEN** a kiro-backend crew's stored credential method is `api-key` and the key is stored
+- **THEN** the dispatch gate allows dispatch without consulting the gateway's sign-in status
+
 #### Scenario: KiroCrew confirms the crew is signed out
-- **WHEN** the prerequisite API reports `authenticated: false` without `sandbox_unavailable`
+- **WHEN** a dispatch or readiness check reports a confirmed sign-out for the kiro backend
 - **THEN** Ghostship records confirmed sign-out and blocks dispatch with the login guidance.
+
+#### Scenario: dispatch fails with a known authentication marker
+- **WHEN** a spawn to a kiro-backend crew fails and the error matches a known authentication failure marker
+- **THEN** Ghostship records the authentication failure and blocks further kiro dispatch with the login guidance.
 
 ### Requirement: Codex sandbox seals work with SELinux enforcing
 

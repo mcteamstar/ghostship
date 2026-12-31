@@ -115,32 +115,6 @@ SHALL NOT appear in any element of `argv` of the `inject_policy.py` process.
 - **THEN** the base64-encoded JSON payload containing `policy_signing_key` is written
   to the process's stdin stream; the process reads it with `sys.stdin.read().strip()`
 
-### Requirement: inject_auth.py uses stdin for kiro auth payload delivery
-
-`inject_auth.py` SHALL read the base64-encoded kiro-cli auth row data from `sys.stdin`
-(via `sys.stdin.read().strip()`), not from `sys.argv`. The caller in `lifecycle.py`
-SHALL deliver the payload via the `stdin_data` parameter of `container_exec_stdin`,
-closing the write end after the data is written. The `b64_rows` value SHALL NOT appear
-in any element of `argv` of the `inject_auth.py` process.
-
-#### Scenario: inject_auth.py auth payload not in argv
-
-- **WHEN** `_inject_auth` is called to deliver kiro-cli auth rows into a crew container
-- **THEN** the base64-encoded auth payload does not appear in any positional argument
-  passed to the `inject_auth.py` process; it is delivered exclusively via stdin
-
-#### Scenario: inject_auth.py auth payload delivered via stdin
-
-- **WHEN** `_inject_auth` calls `container_exec_stdin` to run `inject_auth.py`
-- **THEN** the base64-encoded auth rows are written to the process's stdin stream;
-  the process reads them with `sys.stdin.read().strip()` and proceeds to insert rows
-
-#### Scenario: inject_auth.py lifecycle caller uses container_exec_stdin
-
-- **WHEN** `_inject_auth` is invoked with a non-empty `auth_b64` string
-- **THEN** `container_exec_stdin` is called (not `container_exec_checked`), and the
-  `auth_b64` value is passed as the `stdin_data` bytes argument
-
 ### Requirement: Config repr masks sensitive credential fields
 The `Config` dataclass SHALL hold no backend credential fields; backend credentials live only in the credential store. The credential store and its records SHALL override `__repr__` so that no credential value appears in `repr()` or `str()`. Any log call that includes `repr(cfg)`, `str(cfg)` or a credential record SHALL NOT emit live credential values.
 
@@ -175,3 +149,21 @@ The KAS vault installer SHALL refuse to run on a Python interpreter older than 3
 
 - **WHEN** the installer runs on Python 3.11.4 or newer with a valid bundle
 - **THEN** the bundle is installed and the summary line is printed
+
+### Requirement: KAS vault injection payload is delivered through stdin
+The KAS vault injection script SHALL read the base64-encoded KAS vault
+credential bundle from `sys.stdin` and the credential bytes SHALL NOT appear
+in any element of `argv` of that process. The same rule applies to the
+extraction of the vault bundle from the login container.
+
+#### Scenario: vault injection payload not in argv
+- **WHEN** the transport calls the KAS vault injection script to deliver a kiro credential into a crew container
+- **THEN** the base64 vault bundle is passed exclusively via the process's stdin, and no element of its `argv` contains any part of the credential
+
+#### Scenario: vault injection payload delivered via stdin
+- **WHEN** the transport runs the injection script through container exec with a stdin payload
+- **THEN** the script installs the vault bundle into the crew's KiroCrew data home and prints only a non-secret summary line
+
+#### Scenario: login container extraction keeps the payload out of argv
+- **WHEN** the transport extracts the completed sign-in's vault bundle from the login container
+- **THEN** the bundle is read from the container's standard output (or an archive transfer), never named on any process command line
