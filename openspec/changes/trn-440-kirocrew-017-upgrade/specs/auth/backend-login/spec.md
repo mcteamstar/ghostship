@@ -11,7 +11,7 @@ device-flow method is the completed sign-in's KAS vault credential bundle;
 no kiro-cli auth rows exist or are read.
 
 #### Scenario: No auth file exists
-- **WHEN** `launch` is called for a kiro crew and no kiro credential is stored for its profile (no legacy `ga-kiro-auth` file exists or is read on a KiroCrew 0.17.0 base image)
+- **WHEN** `launch` is called for a kiro crew and no kiro credential is stored for its profile (no legacy `ga-kiro-auth` file exists or is read on a KiroCrew 0.17.1 base image)
 - **THEN** the system starts the KAS device-code sign-in through a `ga-login-<token>` container running the pinned image, registers the crew with status `auth_required` and the returned login URL, and returns that status to the caller without minting a cookie
 
 #### Scenario: Resuming after auth

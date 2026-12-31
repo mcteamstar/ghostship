@@ -18,6 +18,6 @@
   transport logs the rejection before proceeding with crew teardown
 
 #### Scenario: Retired field is not written
-- **WHEN** `_patch_crew_config` generates a crew config for a KiroCrew 0.17.0
+- **WHEN** `_patch_crew_config` generates a crew config for a KiroCrew 0.17.1
   base image
 - **THEN** the config contains none of the four bounded fields out of range and no `subagent_max_turns` key

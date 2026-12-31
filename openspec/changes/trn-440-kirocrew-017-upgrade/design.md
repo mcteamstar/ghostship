@@ -119,13 +119,14 @@ See proposal.md — Why. Current state that shapes the approach:
 
 ### D1. Pin by immutable index digest, verified live before the change lands
 
-Use `ghcr.io/kirodotdev/kirocrew@sha256:178cf666…b0f4` exactly as
-`dependencies.yaml`'s version policy demands ("tags are candidates only;
-correlate each release with the published image digest"). Research already
-correlated v0.17.0 ↔ this digest via `stable-publication.json` and confirmed
-the manifest live. Alternative considered: floating `0.17.1` tag — rejected,
-violates the pin strategy and the "pin prefers an immutable reference"
-scenario.
+Use `ghcr.io/kirodotdev/kirocrew@sha256:4036e274…2bce8` (KiroCrew 0.17.1)
+exactly as `dependencies.yaml`'s version policy demands ("tags are candidates
+only; correlate each release with the published image digest"). The GHCR index
+and both architecture configs report version 0.17.1 and revision `c25b9ce0`.
+Superseded history: the first pin, the 0.17.0 index `sha256:178cf666…b0f4`, was
+replaced by the 0.17.1 digest before the release. Alternative considered:
+floating `0.17.1` tag — rejected, violates the pin strategy and the "pin prefers
+an immutable reference" scenario.
 
 ### D2. Verification narrative moves from Kiro CLI label to KAS-pin provenance
 

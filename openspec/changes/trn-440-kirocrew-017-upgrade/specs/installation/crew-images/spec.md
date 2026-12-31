@@ -4,18 +4,11 @@
 
 ### Requirement: Base-image pin tracks the target KiroCrew gateway version
 
-The admission build and shipped configuration SHALL default to the verified
-KiroCrew `0.17.0` multi-architecture index digest. Before release, maintainers
-SHALL inspect the stable image, verify its `org.opencontainers.image.version`
-and `org.opencontainers.image.revision` labels and the bundled KAS engine pin
-(version and manifest sha256), review changed runtime defaults, verify Codex
-sandbox compatibility on supported rootless Podman hosts with SELinux
-enforcing, and smoke test fresh crews. The `KC_BASE_IMAGE` comment SHALL
-record the gateway version, digest, and verification date.
+The admission build and shipped configuration SHALL default to the verified KiroCrew `0.17.1` multi-architecture index digest. Before release, maintainers SHALL run the release checks for that pin. The `KC_BASE_IMAGE` comment SHALL record the gateway version, digest, and verification date.
 
 #### Scenario: operator builds with the default base image
 - **WHEN** an operator builds the crew image without overriding the base-image selection
-- **THEN** the resulting image is based on KiroCrew v0.17.0
+- **THEN** the resulting image is based on KiroCrew v0.17.1
 - **AND** the resulting crew runs that gateway version.
 
 #### Scenario: build definition and configuration default stay in sync
@@ -33,9 +26,13 @@ record the gateway version, digest, and verification date.
 - **THEN** that build uses the explicit override
 - **AND** a build without an override continues to use the pinned default.
 
+#### Scenario: release checks cover the image labels and runtime
+- **WHEN** a Ghostship release that targets the pinned KiroCrew version is prepared
+- **THEN** maintainers verify the `org.opencontainers.image.version` and `org.opencontainers.image.revision` labels, the bundled KAS engine pin (version and manifest sha256), the changed runtime defaults, Codex sandbox compatibility on supported rootless Podman hosts with SELinux enforcing, and fresh-crew smoke tests
+
 #### Scenario: release uses the verified stable pin
-- **WHEN** a Ghostship release targeting KiroCrew 0.17.0 is prepared
-- **THEN** the `KC_BASE_IMAGE` default names the verified stable `0.17.0` index digest
+- **WHEN** a Ghostship release targeting KiroCrew 0.17.1 is prepared
+- **THEN** the `KC_BASE_IMAGE` default names the verified stable `0.17.1` index digest
 - **AND** image inspection, KAS-pin verification, Codex sandbox verification, and fresh-crew smoke checks have passed against that image.
 
 #### Scenario: multi-architecture candidate is verified
@@ -62,17 +59,7 @@ record the gateway version, digest, and verification date.
 
 ### Requirement: Inconclusive sandbox probes do not deny authenticated Kiro dispatch
 
-Ghostship SHALL gate kiro-backend dispatch on the crew gateway's KAS sign-in
-state, not on the `authenticated` field of the `GET /api/kiro-prerequisite`
-result: on KiroCrew 0.17.0 that field reflects the removed kiro-cli probe and
-cannot observe KAS sign-in, so it SHALL NOT be consulted. For a crew whose
-stored kiro credential is a sign-in method, the gate SHALL read the gateway's
-KAS sign-in status: a usable stored identity allows dispatch; a vault holding
-no identity is a confirmed sign-out; a gateway that cannot answer is unknown,
-not a confirmed sign-out. For a crew whose stored credential is an api-key,
-the presence of the stored key SHALL satisfy the gate without a gateway call.
-An actual dispatch that fails with a known authentication failure SHALL
-continue to be recorded and to block dispatch with the login guidance.
+Ghostship SHALL gate kiro dispatch for a sign-in credential on the gateway's KAS sign-in status, not on the `authenticated` field of `GET /api/kiro-prerequisite`, which reflects the removed kiro-cli probe and SHALL NOT be consulted. An unanswered sign-in status SHALL be inconclusive, not a confirmed sign-out. A stored api-key SHALL satisfy the gate without a gateway call. A dispatch that fails with a known authentication failure SHALL still block dispatch with login guidance.
 
 #### Scenario: KAS sign-in status reports a usable identity
 - **WHEN** the crew gateway's KAS sign-in status reports a usable stored identity for a kiro-backend crew

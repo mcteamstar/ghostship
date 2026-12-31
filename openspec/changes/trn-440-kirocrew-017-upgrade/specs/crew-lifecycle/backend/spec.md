@@ -3,13 +3,8 @@
 ## MODIFIED Requirements
 
 ### Requirement: GA_CREW_ACP_BACKEND selects the agent runtime
-The transport SHALL use the scalar backend default resolved from `backends.default`
-for new crews launched without a `backend` argument, defaulting to built-in Kiro. Kiro is always enabled; Claude and Codex are enabled by their backend sections. The
-per-backend model settings applied to a crew SHALL come from that crew's backend.
-On KiroCrew 0.17.0 base images the kiro backend runs on KiroCrew's own KAS
-engine: the image carries no kiro-cli, and the `"kiro"` backend name and its
-registry value are unchanged — the gateway translates the kiro backend to
-its KAS runtime.
+
+The transport SHALL use the scalar backend default resolved from `backends.default` for new crews launched without a `backend` argument, defaulting to built-in Kiro. Kiro is always enabled; Claude and Codex are enabled by their backend sections. A crew's model settings SHALL come from its own backend. On KiroCrew 0.17.1 base images the `kiro` backend runs on the KAS engine, and the image carries no kiro-cli.
 
 #### Scenario: Scalar default selects runtime
 - **WHEN** `backends.default: claude` and `backends.claude` are configured and a crew is launched without `backend`
@@ -44,9 +39,10 @@ its KAS runtime.
 - **THEN** startup SHALL reject the configuration rather than launching with an unknown backend
 
 #### Scenario: Kiro backend runs on the KAS engine
-- **WHEN** a kiro-backend crew dispatches a task on a KiroCrew 0.17.0 base image
+- **WHEN** a kiro-backend crew dispatches a task on a KiroCrew 0.17.1 base image
 - **THEN** the task runs on KiroCrew's own KAS engine
 - **AND** no kiro-cli is present in the image or required at any point
+- **AND** the `kiro` backend name and its registry value are unchanged
 
 ### Requirement: Launch authentication follows the crew's backend
 
