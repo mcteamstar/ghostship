@@ -30,6 +30,7 @@ _OFFLINE_INTEGRATION_FILES = {
     "test_crew_gateway_client.py",
     "test_on_demand_recovery.py",
     "test_profile_launch_flow.py",
+    "test_kiro_profile_login.py",
 }
 
 

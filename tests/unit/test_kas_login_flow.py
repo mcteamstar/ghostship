@@ -5,6 +5,9 @@ import unittest
 from unittest import mock
 
 import httpx2 as httpx
+from starlette.applications import Starlette
+from starlette.routing import Route
+from starlette.testclient import TestClient
 
 from transport import kas_login_api, login
 
@@ -173,7 +176,6 @@ class TestKasLoginGet(unittest.TestCase):
         self.assertIsNone(self.flow._pending)
 
 
-
 class TestKasFlowMarker(unittest.TestCase):
     def test_a_started_flow_is_marked_kas_so_polls_use_the_gateway(self):
         flow = login.KiroLoginFlow()
@@ -215,6 +217,124 @@ class TestKasBundle(unittest.TestCase):
         command = podman.container_exec.call_args.args[1]
         self.assertIn("tar -C /home/kirocrew/.kiro/crew -c kas", command[2])
         self.assertIn("base64", command[2])
+
+
+class _FakeRegistry:
+    def __init__(self, crews):
+        self._reg = {"crews": crews}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class TestPropagateCredential(unittest.TestCase):
+    """A completed sign-in reaches the running crews of its profile, and only those."""
+
+    def setUp(self):
+        self.crews = {
+            "k-default": {"status": "running", "container": "gs-k-default",
+                          "acp_backend": "kiro", "acp_profile": "default"},
+            "k-second": {"status": "running", "container": "gs-k-second",
+                         "acp_backend": "kiro", "acp_profile": "default"},
+            "k-work": {"status": "running", "container": "gs-k-work",
+                       "acp_backend": "kiro", "acp_profile": "work"},
+            "k-stopped": {"status": "stopped", "container": "gs-k-stopped",
+                          "acp_backend": "kiro", "acp_profile": "default"},
+            "c-default": {"status": "running", "container": "gs-c-default",
+                          "acp_backend": "claude", "acp_profile": "default"},
+        }
+        self.store = mock.Mock()
+        self.store.get.return_value = {"method": "builder-id", "payload": b"vault"}
+        patches = [
+            mock.patch.object(login, "registry", _FakeRegistry(self.crews)),
+            mock.patch.object(login, "_cred_store", self.store),
+            mock.patch.object(login, "check_route", mock.Mock()),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_completed_sign_in_reaches_running_crews_of_the_same_profile_only(self):
+        injected = []
+        failed = login._propagate_credential(
+            mock.Mock(), "kiro", "default", lambda _pm, container: injected.append(container))
+        self.assertEqual(failed, [])
+        self.assertEqual(injected, ["gs-k-default", "gs-k-second"])
+
+    def test_one_failing_crew_does_not_stop_the_rest(self):
+        injected = []
+
+        def inject(_pm, container):
+            if container == "gs-k-default":
+                raise RuntimeError("exec failed")
+            injected.append(container)
+
+        failed = login._propagate_credential(mock.Mock(), "kiro", "default", inject)
+        self.assertEqual(failed, ["k-default"])
+        self.assertEqual(injected, ["gs-k-second"])
+
+    def test_profile_removed_before_injection_is_not_injected(self):
+        self.store.get.return_value = None
+        injected = []
+        login._propagate_credential(
+            mock.Mock(), "kiro", "default", lambda _pm, container: injected.append(container))
+        self.assertEqual(injected, [])
+
+
+class TestKiroLoginRouteGuards(unittest.TestCase):
+    """The Kiro login POST guards refuse before any login container starts."""
+
+    def setUp(self):
+        self.flow = login.KiroLoginFlow()
+        self.store = mock.Mock()
+        self.store.get.return_value = None
+        self.get_podman = mock.Mock(side_effect=RuntimeError("no podman in this test"))
+        patches = [
+            mock.patch.object(login, "KIRO_FLOW", self.flow),
+            mock.patch.object(login, "_get_podman", self.get_podman),
+            mock.patch.object(login, "_cred_store", self.store),
+            mock.patch.object(login.cfg, "kiro_identity_provider", ""),
+            mock.patch.object(login.cfg, "kiro_region", ""),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.client = TestClient(Starlette(routes=[
+            Route("/login", login._handle_login_post, methods=["POST"]),
+            Route("/login/kiro/builder-id", login._handle_login_kiro_builder_id_post, methods=["POST"]),
+            Route("/login/kiro/identity-center", login._handle_login_kiro_identity_center_post,
+                  methods=["POST"]),
+        ]))
+
+    def test_stored_kiro_credential_refuses_a_new_sign_in(self):
+        self.store.get.return_value = {"method": "builder-id", "payload": b"vault"}
+        response = self.client.post("/login")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("Already authenticated", response.text)
+        self.get_podman.assert_not_called()
+
+    def test_pending_flow_refuses_a_second_sign_in(self):
+        self.flow._pending = {"container": "ga-login-x", "state": "waiting", "kas": True}
+        response = self.client.post("/login/kiro/builder-id")
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("already in progress", response.text)
+        self.get_podman.assert_not_called()
+
+    def test_identity_center_start_needs_a_start_url(self):
+        response = self.client.post("/login/kiro/identity-center", json={"region": "us-east-1"})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("start_url", response.json()["error"])
+        self.get_podman.assert_not_called()
+
+    def test_identity_center_start_needs_a_region(self):
+        response = self.client.post("/login/kiro/identity-center",
+                                    json={"start_url": "https://d-1.awsapps.com/start"})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("region", response.json()["error"])
+        self.get_podman.assert_not_called()
 
 
 if __name__ == "__main__":

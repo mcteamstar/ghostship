@@ -173,5 +173,24 @@ class TestExplainFailure(_Base):
         self.assertEqual(self.api_calls, [])
 
 
+class TestDispatchFromSignInStatus(_Base):
+    """A gateway status response decides dispatch through the recorded sign-in state."""
+
+    def _record_status(self, usable: bool) -> None:
+        self.status = {"authenticated": True, "usable": usable, "profile": None}
+        ks.record("k1", ks.evaluate("k1", self.crew()))
+
+    def test_unusable_status_blocks_dispatch_with_not_authenticated(self):
+        self._record_status(usable=False)
+        denied = ks.dispatch_guard("k1", self.crew())
+        self.assertEqual(denied["error"], "not_authenticated")
+        self.assertIs(self.crews["k1"]["kiro_signin"]["ok"], False)
+
+    def test_usable_status_lets_dispatch_through(self):
+        self._record_status(usable=True)
+        self.assertIsNone(ks.dispatch_guard("k1", self.crew()))
+        self.assertIs(self.crews["k1"]["kiro_signin"]["ok"], True)
+
+
 if __name__ == "__main__":
     unittest.main()
