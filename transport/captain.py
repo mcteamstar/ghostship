@@ -718,22 +718,18 @@ def _read_maildir_subjects_from_tar(tar_bytes_or_stream: Any) -> list[dict]:
                         # best-effort: mail Date header parsing; date formats vary across MUAs
                         try:
                             dt = _email_utils.parsedate_to_datetime(date_header)
-                            received_at = dt.astimezone(_timezone.utc).isoformat()
                         except Exception:
-                            # Naive date with no timezone: treat as UTC
-                            try:
-                                dt = _email_utils.parsedate_to_datetime(date_header)
-                                if dt.tzinfo is None:
-                                    from datetime import timezone as _tz
-                                    dt = dt.replace(tzinfo=_tz.utc)
-                                    logger.warning(
-                                        "Mail Date header has no timezone, treating as UTC: %s",
-                                        date_header,
-                                    )
-                                received_at = dt.isoformat()
                             # best-effort: unparseable Date header; received_at stays None
-                            except Exception:
-                                received_at = None
+                            dt = None
+                        if dt is not None:
+                            if dt.tzinfo is None:
+                                # No zone (or RFC 2822 "-0000"): treat as UTC.
+                                logger.warning(
+                                    "Mail Date header has no timezone, treating as UTC: %s",
+                                    date_header,
+                                )
+                                dt = dt.replace(tzinfo=_timezone.utc)
+                            received_at = dt.astimezone(_timezone.utc).isoformat()
                     subjects.append({"subject": subject, "received_at": received_at})
                 # best-effort: skip malformed individual mail messages in the tar
                 except Exception:

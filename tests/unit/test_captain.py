@@ -985,6 +985,27 @@ class TestReadMailSubjectsArchiveBounded(unittest.TestCase):
 
     CONTAINER = "gs-test-crew"
 
+    def test_naive_date_header_is_read_as_utc(self):
+        import os
+        import time
+
+        from transport.captain import _read_maildir_subjects_from_tar
+
+        message = b"Date: Thu, 01 Jan 2026 12:00:00 -0000\nSubject: naive\n\nbody\n"
+        archive = self._maildir_tar({"new/1767268800.1.host": message})
+        previous = os.environ.get("TZ")
+        os.environ["TZ"] = "America/New_York"
+        time.tzset()
+        try:
+            subjects = _read_maildir_subjects_from_tar(archive)
+        finally:
+            if previous is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = previous
+            time.tzset()
+        self.assertEqual(subjects[0]["received_at"], "2026-01-01T12:00:00+00:00")
+
     def _maildir_tar(self, files: dict[str, bytes]) -> bytes:
         import io
         import tarfile

@@ -328,13 +328,17 @@ def read_crew_mail_subjects(podman: Any, container: str, *, running: bool) -> di
 
 def _history_header(stream) -> dict[str, str | None]:
     """Project only display metadata from a bounded header prefix."""
+    from datetime import timezone
     from email.utils import parseaddr, parsedate_to_datetime
 
     message = email.parser.BytesHeaderParser().parsebytes(stream.read(_HEADER_READ_LIMIT))
     sender = parseaddr(str(message.get("From", "")))[1]
     try:
         date = parsedate_to_datetime(str(message.get("Date", "")))
-        timestamp = date.isoformat() if date.tzinfo is not None else None
+        if date.tzinfo is None:
+            # No zone (or RFC 2822 "-0000"): treat as UTC, per the mail timestamp contract.
+            date = date.replace(tzinfo=timezone.utc)
+        timestamp = date.astimezone(timezone.utc).isoformat()
     except (ValueError, TypeError, OverflowError):
         timestamp = None
     return {
