@@ -23,10 +23,12 @@ Design notes (design.md):
 
 from __future__ import annotations
 
+import json
 import logging
 import base64
 import hmac
 import io
+import pathlib
 import threading
 import time
 import tarfile
@@ -107,18 +109,74 @@ _BACKEND_STATIC_VARIABLES = {
 }
 
 
+# ── TRN-448: curated codex model catalog ──────────────────────────────────────
+# Codex resolves a model slug it does not know from its bundled catalog to
+# synthetic fallback metadata and warns about it on every run. For slugs the
+# transport curates (data/codex_model_catalog.json), seed a real catalog into
+# the crew's CODEX_HOME and point the managed config at it. A missing or
+# malformed asset disables injection rather than failing startup or launch.
+
+_CODEX_CATALOG_ASSET = pathlib.Path(__file__).resolve().parent / "data" / "codex_model_catalog.json"
+_CODEX_CATALOG_FILENAME = "ghostship-model-catalog.json"
+_codex_catalog_cache: dict[str, Any] | None = None
+_codex_catalog_lock = threading.Lock()
+
+
+def _codex_model_catalog() -> dict[str, Any]:
+    """Return ``{"text": str | None, "slugs": set[str]}`` for the curated catalog.
+
+    ``text`` is the full ``ModelsResponse`` document to install into a crew;
+    ``slugs`` are the model slugs it covers. Both are empty/None when the asset
+    is missing, unreadable, or holds no usable entries.
+    """
+    global _codex_catalog_cache
+    with _codex_catalog_lock:
+        if _codex_catalog_cache is not None:
+            return _codex_catalog_cache
+        result: dict[str, Any] = {"text": None, "slugs": set()}
+        try:
+            text = _CODEX_CATALOG_ASSET.read_text(encoding="utf-8")
+            doc = json.loads(text)
+            models = doc.get("models") if isinstance(doc, dict) else None
+            slugs = {
+                model["slug"]
+                for model in (models or [])
+                if isinstance(model, dict) and isinstance(model.get("slug"), str)
+            }
+            if isinstance(models, list) and models and slugs:
+                result = {"text": text, "slugs": slugs}
+            else:
+                logger.warning(
+                    "codex model catalog asset %s has no usable entries; "
+                    "catalog injection disabled", _CODEX_CATALOG_ASSET,
+                )
+        except (OSError, ValueError) as exc:
+            logger.warning(
+                "could not load codex model catalog asset %s (%s); "
+                "catalog injection disabled", _CODEX_CATALOG_ASSET, exc,
+            )
+        _codex_catalog_cache = result
+        return result
+
+
 def _seed_codex_api_key(podman, container: str, payload: str | bytes, route) -> None:
 
     """Configure a custom Responses provider and initialize its ACP auth."""
-    import json
-
     key = payload.encode("utf-8") if isinstance(payload, str) else payload
     # codex-acp can drop OPENAI_BASE_URL when spawning app-server. Use the
     # provider configuration it reads from the same home as its auth store.
     model = f'model = {json.dumps(route.model_default, ensure_ascii=False)}\n' if route.model_default else ""
+    catalog = _codex_model_catalog()
+    catalog_text: str | None = None
+    catalog_line = ""
+    if route.model_default and route.model_default in catalog["slugs"]:
+        catalog_text = catalog["text"]
+        # Bare filename: codex resolves model_catalog_json against CODEX_HOME.
+        catalog_line = f'model_catalog_json = {json.dumps(_CODEX_CATALOG_FILENAME)}\n'
     config = (
         '# Managed by Ghostship for the crew inference route.\n'
         f'{model}'
+        f'{catalog_line}'
         'model_provider = "ghostship_profile"\n'
         'forced_login_method = "api"\n\n'
         '[model_providers.ghostship_profile]\n'
@@ -129,28 +187,53 @@ def _seed_codex_api_key(podman, container: str, payload: str | bytes, route) -> 
         'supports_websockets = false\n'
     )
     write_config = """
+import json
 import os
 import pathlib
 import sys
 import tomllib
 
-path = pathlib.Path(os.environ.get("CODEX_HOME") or pathlib.Path.home() / ".codex") / "config.toml"
+root = pathlib.Path(os.environ.get("CODEX_HOME") or pathlib.Path.home() / ".codex")
+path = root / "config.toml"
 path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-data = sys.stdin.read()
+payload = json.loads(sys.stdin.read())
+config_text = payload["config"]
+expected = tomllib.loads(config_text)
+catalog_text = payload.get("catalog")
+catalog_path = root / payload["catalog_name"]
+MANAGED = ("model_provider", "forced_login_method", "model", "model_catalog_json")
 if not path.exists():
-    path.write_text(data)
+    if catalog_text is not None and not catalog_path.exists():
+        catalog_path.write_text(catalog_text)
+    path.write_text(config_text)
 else:
-    expected = tomllib.loads(data)
     actual = tomllib.loads(path.read_text())
-    for key in ("model_provider", "forced_login_method", "model"):
-        if key in expected and actual.get(key) != expected[key]:
+    for key in MANAGED:
+        if key in expected and key in actual and actual[key] != expected[key]:
             sys.exit("Managed Codex route configuration changed")
     if actual.get("model_providers", {}).get("ghostship_profile") != expected["model_providers"]["ghostship_profile"]:
         sys.exit("Managed Codex provider configuration changed")
+    if catalog_text is not None and catalog_path.exists() and catalog_path.read_text() != catalog_text:
+        sys.exit("Managed Codex model catalog changed")
+    missing = {k: expected[k] for k in MANAGED if k in expected and k not in actual}
+    if catalog_text is not None and not catalog_path.exists():
+        catalog_path.write_text(catalog_text)
+    if missing:
+        # Merge-add: keep every existing key and insert the missing top-level
+        # scalars before the first table header (TOML keys may not follow tables).
+        lines = path.read_text().splitlines(keepends=True)
+        at = next((i for i, line in enumerate(lines) if line.lstrip().startswith("[")), len(lines))
+        addition = "".join(f"{k} = {json.dumps(v)}\\n" for k, v in missing.items())
+        path.write_text("".join(lines[:at]) + addition + "".join(lines[at:]))
 """
+    stdin_payload = json.dumps({
+        "config": config,
+        "catalog": catalog_text,
+        "catalog_name": _CODEX_CATALOG_FILENAME,
+    }).encode("utf-8")
     try:
         podman.container_exec_stdin(
-            container, ["python3", "-c", write_config], config.encode("utf-8"),
+            container, ["python3", "-c", write_config], stdin_payload,
         )
         podman.container_exec_stdin(
             container, ["codex", "login", "--with-api-key"], key + b"\n",

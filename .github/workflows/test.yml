@@ -172,6 +172,9 @@ jobs:
           python3 tests/integration/test_verify_admiral_sig.py \
             --connection ghost-academy --image localhost/spec-ops:latest
 
+          python3 tests/integration/test_codex_model_catalog.py \
+            --connection ghost-academy --image localhost/spec-ops:latest
+
   # The smoke harness provisions a temporary rootless Podman API/store, installs
   # and starts the real stack, probes /health through the portal, and removes
   # only resources in that temporary store on both success and forced failure.

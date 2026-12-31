@@ -62,6 +62,7 @@ image-backed checks:
     python3 tests/integration/test_model_defaults.py --connection ghost-academy --image localhost/spec-ops:latest
     podman --connection ghost-academy run --rm -i --network none --security-opt no-new-privileges --cap-drop SYS_ADMIN --cap-drop NET_RAW --entrypoint python3 localhost/spec-ops:latest - < tests/integration/test_codex_sandbox.py
     python3 tests/integration/test_verify_admiral_sig.py --connection ghost-academy --image localhost/spec-ops:latest
+    python3 tests/integration/test_codex_model_catalog.py --connection ghost-academy --image localhost/spec-ops:latest
 
 The install-smoke job runs:
 

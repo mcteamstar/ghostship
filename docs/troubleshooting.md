@@ -268,6 +268,35 @@ backends:
 
 The legacy list form (`backends.default: [kiro, claude]`) is no longer accepted.
 
+## Codex "Model metadata not found" warning
+
+Codex-backend crews whose model slug is not in codex's bundled catalog print:
+
+```
+Warning: Model metadata for `<slug>` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.
+```
+
+on every run. Codex then budgets context compaction against a generic 272k-token
+window and applies default tool presets, which can mismatch the actual serving
+configuration.
+
+Ghostship ships a curated model catalog (`transport/data/codex_model_catalog.json`).
+At launch, codex crews whose effective model slug has an entry there receive the
+catalog in their Codex home and a `model_catalog_json` pointer in the managed
+`config.toml`, so the slug resolves with real metadata — `qwen4` (the M5/LiteLLM
+serving configuration) is curated today.
+
+If you see the warning:
+
+- **Slug without a curated entry** — expected behavior. Add the slug to the
+  catalog asset (see `transport/data/README.md` for provenance rules) if the
+  warning matters for that model.
+- **Stale crew** — the catalog is installed when the managed config is seeded,
+  so a crew launched before the catalog shipped keeps its old configuration
+  until it restarts. Restart (or wake) the crew to pick it up; a crew that
+  refuses to restart with a "Managed Codex route configuration changed" error
+  has drifted state — evac what matters and recreate it.
+
 ## Dedicated Podman Machine
 
 These issues apply when `GA_DEDICATED_MACHINE=true` (the default). Run the
