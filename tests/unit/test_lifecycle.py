@@ -2386,3 +2386,27 @@ class TestStartupSweepsLoginContainers(unittest.TestCase):
             self.podman, "ga-claude-login-def456")
         self.life._nuke_codex_login_container.assert_called_once_with(
             self.podman, "ga-codex-login-ghi789")
+
+
+class TestWakeReappliesKasPrecedence(_EnsureRunningBase):
+    """A crew woken after a stop gets the KAS precedence flag from its stored credential."""
+
+    def _wake_with(self, backend, credential, profile="work"):
+        self.crews[CREW_ID].update({"acp_backend": backend, "acp_profile": profile})
+        with patch.object(self.life._cred_store, "get", return_value=credential), \
+             patch.object(self.life, "_inject_auth"):
+            self.launcher.ensure_running(dict(self.crews[CREW_ID]), CREW_ID)
+        _args, kwargs = self.life._patch_crew_config.call_args
+        return kwargs
+
+    def test_api_key_kiro_crew_sets_the_flag(self):
+        kwargs = self._wake_with("kiro", {"method": "api-key", "payload": b"synthetic-test-key"})
+        self.assertTrue(kwargs["kas_api_key_first"])
+
+    def test_sign_in_kiro_crew_clears_the_flag(self):
+        kwargs = self._wake_with("kiro", {"method": "builder-id", "payload": b"synthetic-vault"})
+        self.assertFalse(kwargs["kas_api_key_first"])
+
+    def test_non_kiro_crew_never_sets_the_flag(self):
+        kwargs = self._wake_with("codex", {"method": "api-key", "payload": b"synthetic-test-key"})
+        self.assertFalse(kwargs["kas_api_key_first"])

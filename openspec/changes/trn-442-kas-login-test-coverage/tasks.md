@@ -10,7 +10,7 @@
 ## 2. Unit tests
 
 - [x] 2.1 Test the `kas_api_key_first` override in generated crew config: true for an api-key Kiro crew, false for a sign-in Kiro crew, and unset for non-Kiro backends (H2; `transport/lifecycle.py` line 1275, callers in `transport/launcher.py` lines 793 and 1049).
-  Result: the config tests are in `tests/unit/test_lifecycle.py`. The `finish_setup` caller (launcher.py line 1049) is covered by `test_kiro_setup_installs_the_vault_or_sets_the_key_precedence`. The wake path (launcher.py line 793) has no new test.
+  Result: the config tests are in `tests/unit/test_lifecycle.py`. The `finish_setup` caller (launcher.py line 1049) is covered by `test_kiro_setup_installs_the_vault_or_sets_the_key_precedence`. The wake path (launcher.py line 793) is covered by `TestWakeReappliesKasPrecedence` in `tests/unit/test_lifecycle.py`.
 - [x] 2.2 Test `_propagate_credential`: a completed Kiro sign-in pushes the vault to running Kiro crews of the same profile, and skips stopped crews and other profiles (H3; `transport/login.py` lines 619 and 1349).
 - [x] 2.3 Test the 409 guards in the Kiro login POST handler: 409 when a Kiro credential is already stored, and 409 when a flow is already pending (M5; `transport/login.py` `_handle_login_post`, lines 1199 to 1221).
 - [x] 2.4 Test the 400 for a missing start URL or region on the identity-center start. The region rule is decided (KAS login rulings, decision 2: region stays required), so assert the 400 as the rule (M5; `transport/login.py` lines 1827 to 1830).
@@ -36,8 +36,8 @@
 
 ## Notes
 
-- Unit suite: 2427 passed, 4 skipped (`./.venv/bin/python -m pytest tests/unit -q`). Up from 2413, the 14 new unit tests.
+- Unit suite: 2433 passed, 4 skipped (`./.venv/bin/python -m pytest tests/unit -q`), counted with the wake-path tests.
 - Touched suites, including the two integration files: 183 passed.
 - Collection of the whole `tests/` tree: 2533 tests, no collection error.
 - Security scan: pass.
-- Not covered by a new test: the wake path that re-applies `kas_api_key_first` (launcher.py line 793).
+- The wake path that re-applies `kas_api_key_first` (launcher.py line 793) is tested by `TestWakeReappliesKasPrecedence`.
