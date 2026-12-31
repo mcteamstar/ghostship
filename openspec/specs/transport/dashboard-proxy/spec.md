@@ -27,12 +27,12 @@ When dashboard API-key authentication is enabled, the transport SHALL validate t
 
 ### Requirement: Dashboard routing mode
 
-Dashboard routing SHALL remain port-based — each crew UI is served at a dedicated port from the `GA_DASHBOARD_PORT_RANGE` (default 64058–64107), because the KiroCrew SPA requires a root origin. Path-prefix routing and subdomain routing SHALL NOT be used. `ga-portal` (Caddy) is always present (TRN-103); dashboard access SHALL NOT be gated on any `GA_PORTAL_ENABLED` flag. `launch(dashboard=True)` SHALL allocate a port and register the crew with Portal whenever Portal is healthy.
+Dashboard routing SHALL remain port-based: each crew UI is served at a dedicated port from the dashboard port range, because the KiroCrew SPA requires a root origin. Path-prefix and subdomain routing SHALL NOT be used. Dashboard access SHALL NOT be gated on any `GA_PORTAL_ENABLED` flag.
 
 #### Scenario: Dashboard access is unconditional
 
 - **WHEN** `launch(dashboard=True)` is called and `ga-portal` is running
-- **THEN** a port is allocated from `GA_DASHBOARD_PORT_RANGE`, the crew is registered with Portal, and a `dashboard_url` is returned
+- **THEN** a port is allocated from the dashboard port range, the crew is registered with Portal, and a `dashboard_url` is returned
 - **THEN** no `GA_PORTAL_ENABLED` flag is read or honoured
 
 #### Scenario: Dashboard requires Portal
@@ -54,6 +54,10 @@ Dashboard routing SHALL remain port-based — each crew UI is served at a dedica
 - **THEN** `dashboard_url` uses `http://`
 - **WHEN** `GA_PORTAL_TLS_MODE` is `internal`, `tailscale`, or `acme`
 - **THEN** `dashboard_url` uses `https://`
+
+#### Scenario: Port range defaults
+- **WHEN** `GA_DASHBOARD_PORT_RANGE_START` and `GA_DASHBOARD_PORT_RANGE_SIZE` are not set
+- **THEN** the range starts at port 64058 and spans 64 ports (64058 to 64121)
 
 ### Requirement: Per-crew dashboard routing when Portal enabled
 

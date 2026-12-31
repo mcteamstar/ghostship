@@ -373,3 +373,31 @@ describe("crew names in the table", () => {
     expect(within(row).getByText("alpha", { selector: ".crew-id" })).toBeInTheDocument();
   });
 });
+
+describe("fallback backend label and auth status (TRN-446)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("shows the kiro fallback for a crew with no acp_backend, in the row and the card", async () => {
+    routeFetch({ [FLEET_URL]: () => jsonResponse(fleet([crew({ crew_id: "legacy", acp_backend: null })])) });
+    const { container } = render(<App />);
+    await screen.findByText(/Refreshed at:/);
+    const row = container.querySelector('tr[data-crew-id="legacy"]') as HTMLElement;
+    expect(row.querySelector("small")?.textContent).toContain("· kiro");
+
+    fireEvent.click(screen.getByRole("button", { name: "Cards" }));
+    const card = container.querySelector(".radar-cards li") as HTMLElement;
+    expect(card.querySelector(".crew-card-select")?.textContent).toContain("· kiro");
+  });
+
+  it("shows auth_required as the status text in the crew's row", async () => {
+    routeFetch({
+      [FLEET_URL]: () => jsonResponse(fleet([crew({ crew_id: "needs-login", status: "auth_required" })])),
+    });
+    const { container } = render(<App />);
+    await screen.findByText(/Refreshed at:/);
+    const row = container.querySelector('tr[data-crew-id="needs-login"]') as HTMLElement;
+    expect(within(row).getByText("auth_required", { selector: ".badge" })).toBeInTheDocument();
+  });
+});

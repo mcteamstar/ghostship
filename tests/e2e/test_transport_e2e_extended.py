@@ -131,6 +131,7 @@ class TestErrorPaths(unittest.TestCase):
         try:
             result = _mcp_call("pickup", crew_id=crew_id, task_id="00000000")
             self.assertTrue(_is_error(result), f"Expected error, got: {result}")
+            self.assertIn("not found", result["error"].lower())
         finally:
             _mcp_call("nuke", crew_id=crew_id, confirm=True)
 

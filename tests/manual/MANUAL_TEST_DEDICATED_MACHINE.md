@@ -135,10 +135,10 @@ systemctl --user status podman-ghost-academy.socket 2>&1
 ls ~/.local/share/ghost-academy/containers/ 2>&1
 # Expected: directory removed (containers/ is wiped)
 ls ~/.local/share/ghost-academy/data/ 2>&1
-# Expected: data/ still present (ga-kiro-auth preserved unless --purge-auth)
+# Expected: data/ still present. The legacy ga-kiro-auth file is kept; 0.17.x does not read it (removed only with --purge-auth)
 ```
 
-**Pass criteria:** No containers/storage traces remain; `data/ga-kiro-auth` is preserved.
+**Pass criteria:** No containers/storage traces remain; `data/ga-kiro-auth` is preserved and not used by 0.17.x.
 
 ## Test 6: Uninstall with --keep-machine
 
@@ -170,6 +170,48 @@ podman --connection ghost-academy ps
 # Expected: shows ga-transport and crew containers
 ```
 
+## Test 8: Kiro sign-in on KiroCrew 0.17.x through Identity Center
+
+Covers the Identity Center sign-in scenario of TRN-440 task 8.3, the readiness guard, and the multi-crew token-refresh run. Builder ID, api-key, Claude and Codex stay in their own checks. A person must finish the Identity Center sign-in in a browser, so use a host with a configured Identity Center start URL and region. Steps 5 to 7 use disposable test crews only. Do not run them against a crew whose sign-in you need.
+
+```bash
+# 1. Sign in for a test profile. Open the URL it prints and enter the code.
+ghostship auth login kiro --method identity-center --profile test-idc
+ghostship auth status
+# Expected: profile test-idc is signed in
+
+# 2. Launch a kiro crew on that profile (MCP launch tool, profile="test-idc"),
+#    then dispatch a short task to it.
+# Expected: the task completes. The crew has no kiro-cli process; KAS runs the task.
+
+# 3. Sign the profile out, then launch a kiro crew on it again.
+ghostship auth logout kiro --profile test-idc
+# Expected: launch returns not_authenticated with the login command, and no crew is created.
+
+# 4. Sign in again, launch a crew, and dispatch a short task.
+ghostship auth login kiro --method identity-center --profile test-idc
+# Expected: the task completes.
+
+# 5. Signed-out crew is blocked. Use a disposable crew that is running on test-idc.
+#    Remove its KAS vault inside the crew, then dispatch a short task to it.
+podman --connection ghost-academy exec <container> rm -rf /home/kirocrew/.kiro/crew/kas
+# Expected: the task fails with a sign-in error such as "No profile selected".
+#           pickup reports not_authenticated with the login command.
+#           A new dispatch to that crew is refused with not_authenticated, and no task starts.
+
+# 6. Unreachable gateway is inconclusive. Pause the crew's container, then dispatch a short task.
+podman --connection ghost-academy pause <container>
+# Expected: the readiness guard does not refuse the dispatch as signed out. The real dispatch decides.
+podman --connection ghost-academy unpause <container>
+
+# 7. Multi-crew token refresh. Start two kiro crews on test-idc.
+#    Leave both idle for the access-token lifetime recorded in TRN-440 task 0.1, plus 10 minutes,
+#    then dispatch a short task to each.
+# Expected: both tasks complete.
+```
+
+**Pass criteria:** steps 1 to 4 and 7 complete as expected, and steps 5 and 6 match their expected results. Record the crew ids, the KiroCrew version, and each outcome in the TRN-440 change notes.
+
 ## Checklist Summary
 
 | # | Test | macOS | Linux |
@@ -181,5 +223,6 @@ podman --connection ghost-academy ps
 | 5 | Uninstall removes dedicated machine | ○ | ○ |
 | 6 | Uninstall --keep-machine | ○ | ○ |
 | 7 | Named connection (macOS only) | ○ | — |
+| 8 | Kiro sign-in through Identity Center | ○ | ○ |
 
 Mark each cell with ✓ (pass) or ✗ (fail) when running the procedure.

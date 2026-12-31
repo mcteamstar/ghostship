@@ -142,13 +142,7 @@ returns the status of the `default` profile.
 
 ### Requirement: HTTP POST /login/<backend>/<method> accepts a profile in the request body
 
-All pasted-secret and device-flow login routes SHALL accept an optional `profile`
-field in the JSON request body. When absent, the credential is stored under
-`default`. The stored credential is associated with the named profile. For api-key
-login methods for Claude and Codex, the body MAY also include an optional `url`
-field; when present its value is stored in the credential envelope as `base_url`.
-When absent, the envelope carries no `base_url`. Non-api-key methods SHALL reject
-a supplied `url` with a 400 error.
+All pasted-secret and device-flow login routes SHALL accept an optional `profile` field in the JSON request body. When absent, the credential is stored under `default`. Api-key login routes for Claude and Codex MAY also accept an optional `url`, stored in the credential envelope as `base_url`. Non-api-key methods SHALL reject a supplied `url` with HTTP 400.
 
 #### Scenario: Pasted API key stored under named profile
 - **WHEN** `POST /login/kiro/api-key` with body `{"secret": "...", "profile": "corp"}`
@@ -161,6 +155,7 @@ a supplied `url` with a 400 error.
 #### Scenario: API-key login with URL stores the endpoint
 - **WHEN** `POST /login/claude/api-key` or `POST /login/codex/api-key` includes a `url` field
 - **THEN** the stored credential envelope includes `base_url` set to that value
+- **AND** an api-key login without `url` stores no `base_url`
 
 #### Scenario: Non-api-key login rejects URL
 - **WHEN** a hosted or OAuth login path receives a `url` field

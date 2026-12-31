@@ -24,7 +24,7 @@ These variables are written into the transport container's environment by `insta
 | `GA_MAX_BUNDLE_STORAGE_BYTES` | `2147483648` (2 GiB) | Positive integer ceiling for one bundle checkout’s Git objects, temporary Git files, and checkout tree. Each bundle uses a disposable worker with a size-limited tmpfs; uploads fail safely before Git starts if the bound cannot be confirmed. Configure as `transfer.max_bundle_storage_bytes`. |
 | `TRANSPORT_DATA_DIR` | `/data` (pinned) | Container-side data directory the transport reads/writes. Effectively pinned to `/data` in the standard install: `DATA_DIR` is always bind-mounted as `/data`. Changing it would require a custom compose override. |
 | `GA_API_KEY` | _(unset)_ | API key delivered via Podman secret (`--secret ga-api-key`), from `network.api_key`, the interactive wizard's hidden entry, or `install.sh --api-key-stdin` / `--api-key`. Resolution order: `--api-key[-stdin]` / wizard entry > `network.api_key` > the key saved by an earlier `--api-key[-stdin]` (`--api-key ""` clears the saved key). `network.api_key` has three states: a string enables auth; unset is fine on a loopback `HOST`, but on any other `HOST` the install warns and aborts and the transport refuses to start; `false` is the explicit opt-out that allows unauthenticated non-loopback access (for deployments behind their own auth layer — Tailscale, VPN, reverse proxy) with a warning. **Never log, print, or embed this value.** See [auth.md](auth.md). |
-| `KIRO_IDENTITY_PROVIDER` | unset (Builder ID fallback) | kiro-cli identity provider URL for crew logins. See [auth.md](auth.md). |
+| `KIRO_IDENTITY_PROVIDER` | unset (Builder ID fallback) | IAM Identity Center start URL for Kiro logins. Identity Center sign-in needs both a start URL and a region (`KIRO_REGION`). The URL must be `https` on `awsapps.com`, or on a GovCloud (US) access portal. See [auth.md](auth.md). |
 | `KIRO_REGION` | unset | AWS region for the identity provider. |
 | `GA_MIN_FREE_MEM_GB` | `2.0` | Minimum available memory (GB) before starting a crew container. On Linux, checked against `MemAvailable` from `/proc/meminfo`; if unavailable or malformed, the start fails closed. On non-Linux hosts, uses Podman info (`memAvailable`, falling back to `memFree`). The gate takes one reading and rejects a start immediately when available memory is below the threshold; it does not wait or poll. Set to `0` to disable. |
 | `GA_START_MEM_ESTIMATE_GB` | `1.0` | Memory (GB) assumed for each crew start still in flight. Subtracted from the live reading when admitting another start, so concurrent wakes cannot pass the `GA_MIN_FREE_MEM_GB` gate on the same free memory. Raise it for heavy crew comps. |
@@ -40,7 +40,7 @@ These variables are written into the transport container's environment by `insta
 | `GA_BATCH_MAX_TASKS` | `20` | Maximum tasks in a single batch dispatch call (`tasks=[...]`). Requests exceeding this are rejected before any task is spawned. |
 | `GA_TASK_TIMESTAMP_TTL_SECS` | `3600` | TTL (seconds) for completed-task timestamp entries kept in process memory. Entries older than this are evicted; no floor — reduce on high-throughput transports to limit memory growth. |
 | `GA_CREW_AGENT` | `kiro` | Derived internal backend set. YAML uses scalar `backends.default` for the implicit runtime backend; Kiro is always enabled, while Claude and Codex are enabled by the presence of `backends.claude` / `backends.codex`. Any enabled backend can be chosen per crew with `launch(crew_id, backend="claude")`; the crew keeps it for its whole life, including restarts. Re-run `ghostship install` after changing backend sections. |
-| Backend credentials | _(not config)_ | Backend credentials are managed via `ghostship auth login|logout|status` and stored in `DATA_DIR/credentials/<backend>/<profile>.json` (default profile: `default`). Multiple named profiles per backend are supported — see [auth.md](auth.md). `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, and `KIRO_API_KEY` are not config file variables — the installer ignores them. See [auth.md](auth.md). |
+| Backend credentials | _(not config)_ | Backend credentials are managed via `ghostship auth login\|logout\|status` and stored in `DATA_DIR/credentials/<backend>/<profile>.json` (default profile: `default`). Multiple named profiles per backend are supported — see [auth.md](auth.md). `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, and `KIRO_API_KEY` are not config file variables — the installer ignores them. See [auth.md](auth.md). |
 | `ANTHROPIC_BASE_URL` | _(unset)_ | Claude backend. Optional Anthropic-compatible endpoint URL injected as `ANTHROPIC_BASE_URL` into crew containers when `GA_CREW_AGENT=claude`. When set, allows operators to redirect Claude-backend crew traffic to a local LLM proxy (litellm, OpenRouter, LM Studio, etc.) without image changes. Has no effect when `GA_CREW_AGENT` does not include `claude`. |
 | `OPENAI_BASE_URL` | _(unset)_ | Codex backend. Optional OpenAI-compatible endpoint URL injected as `OPENAI_BASE_URL` into crew containers when `GA_CREW_AGENT=codex`. When set, redirects Codex-backend crew traffic to an OpenAI-compatible endpoint without image changes, and the `launch()` network WARNING names this endpoint instead of `api.openai.com`. Has no effect when `GA_CREW_AGENT` does not include `codex`. |
 | `GA_TLS_CERTFILE` | _(unset)_ | Path to a TLS certificate file on the **host**. Setting both this and `GA_TLS_KEYFILE` enables direct TLS termination. The cert file's parent directory is bind-mounted read-only at `/mnt/tls` inside the container; the container sees the path as `/mnt/tls/<basename>`. Both vars must be set together or both left unset; both must share the same parent directory (error otherwise). |
@@ -57,7 +57,7 @@ These variables are written into the transport container's environment by `insta
 | `GA_DASHBOARD_PORT_RANGE_START` | `64058` | First host port in the dashboard proxy port range. Config-file-only. |
 | `GA_DASHBOARD_PORT_RANGE_SIZE` | `64` | Number of host ports in the dashboard proxy port range. Config-file-only. |
 | `GA_PICKUP_MAX_POLL_SECS` | `30` | Cap, in seconds, on one polling round of `pickup(..., timeout_secs=N)`. A capped round returns `"reason": "timeout"`; call again to keep waiting. |
-| `KC_BASE_IMAGE` | _(Containerfile default, currently `ghcr.io/kirodotdev/kirocrew@sha256:a7c5bc8472bb7bffb5e83c39094a5e4863482d9aed706bbb67fdc11d847e3bbc` — the pinned KiroCrew v0.16.1 multi-arch index digest; bundled Kiro CLI 2.37.1)_ | KiroCrew base image for the crew build. `install.sh` passes it as a build arg only when set; otherwise the admission Containerfile's `ARG` default applies. |
+| `KC_BASE_IMAGE` | _(Containerfile default, currently `ghcr.io/kirodotdev/kirocrew@sha256:4036e27429a43685f096e509e44a0adf1bed8a2c7ddb34cd73e582c62ed2bce8` — the pinned KiroCrew v0.17.1 multi-arch index digest)_ | KiroCrew base image for the crew build. `install.sh` passes it as a build arg only when set; otherwise the admission Containerfile's `ARG` default applies. |
 | `GA_DASHBOARD_DEFAULT` | `false` | When `true`, every `launch()` call allocates a dashboard by default. Equivalent to always passing `dashboard=True`. Explicit `dashboard=False` on a `launch()` call overrides this. |
 | `GA_ORDERS_DIR` | _(unset)_ | Path on the **host** to an operator-managed directory of additional standing-order template `.md` files. Must be an absolute path (error otherwise). When set and the path exists, it is bind-mounted read-only at `/mnt/orders` inside the container; the container receives `GA_ORDERS_DIR=/mnt/orders`. A warning is logged if the path is set but missing. Config-file-only. |
 | `GA_PORTAL_TLS_MODE` | `off` | TLS mode for Caddy-owned listeners. See [portal.md](portal.md) for mode descriptions. Unrecognised values fall back to `off` with a WARNING. |
@@ -68,11 +68,15 @@ These variables are written into the transport container's environment by `insta
 | `GA_TRUSTED_PROXY_CIDR` | _(unset)_ | Comma-separated CIDR ranges for trusted immediate proxy peers (e.g. `10.0.0.0/8,172.16.0.0/12`). The stock installer configures both Caddy Portal and Transport with these ranges. Caddy uses `X-Forwarded-For` only when the direct peer matches a range, parses the chain right-to-left, and forwards the resulting client IP to Transport; it accepts `X-Forwarded-Proto` for scheme metadata only from those same peers. Direct requests to Transport use the first address in `X-Forwarded-For` for rate-limit and failed-login attribution only when the ASGI peer is trusted. When unset or empty, or when the peer is outside the ranges, each service uses its direct peer address and connection scheme. Leave unset when no upstream proxy is in front of Portal or Transport. Configure only proxies that sanitize/append `X-Forwarded-For` and set `X-Forwarded-Proto`, since trusted peers can influence identity and scheme. |
 | `GA_REQUIRE_SECRET_ON_EXTERNAL_BIND` | `false` | Set to `true` to make the transport refuse to start when `GA_TRANSPORT_SECRET` is missing and `GA_TRANSPORT_BIND` is a wildcard or specific non-loopback address. When unset or `false` (the default), the guard logs a `CRITICAL` warning and continues in pass-through mode. This guard checks the transport's internal secret and bind; the separate API-key check uses `GA_API_KEY` against Caddy's published address (`HOST`). |
 
+**Sub-agent bounds on KiroCrew 0.17.x.** `agent.subagent_max_turns` is retired upstream and Ghostship no longer writes it. A sub-agent run is bounded by its spawn `max_turns`, the credit budget `agent.subagent_max_credits` (default 5000; 0 disables it), and `subagent_timeout_secs`. `GA_SUBAGENT_MAX_TURNS` has no effect.
+
+**Deprecated aliases.** `GA_AGENT_BACKENDS` and `GA_CREW_ACP_BACKEND` fold into `GA_CREW_AGENT` with a deprecation warning. `GA_CREW_ANTHROPIC_BASE_URL` and `GA_CREW_OPENAI_BASE_URL` map to `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` with a warning, and the standard name wins when both are set. The retired `GA_INCLUDE_*` flags stop the transport at startup, and `install.sh` refuses them.
+
 Archive parsing also limits extended metadata to 64 KiB per parser read, 4 MiB total, and 16 nested headers. Transfers that exceed these limits return HTTP 413.
 
 **Git identity and Claude attribution are separate.** `GA_GIT_AUTHOR_NAME` and `GA_GIT_AUTHOR_EMAIL` (or `crew.git.author.name` and `crew.git.author.email` in `config/ghostship.yaml`) set the author and committer identity of crew commits. They do not control attribution text. Claude crews add no `Co-Authored-By` trailer to commits and no "Generated with Claude Code" text to PR descriptions. The claude toolchain bakes that setting into the crew image as a Claude Code managed setting, so no config is needed. Existing claude crews keep the image they launched with, so relaunch them after `ghostship upgrade`.
 
-KiroCrew 0.15.0's MCP backend sharing is explicitly disabled in each crew's
+KiroCrew's MCP backend sharing is explicitly disabled in each crew's
 generated configuration. Playwright is also kept direct in the native harness
 configuration, outside the gateway's separately sandboxed backend path. This
 avoids nested sandbox remount failures under rootless Podman; the crew container
@@ -144,7 +148,7 @@ Each level, and when to reach for it:
 2. **`backends.<b>.model.override`** (`KC_MODEL_<B>_OVERRIDE`) — a per-backend
    **lock**. Every agent that runs on backend `<b>` is forced to this model,
    ignoring its persona's own model field. Use it when a backend only supports a
-   specific model set — e.g. pin all kiro crews to a model kiro-cli actually
+   specific model set — e.g. pin all kiro crews to a model the Kiro backend actually
    offers — without touching the other backends.
 3. **Per-agent model field** — the `model` field in the agent's JSON under
    `academy/agents/`. The persona's own choice; wins over both fallbacks below.
@@ -189,7 +193,7 @@ selection until a new session or process starts after configuration is reapplied
 
 ### Common patterns
 
-- **Lock one backend to a model** (e.g. kiro-cli's available set):
+- **Lock one backend to a model** (e.g. the Kiro backend's available set):
   ```yaml
   backends:
     kiro:
@@ -436,7 +440,7 @@ The crew image is built in three stages at install time:
 
 1. **`base-admission`** — extends the upstream KiroCrew image; adds the mail stack, auth scripts, and Maildir structure.
 2. **`spec-ops` (mid-stage)** — extends `base-admission`; adds Node.js 24 LTS, the `openspec` CLI, and any optional backend toolchains (`claude`, `codex`).
-3. **`base-graduation`** — extends the mid-stage image; pre-seeds the kiro-cli SQLite migration schema.
+3. **`base-graduation`** — extends the mid-stage image; restores `USER kirocrew`. The kiro-cli DB seed was retired with KiroCrew 0.17.x.
 
 To add packages, edit `crews/spec-ops/Containerfile` (which extends `localhost/base-admission:latest`) and re-run `./install.sh`:
 
@@ -469,7 +473,7 @@ Crew agents can be given MCP servers (external tools) that vary by comp. Server 
 
 Each file in `academy/mcp/` is a named MCP server definition in JSON. The filename stem is the server name referenced from a manifest. `install.sh` snapshots `academy/mcp/` into the data volume, mounted read-only at `/mcp`.
 
-Each JSON object conforms to the kiro-cli `mcpServers` entry format: at minimum a `type` field and either a `url` (HTTP/SSE) or a `command` (stdio) field.
+Each JSON object is a KiroCrew agent-spec `mcpServers` entry, checked against the 0.17.1 image's agent schema. It needs a `command` field (stdio) or a `url` field (HTTP/SSE). The `args`, `env` and `disabled` fields are optional. A `type` field is not required. The shipped example sets `"type": "stdio"`, and the gateway does not receive that field.
 
 **Stdio server** (`academy/mcp/playwright.json`, shipped as an example):
 
@@ -567,7 +571,7 @@ Every crew launched by the transport receives fixed headless-optimised values wr
 | Config path | Value | Rationale |
 |:------------|:------|:----------|
 | `stt.enabled` | `false` | No microphone in a headless crew. Disables Whisper STT (~148 MB base model). |
-| `session.eager_spawn` | `false` | Stops pre-forking `kiro-cli-chat` at container startup (~340 MB); spawned on first dispatch instead (adds 2–5 s first-dispatch latency). |
+| `session.eager_spawn` | `false` | Stops pre-forking the Kiro chat process at container startup (~340 MB); spawned on first dispatch instead (adds 2–5 s first-dispatch latency). |
 | `session.timeout_secs` | `300` | Reclaim session memory 5 minutes after task completion (vs. 1-hour default). |
 | `session.watchdog_rss_max_mb` | `2000` | Hard RSS ceiling per session process (KiroCrew 0.5.0+). Set above the ~1.9 GB active-task peak to avoid recycling healthy sessions; catches runaway RSS accumulation. |
 | `telemetry.beacon_enabled` | `false` | Suppress outbound telemetry beacon pings. |
@@ -579,7 +583,7 @@ Ghostship does not write `knowledge.*` settings into crew configuration. The
 historical KiroCrew 0.9.0 check (PR #2448) found that its artifact watcher,
 "auto-add documents" path, and folder ingestion were opt-in. That check used
 `ghcr.io/kirodotdev/kirocrew:0.9.0` (`kiro_crew` 0.9.0), not the current pinned
-base image, so it does not establish the defaults in the shipped KiroCrew 0.14.2 image.
+base image, so it does not establish the defaults in the shipped KiroCrew 0.17.1 image.
 
 The 0.9.0 check also found no single `knowledge.auto_ingest` boolean; the
 separate `knowledge.auto_ingest_artifacts` and `knowledge.auto_add_documents`
@@ -603,7 +607,7 @@ explicitly by setting the relevant `knowledge.*` toggle in the crew's config.
 | Active task, with a session slot (`slot=None` for an enrolled persona, the default) | ~1.5–1.9 GB (session + subagents) |
 | Idle, session reaped (after `session.timeout_secs`) | ~160 MB |
 
-Without these overrides, idle RSS is ~470 MB due to an eagerly pre-spawned `kiro-cli-chat` process. With `session.eager_spawn=false` (the ghostship default), the session process is created only when needed. Headless dispatch (`slot=False`, or `slot=None` for an unenrolled persona) creates no persistent session. Legacy `slot=True` logs a warning and uses the `slot=None` default; it does not create a per-task session. String-valued slots are invalid tool inputs. Batch dispatch resolves the slot once and shares it across every task. Dashboard port allocation does not affect slot resolution.
+Without these overrides, idle RSS is ~470 MB due to an eagerly pre-spawned Kiro chat process. With `session.eager_spawn=false` (the ghostship default), the session process is created only when needed. Headless dispatch (`slot=False`, or `slot=None` for an unenrolled persona) creates no persistent session. Legacy `slot=True` logs a warning and uses the `slot=None` default; it does not create a per-task session. String-valued slots are invalid tool inputs. Batch dispatch resolves the slot once and shares it across every task. Dashboard port allocation does not affect slot resolution.
 
 ### `session.watchdog_rss_max_mb` guidance
 
@@ -691,8 +695,9 @@ kiro-cli mcp add --name ghostship \
 - **File transfer** — presigned URLs travel in plaintext when `GA_PORTAL_TLS_MODE=off`; use a non-`off` TLS mode or an external reverse proxy for remote deployments.
 - **Podman socket security** — restrict access to `DATA_DIR` and the Podman socket to the service account running the transport on shared hosts.
 
-For a KiroCrew base image rollback, restore the previous image digest and its
-matching Kiro CLI database seed together, then rebuild Ghostship. Existing crews
+For a KiroCrew base image rollback, restore the previous image digest together
+with its graduation layer (the kiro-cli DB seed, in git history before TRN-440),
+then rebuild Ghostship. Existing crews
 keep their original image. Verify authentication on a fresh crew.
 
 ### Inference routing by credential profile

@@ -44,7 +44,7 @@ The built-in `spec-ops` loadout is designed for **Spec-Driven Development** usin
 - macOS or Linux
 - **Podman >= 4.4** — `brew install podman` (macOS), `sudo apt-get install -y podman podman-compose` (Ubuntu/Debian)
 - **`podman-compose`** — `brew install podman-compose` (macOS); included in the apt command above
-- A kiro-cli identity — Builder ID / Social Login, or an IAM Identity Center account (see [docs/auth.md](docs/auth.md))
+- A Kiro account, signed in through the KAS login flow (Builder ID or IAM Identity Center; see [docs/auth.md](docs/auth.md))
 
 Other distros: [docs/manual-install.md](docs/manual-install.md). Requires cgroup v2 and Podman rootless. Verified on Ubuntu 22.04+.
 

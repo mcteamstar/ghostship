@@ -940,7 +940,7 @@ async def _handle_file_put(request: Request) -> Response:
                 body_size=body_size,
                 volume_name=podman.volume_name_for_crew(crew_id),
             ))
-            return PlainTextResponse(result.strip() or fallback)
+            return PlainTextResponse(_crew_view(result.strip()) or fallback)
         except UploadBudgetExceeded as e:
             return PlainTextResponse(str(e), status_code=413)
         except Exception as e:
@@ -951,3 +951,20 @@ file_routes = [
     Route("/files/{crew_id}/{path:path}", _handle_file_get, methods=["GET"]),
     Route("/files/{crew_id}/{path:path}", _handle_file_put, methods=["POST"]),
 ]
+
+
+def _crew_view(message: str) -> str:
+    """Show a transfer result with the crew's workspace path, not the worker mount.
+
+    Transfers run in a worker container that mounts the crew workspace at
+    ``WORKER_MOUNT``, so their messages name that path. The crew cannot resolve
+    it. Rewrite each whole path token to ``KIRO_WORKSPACE_ROOT``.
+    """
+    worker = WORKER_MOUNT.rstrip("/")
+    crew = KIRO_WORKSPACE_ROOT.rstrip("/")
+    rewritten = []
+    for token in message.split(" "):
+        if token == worker or token.startswith(worker + "/"):
+            token = crew + token[len(worker):]
+        rewritten.append(token)
+    return " ".join(rewritten)

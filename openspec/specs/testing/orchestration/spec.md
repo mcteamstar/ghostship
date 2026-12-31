@@ -63,34 +63,32 @@ All Python packages imported by any test file in `tests/unit/` SHALL be availabl
 - **THEN** `test_server.py` and `test_radar_server.py` collect and execute without any `ModuleNotFoundError` at import time
 
 ### Requirement: Single orchestrator entry point
-A single script at the root of `tests/` SHALL run any combination of suite categories, produce one aggregate pass/fail summary across all suites run, and exit non-zero if any suite reports a failure. When running the E2E suite, the orchestrator SHALL use a parallel test-class runner (`unittest-parallel`) when available in the active Python environment, and SHALL fall back to the standard serial `python -m unittest discover` when the package is absent.
+
+A single script, `scripts/run.sh`, SHALL run any combination of the unit, integration, and E2E categories, selected with `--unit`, `--integration`, `--e2e`, or `--all`. With no flags it runs all three. It SHALL produce one aggregate pass/fail summary across the categories it runs and exit non-zero if any category fails. The E2E category SHALL run `pytest tests/e2e --ignore=tests/e2e/isolated -p no:xdist` in one process.
 
 #### Scenario: Run everything
-- **WHEN** the orchestrator is invoked with no arguments (or an explicit "all" selection)
-- **THEN** unit, integration, and E2E suites all run, and the final summary reports totals across all of them
+- **WHEN** `scripts/run.sh` is invoked with no flags (or with `--all`)
+- **THEN** unit, integration, and E2E suites all run, and the aggregate summary lists a PASS or FAIL result for each
 
 #### Scenario: Run a single category
-- **WHEN** the orchestrator is invoked asking for only the unit category
+- **WHEN** `scripts/run.sh --unit` is invoked
 - **THEN** only unit tests run; integration and E2E suites are not invoked
 
 #### Scenario: Any suite failure fails the run
 - **WHEN** any invoked suite reports one or more failures
 - **THEN** the orchestrator's own exit code is non-zero, regardless of how many other suites passed
 
-#### Scenario: E2E suite runs in parallel when unittest-parallel is available
-- **WHEN** the orchestrator is asked to run the E2E suite AND `unittest-parallel` is importable in the active Python environment
-- **THEN** the orchestrator invokes `python -m unittest_parallel` (or equivalent) to dispatch test classes in parallel, reducing total wall time
-
-#### Scenario: E2E suite falls back to serial when unittest-parallel is absent
-- **WHEN** the orchestrator is asked to run the E2E suite AND `unittest-parallel` is NOT importable
-- **THEN** the orchestrator falls back to `python -m unittest discover` on the e2e directory, and the suite still runs to completion and exits with the correct pass/fail code
+#### Scenario: E2E category runs serially under pytest
+- **WHEN** the E2E category is selected
+- **THEN** the orchestrator runs `pytest tests/e2e --ignore=tests/e2e/isolated -p no:xdist` as one process and reports its result in the aggregate summary
 
 ### Requirement: CI runs the orchestrator
-`.github/workflows/test.yml` SHALL invoke the orchestrator rather than calling a suite-specific command directly, selecting whichever suite categories are safe to run in the CI environment.
+
+`.github/workflows/test.yml` SHALL run the unit and integration categories through `scripts/run.sh`, and SHALL run the isolated E2E lane through `tests/e2e/isolated/run.sh`, which builds its own disposable stack.
 
 #### Scenario: CI invocation
 - **WHEN** the `tests` GitHub Actions workflow runs
-- **THEN** it calls the `tests/` orchestrator (not a raw `python -m unittest` or suite-specific command) with the category selection appropriate for `ubuntu-latest`
+- **THEN** it calls `scripts/run.sh --unit` and `scripts/run.sh --integration`, and runs `tests/e2e/isolated/run.sh` for the isolated E2E lane
 
 ### Requirement: E2E test classes minimize crew launch overhead
 E2E test classes that perform no cross-test mutation of shared crew state SHALL use `setUpClass`/`tearDownClass` to launch exactly one crew container for the lifetime of the class, rather than launching and nuking a container before and after every individual test method.

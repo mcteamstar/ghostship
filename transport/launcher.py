@@ -55,6 +55,19 @@ class _StartupCycle:
     outcome: tuple[bool, Exception | None] | None = None
 
 
+def _kiro_api_key_credential(profile: str | None) -> bool:
+    """True when the stored Kiro credential for *profile* is an API key (TRN-440 section 5.3)."""
+    try:
+        from lifecycle import _cred_store  # container
+    except ModuleNotFoundError:
+        from transport.lifecycle import _cred_store  # local dev
+    try:
+        cred = _cred_store.get("kiro", profile or "default")
+    except Exception:
+        return False
+    return bool(cred and cred.get("method") == "api-key")
+
+
 def _oauth_archive(credential: dict) -> bytes:
     """Decode the profile-scoped archive without exposing payloads in errors."""
     try:
@@ -777,6 +790,10 @@ class CrewLauncher:
                 c.container,
                 _resolve_comp(c.comp),
                 backend=c.acp_backend or "kiro",
+                kas_api_key_first=(
+                    (c.acp_backend or "kiro") == "kiro"
+                    and _kiro_api_key_credential(c.acp_profile)
+                ),
                 **({"model_default": route.model_default} if route and route.model_default else {}),
             )
             podman.container_stop(c.container)
@@ -1020,8 +1037,8 @@ class CrewLauncher:
                 _seed_codex_api_key(podman, container, _cred["payload"], inference_route)
         else:
             # kiro path: api-key credential was already injected as KIRO_API_KEY
-            # env var at container_create time. For device flows (builder-id,
-            # identity-center), inject the SQLite auth rows.
+            # env var at container_create time. For device sign-ins
+            # (builder-id, identity-center), install the KAS vault bundle.
             if not (_cred and _cred["method"] == "api-key"):
                 _inject_auth(podman, container, auth_b64)
 
@@ -1029,6 +1046,7 @@ class CrewLauncher:
 
         _patch_crew_config(
             podman, container, comp_entry, backend=backend,
+            kas_api_key_first=bool(backend == "kiro" and _cred and _cred.get("method") == "api-key"),
             **({"model_default": inference_route.model_default}
                if inference_route and inference_route.model_default else {}),
         )

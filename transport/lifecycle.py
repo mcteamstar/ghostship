@@ -152,16 +152,15 @@ cfg = Config.from_env()
 # (TRN-233 task 2.1). KIRO_API_KEY and the anthropic/openai globals removed.
 _cred_store = CredentialStore()
 
-# The reusable kiro-cli auth blob lives under the transport data mount; the
-# KIRO_* values drive the interactive `kiro-cli login` device flow in _initiate_login.
+# KIRO_* values select the Kiro (KAS) sign-in method in _initiate_login.
 DATA_DIR = Path("/data")
-GA_AUTH_FILE = "ga-kiro-auth"
 KIRO_IDENTITY_PROVIDER = cfg.kiro_identity_provider
 KIRO_REGION = cfg.kiro_region
 
 # ── Hardcoded container-side paths ────────────────────────────────────────────
 # These match the layout baked into the crew image by the Containerfile.
-KIRO_CLI_DB = "/home/kirocrew/.local/share/kiro-cli/data.sqlite3"
+# KiroCrew 0.17.x data home: the gateway runs as kirocrew and keeps its KAS vault in kas/.
+KIRO_DATA_HOME = "/home/kirocrew/.kiro/crew"
 KIRO_AGENTS_DIR = "/home/kirocrew/.kiro/agents"
 KIRO_SKILLS_DIR = "/home/kirocrew/.kiro/crew/skills"
 KIRO_STEERING_DIR = "/home/kirocrew/.kiro/steering"
@@ -257,8 +256,6 @@ GA_RESOURCE_PRESSURE_GB = cfg.ga_resource_pressure_gb
 GA_RESOURCE_CRITICAL_GB = cfg.ga_resource_critical_gb
 GA_SUBAGENT_TIMEOUT_SECS = cfg.ga_subagent_timeout_secs
 # Hardcoded: subagent max turns and prewarm TTL are internal constants.
-_SUBAGENT_MAX_TURNS = 200
-GA_SUBAGENT_MAX_TURNS = _SUBAGENT_MAX_TURNS
 _PREWARM_TTL_SECS = 300
 GA_PREWARM_TTL_SECS = _PREWARM_TTL_SECS
 # GA_PREWARM_ENABLED: prewarm always fires when triggered (gate removed).
@@ -266,7 +263,7 @@ GA_PREWARM_TTL_SECS = _PREWARM_TTL_SECS
 GA_PREWARM_ENABLED = True
 
 # ACP backend selection — controls whether kiro, Claude Code, or Codex runs inside crew containers.
-# "kiro" (default): kiro-cli auth injection path (existing behaviour).
+# "kiro" (default): KAS vault injection path.
 # "claude": skip kiro auth, inject ANTHROPIC_API_KEY + CLAUDE_CODE_HEADLESS=1.
 # "codex": skip kiro auth, inject OPENAI_API_KEY (or the ga-codex-auth archive).
 # GA_CREW_AGENT is the consolidated backend var (replaces GA_CREW_ACP_BACKEND + GA_AGENT_BACKENDS).
@@ -654,21 +651,20 @@ def _prewarm_crew(crew, crew_id: str) -> dict:
 
 
 def _inject_auth(podman: PodmanClient, container: str, auth_b64: str) -> bool:
-    """Inject kiro-cli auth rows into a running crew container's DB.
+    """Install a Kiro sign-in into a running crew: the KAS vault bundle (TRN-440 section 5).
 
-    The DB schema and migrations are pre-seeded in the crew image, so kiro-cli
-    finds them already applied — direct INSERT, no migration wait needed.
-
-    The auth payload is delivered via stdin (not argv) so ``auth_b64`` never
-    appears in ``/proc/<pid>/cmdline`` (secret-delivery-hardening spec, TRN-269).
-    Returns True if successful.
+    *auth_b64* is the base64 tar of the ``kas/`` directory from a completed KAS
+    sign-in. The bundle is delivered via stdin (not argv), so it never appears in
+    ``/proc/<pid>/cmdline`` (secret-delivery-hardening spec, TRN-269). The gateway
+    reads the vault on the next turn, so the crew does not restart.
+    Returns True if the bundle was installed.
     """
     podman.container_exec_stdin(
         container,
-        ["python3", f"{SCRIPTS_DIR}/inject_auth.py", KIRO_CLI_DB],
+        ["python3", f"{SCRIPTS_DIR}/inject_kas_vault.py", KIRO_DATA_HOME],
         auth_b64.encode("utf-8"),
     )
-    logger.info("Auth injected for %s", container)
+    logger.info("KAS vault installed for %s", container)
     return True
 
 
@@ -794,13 +790,6 @@ def _mint_cookie(podman: PodmanClient, container: str, crew_url: str) -> str | N
         return None
 
 
-# kiro-cli writes this row the instant it registers an OIDC device-flow
-# client — before the user has even seen the approval screen, let alone
-# granted it. It is present throughout the whole flow (pending or complete),
-# so its mere existence must never be treated as evidence the login finished;
-# only a *different*, non-empty auth_kv row (the actual granted credential,
-# written after the user approves) proves that.
-_LOGIN_PRECURSOR_KEYS = {"kirocli:odic:device-registration"}
 
 
 def _kiro_signin():
@@ -810,88 +799,6 @@ def _kiro_signin():
     except ModuleNotFoundError:
         from transport import kiro_signin as m  # local dev
     return m
-
-
-def _auth_payload_has_profile(auth_b64: str | bytes) -> bool:
-    """True when a captured kiro auth payload carries ``api.codewhisperer.profile``."""
-    try:
-        payload = json.loads(base64.b64decode(auth_b64).decode())
-    except Exception:
-        return False
-    if not isinstance(payload, dict):
-        return False
-    return any(
-        len(r) > 1 and r[0] == "api.codewhisperer.profile" and r[1]
-        for r in payload.get("state", [])
-    )
-
-
-def _read_auth_from_crew(
-    podman: PodmanClient, container: str, profile_wait_retries: int | None = None,
-) -> str | None:
-    """Read auth rows from a crew container's kiro-cli DB, return as b64 JSON.
-
-    Returns a v2 payload (base64-encoded JSON dict with ``auth_kv`` and
-    ``state`` keys) so that kiro-cli 2.37.0's profile-selection requirement is
-    satisfied — ``api.codewhisperer.profile`` lives in the ``state`` table and
-    must be injected alongside the token rows in ``auth_kv``.
-
-    Uses an inline python one-liner so this works in both crew containers
-    (base-admission image, which has /scripts/) and ephemeral login containers
-    (bare kirocrew image, which does not).
-
-    Returns None while only the device-flow registration precursor row is
-    present — that row exists from the moment the flow *starts*, so it is not
-    evidence the user has actually completed the grant.
-
-    Retries up to _PROFILE_WAIT_RETRIES times (1s apart) waiting for
-    ``api.codewhisperer.profile`` to be set after the OIDC token lands. For an
-    Identity Center login kiro-cli writes it once its profile step completes:
-    it picks the default itself or shows "Select an IAM Identity Center
-    profile", which the login flow's post-URL prompt answers with Enter.
-    If it is still absent after the wait, the v2 payload is returned without
-    the state row so the caller is not blocked indefinitely; inject_auth.py
-    handles a missing state list gracefully.
-    """
-    # kiro-cli 2.37.0 requires api.codewhisperer.profile in the state table for
-    # ACP token refresh.  Capture it alongside the auth_kv rows so inject_auth.py
-    # can write both tables (v2 payload format).
-    _PROFILE_WAIT_RETRIES = 30 if profile_wait_retries is None else max(0, profile_wait_retries)
-    extract = (
-        "import sqlite3, json, base64; "
-        f"conn = sqlite3.connect('{KIRO_CLI_DB}'); "
-        "auth_kv = conn.execute('SELECT key, value FROM auth_kv').fetchall(); "
-        "state = conn.execute(\"SELECT key, value FROM state WHERE key='api.codewhisperer.profile'\").fetchall(); "
-        "conn.close(); "
-        "payload = {'v': 2, 'auth_kv': auth_kv, 'state': state}; "
-        "print(base64.b64encode(json.dumps(payload).encode()).decode())"
-    )
-    try:
-        for attempt in range(_PROFILE_WAIT_RETRIES + 1):
-            b64 = podman.container_exec(container, ["python3", "-c", extract]).strip()
-            if not b64:
-                break
-            payload = json.loads(base64.b64decode(b64).decode())
-            auth_kv_rows = payload.get("auth_kv", []) if isinstance(payload, dict) else payload
-            if not (auth_kv_rows and any(
-                r[1] for r in auth_kv_rows if len(r) > 1 and r[0] not in _LOGIN_PRECURSOR_KEYS
-            )):
-                break  # no token yet — caller will retry
-            # Token is present. Wait for the profile to be set too.
-            state_rows = payload.get("state", []) if isinstance(payload, dict) else []
-            if state_rows or attempt == _PROFILE_WAIT_RETRIES:
-                if not state_rows and _PROFILE_WAIT_RETRIES:
-                    logger.warning(
-                        "Auth capture: api.codewhisperer.profile not set after %ds; "
-                        "proceeding without it — re-login may be needed after kiro-cli 2.37+ upgrade",
-                        _PROFILE_WAIT_RETRIES,
-                    )
-                return b64
-            logger.debug("Auth capture: profile not yet set, waiting 1s (attempt %d/%d)", attempt + 1, _PROFILE_WAIT_RETRIES)
-            time.sleep(1.0)
-    except Exception as e:
-        logger.warning("Auth read failed: %s", e)
-    return None
 
 
 def _cleanup_crew(podman: PodmanClient, container: str, volume: str, home_volume: str) -> None:
@@ -1262,8 +1169,13 @@ def _patch_crew_config(
     *,
     backend: str,
     model_default: str | None = None,
+    kas_api_key_first: bool = False,
 ) -> None:
     """Patch KiroCrew config while the container is running.
+
+    ``kas_api_key_first`` is set for a Kiro crew whose credential is an API key, so
+    the injected key wins over a stale sign-in in the crew home (TRN-440 section 5.3).
+    A sign-in crew writes it as False.
 
     ``backend`` is the crew's own backend (TRN-259): the launch-time choice, or
     the registry-recorded ``acp_backend`` on restart. It is required so no call
@@ -1288,7 +1200,7 @@ def _patch_crew_config(
     #   spawn_min_memory_gb: >= 0 (0 disables the spawn memory gate); no upper cap.
     #   resource_pressure_gb: >= 0; must be >= resource_critical_gb.
     #   resource_critical_gb: >= 0, and <= resource_pressure_gb.
-    #   subagent_timeout_secs: > 0. subagent_max_turns: >= 1 (UI cap 1000, raised in KiroCrew 0.6.0).
+    #   subagent_timeout_secs: > 0. subagent_max_turns is retired in KiroCrew 0.17.x and is not written.
     #
     # Memory thresholds default to 0 (disabled). Inside a container, memory is
     # dynamically allocated by the host (balloon on Linux, Podman VM on macOS).
@@ -1312,7 +1224,6 @@ def _patch_crew_config(
         "default_agent": "ghost",
         "reasoning_effort": "max",
         "subagent_timeout_secs": GA_SUBAGENT_TIMEOUT_SECS,
-        "subagent_max_turns": GA_SUBAGENT_MAX_TURNS,
         # KiroCrew 0.9.0 sandbox bypass for Podman rootless hosts.
         #
         # Podman rootless cannot perform user-namespace bind mounts inside the
@@ -1345,7 +1256,7 @@ def _patch_crew_config(
     }
     # For a claude crew, write acp_backend into the crew config so the gateway
     # routes agent spawns through the Claude Code ACP runtime rather than the
-    # kiro-cli runtime.
+    # KiroCrew runtime.
     if backend == "claude":
         agent_overrides["acp_backend"] = "claude"
     # Codex ACP's own bubblewrap sandbox cannot create a nested mount namespace
@@ -1360,6 +1271,8 @@ def _patch_crew_config(
     # KiroCrew consumes agent.model as its global fallback, below persona pins.
     # Always write auto when unset so reapplying config clears an earlier pin.
     agent_overrides["model"] = model_default or _resolve_backend_default_model(backend) or "auto"
+    if backend == "kiro":
+        agent_overrides["kas_api_key_first"] = bool(kas_api_key_first)
 
     # Build the full config override structure passed to patch_crew_config.py.
     # The script deep-merges every top-level key into config.local.json, so
@@ -1638,8 +1551,8 @@ def _start_login_container(podman: PodmanClient) -> str:
     """Create and start an ephemeral ga-login-<token> container.
 
     Uses cfg.kc_base_image (upstream kirocrew) rather than the local crew image —
-    the login container only needs kiro-cli, and using the upstream image avoids
-    any risk from a tainted local build. No volumes — kiro-cli DB lives in the
+    the login container only needs the KiroCrew gateway, and using the upstream image avoids
+    any risk from a tainted local build. No volumes — the KAS vault lives in the
     container's ephemeral writable layer. The container is NOT registered in the
     crew registry and is invisible to MCP tools. Returns the container name.
     """
@@ -1684,37 +1597,6 @@ def _nuke_claude_login_container(podman: PodmanClient, name: str) -> None:
     except ModuleNotFoundError:
         from transport.login import CLAUDE_FLOW  # local dev
     CLAUDE_FLOW._nuke_container(podman, name)
-
-
-# ── kiro-cli auth file helpers ──────────────────────────────────────
-
-def _auth_file_path() -> Path:
-    """Return the reusable kiro-cli auth file under the data mount."""
-    return DATA_DIR / GA_AUTH_FILE
-
-
-def _read_auth_file(_path: Path | None = None) -> str:
-    """Read the persisted auth value, or "" if it doesn't exist yet.
-
-    _path: override the default path (for testing only).
-    """
-    path = _path if _path is not None else _auth_file_path()
-    if not path.is_file():
-        return ""
-    try:
-        return path.read_text()
-    except Exception as e:
-        logger.warning("Failed to read %s: %s", path, e)
-        return ""
-
-
-def _write_auth_file(value: str, _path: Path | None = None) -> None:
-    """Persist the reusable auth value for future launches.
-
-    _path: override the default path (for testing only).
-    """
-    path = _path if _path is not None else _auth_file_path()
-    _write_secret_file(path, value)
 
 
 # ── Claude OAuth auth file helpers ────────────────────────────────────────────
@@ -1852,7 +1734,7 @@ def _run_pty_login_flow(
         no early output is lost before the select-loop starts.
     post_url_prompts:
         ``(compiled_pattern, answer_bytes)`` pairs for prompts the CLI shows
-        after the URL is handed back (e.g. kiro-cli's Identity Center profile
+        after the URL is handed back (e.g. the Identity Center profile
         selector, shown once the person approves the grant).  The background
         drain answers each at most once, matching against a bounded tail of
         the output so far.
@@ -2001,9 +1883,8 @@ def _initiate_login(
     ``KiroLoginFlow.initiate`` for the defaults when they are omitted.
 
     Acquires _login_pending_lock, applies TOCTOU-safe guards, starts the
-    ephemeral login container, runs kiro-cli login via PTY, answers interactive
-    prompts, extracts the device URL and code, and hands the stream to a
-    background drain thread.
+    ephemeral login container, and starts the KAS device sign-in through the
+    gateway. The device URL and code are returned to the caller.
 
     Returns one of:
       {"login_url": str, "code": str | None}     — flow started successfully

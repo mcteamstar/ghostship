@@ -12,7 +12,7 @@ Optional:
     GHOSTSHIP_E2E_BACKEND_REAUTH — if set to a truthy value (with
         GHOSTSHIP_E2E_BACKEND set), the backend reauth cycle test also runs.
         Opt-in and destructive for kiro: it logs out every running crew's
-        kiro-cli identity, then requires a human to open the printed login_url
+        Kiro identity, then requires a human to open the printed login_url
         and approve the device prompt while the test polls for completion.
         Do not set this in unattended CI.
 """

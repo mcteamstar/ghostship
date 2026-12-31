@@ -24,6 +24,15 @@ import httpx2 as httpx
 from transport.podman import PodmanClient
 from tests.e2e import env
 
+_REQUIRED_E2E_ENV = ("GHOSTSHIP_E2E_URL", "GHOSTSHIP_E2E_API_KEY")
+_MISSING_E2E_ENV = [name for name in _REQUIRED_E2E_ENV if not os.environ.get(name)]
+if _MISSING_E2E_ENV:
+    import pytest
+
+    pytest.skip(
+        f"isolated E2E suite needs {', '.join(_MISSING_E2E_ENV)} (set them to run it)",
+        allow_module_level=True,
+    )
 BASE_URL = os.environ["GHOSTSHIP_E2E_URL"].rstrip("/")
 # Read directly rather than via env.E2E_API_KEY: this suite requires the key
 # to be present, and env.py's "" default would mask a missing injection.

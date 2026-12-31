@@ -32,6 +32,7 @@ than passing collaborators in.
 
 from __future__ import annotations
 
+import json
 import threading
 import unittest
 from types import SimpleNamespace
@@ -1538,6 +1539,11 @@ class TestPatchFollowsCrewBackend(unittest.TestCase):
         self.assertEqual(agent["sandbox"], "off")
         self.assertTrue(agent["sandbox_allow_unsandboxed_exec"])
 
+    def test_retired_subagent_max_turns_is_never_written(self):
+        for backend in ("kiro", "claude", "codex"):
+            with self.subTest(backend=backend):
+                self.assertNotIn("subagent_max_turns", json.dumps(self._config_overrides(backend)))
+
     def test_kiro_preserves_legacy_sandbox_settings(self):
         agent = self._agent_overrides("kiro")
         self.assertEqual(agent["sandbox"], "off")
@@ -2278,3 +2284,129 @@ class TestMintCookieAndRefreshCookie(unittest.TestCase):
         # refresh must return True and update the registry entry
         self.assertTrue(result)
         self.assertEqual(crews[crew_id].get("cookie"), "NEW-COOKIE-XYZ")
+
+
+_NOT_FOUND = object()
+
+
+def _find_config_key(node, key):
+    """Return the first value stored under *key* anywhere in a nested config, else _NOT_FOUND."""
+    if isinstance(node, dict):
+        if key in node:
+            return node[key]
+        children = list(node.values())
+    elif isinstance(node, list):
+        children = node
+    else:
+        return _NOT_FOUND
+    for child in children:
+        found = _find_config_key(child, key)
+        if found is not _NOT_FOUND:
+            return found
+    return _NOT_FOUND
+
+
+class TestKasApiKeyFirstAndSubagentTimeout(unittest.TestCase):
+    """The crew config carries the KAS precedence flag and the subagent timeout setting."""
+
+    def setUp(self):
+        import transport.lifecycle as life
+        self.life = life
+        self._patchers = [
+            patch.object(life, "GA_CREW_ACP_BACKEND", "claude"),
+            patch.object(life, "_load_crew_manifest", return_value={}),
+            patch.dict(life._KC_MODEL_BACKEND_OVERRIDE, {}, clear=True),
+            patch.dict(life._KC_MODEL_BACKEND_DEFAULT, {}, clear=True),
+        ]
+        for p in self._patchers:
+            p.start()
+        self.addCleanup(lambda: [p.stop() for p in self._patchers])
+
+    def _config(self, backend, **kwargs):
+        import base64
+        import json
+        rec = _ExecRecorder()
+        self.life._patch_crew_config(rec, "gs-crew-x", backend=backend, **kwargs)
+        return json.loads(base64.b64decode(rec.calls[-1][-1]))
+
+    def test_api_key_crew_sets_kas_api_key_first(self):
+        config = self._config("kiro", kas_api_key_first=True)
+        self.assertIs(_find_config_key(config, "kas_api_key_first"), True)
+
+    def test_sign_in_crew_clears_kas_api_key_first(self):
+        config = self._config("kiro", kas_api_key_first=False)
+        self.assertIs(_find_config_key(config, "kas_api_key_first"), False)
+
+    def test_non_kiro_backends_never_write_the_flag(self):
+        for backend in ("claude", "codex"):
+            with self.subTest(backend=backend):
+                config = self._config(backend, kas_api_key_first=True)
+                self.assertIs(_find_config_key(config, "kas_api_key_first"), _NOT_FOUND)
+
+    def test_subagent_timeout_comes_from_the_setting(self):
+        with patch.object(self.life, "GA_SUBAGENT_TIMEOUT_SECS", 777):
+            config = self._config("kiro")
+        self.assertEqual(_find_config_key(config, "subagent_timeout_secs"), 777)
+
+
+class TestStartupSweepsLoginContainers(unittest.TestCase):
+    """On startup, orphaned login containers of every backend are removed."""
+
+    def setUp(self):
+        import transport.lifecycle as life
+        import transport.registry as reg_mod
+        from tests.fakes import FakePodmanClient
+
+        self.life = life
+        self.podman = FakePodmanClient()
+        self.podman._req = MagicMock(return_value=[
+            {"Names": ["/ga-login-abc123"]},
+            {"Names": ["/ga-claude-login-def456"]},
+            {"Names": ["/ga-codex-login-ghi789"]},
+            {"Names": ["/gs-keep-me"]},
+        ])
+        _seed_registry_backing(reg_mod, {})
+        self._patchers = [
+            patch.object(life, "_get_podman", return_value=self.podman),
+            patch.object(life, "_nuke_login_container"),
+            patch.object(life, "_nuke_claude_login_container"),
+            patch.object(life, "_nuke_codex_login_container"),
+            patch.object(life, "_sweep_expired_logins"),
+            patch.object(life, "_deployed_agent_names", return_value=[]),
+            patch.object(life, "_enroll_crew_members"),
+        ]
+        for p in self._patchers:
+            p.start()
+        self.addCleanup(lambda: [p.stop() for p in self._patchers])
+
+    def test_orphaned_login_containers_are_removed_on_startup(self):
+        self.life._reconcile_registry()
+        self.life._nuke_login_container.assert_called_once_with(self.podman, "ga-login-abc123")
+        self.life._nuke_claude_login_container.assert_called_once_with(
+            self.podman, "ga-claude-login-def456")
+        self.life._nuke_codex_login_container.assert_called_once_with(
+            self.podman, "ga-codex-login-ghi789")
+
+
+class TestWakeReappliesKasPrecedence(_EnsureRunningBase):
+    """A crew woken after a stop gets the KAS precedence flag from its stored credential."""
+
+    def _wake_with(self, backend, credential, profile="work"):
+        self.crews[CREW_ID].update({"acp_backend": backend, "acp_profile": profile})
+        with patch.object(self.life._cred_store, "get", return_value=credential), \
+             patch.object(self.life, "_inject_auth"):
+            self.launcher.ensure_running(dict(self.crews[CREW_ID]), CREW_ID)
+        _args, kwargs = self.life._patch_crew_config.call_args
+        return kwargs
+
+    def test_api_key_kiro_crew_sets_the_flag(self):
+        kwargs = self._wake_with("kiro", {"method": "api-key", "payload": b"synthetic-test-key"})
+        self.assertTrue(kwargs["kas_api_key_first"])
+
+    def test_sign_in_kiro_crew_clears_the_flag(self):
+        kwargs = self._wake_with("kiro", {"method": "builder-id", "payload": b"synthetic-vault"})
+        self.assertFalse(kwargs["kas_api_key_first"])
+
+    def test_non_kiro_crew_never_sets_the_flag(self):
+        kwargs = self._wake_with("codex", {"method": "api-key", "payload": b"synthetic-test-key"})
+        self.assertFalse(kwargs["kas_api_key_first"])

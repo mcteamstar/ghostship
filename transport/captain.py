@@ -56,7 +56,7 @@ except ModuleNotFoundError:
 _CAPTAIN_CHECKIN_JOB_NAME = "captain"
 _CAPTAIN_MAILBOX_PATH = "/var/mail/captain"
 _ADMIRAL_MAILBOX_PATH = "/var/mail/admiral"
-_RAVEN_GATEWAY_ORIENTATION = """For crew task state, use the ghostship-spawn skill's fixed helper: `~/.agents/skills/ghostship-spawn/scripts/ghostship-spawn --list`. It queries the crew gateway without booting the kirocrew CLI. Use the returned task description, agent, done and outcome fields for dispatch deduplication; a failed or unreadable listing means hold, never assume no tasks. For task listing, use this helper instead of `kirocrew spawn list`, `kirocrew cron list` or `kirocrew doctor`; it queries the crew gateway directly. Captain check-ins are owned by the Ghostship transport, not a crew cron job; use the completion sentinel when standing orders are met. For dispatch, add `--model <id>` after <persona> for an explicitly requested model. Put task text on stdin; use the reply id as the task ID. For task detail, steering or continuation, use `--status <task_id>`, `--steer <task_id>` or `--continue <task_id>`. Always invoke the full helper path. Never read or copy gateway credentials or construct alternate gateway calls. Keep briefs short. A Crew gate refusal is a hold condition: report it; do not edit KiroCrew configuration from inside a task. Codex ACP starts in INITIAL_AGENT_MODE=agent-full-access so its own nested bubblewrap sandbox is not used; Codex can access files and credentials in its crew home; Podman container restrictions remain the OS boundary."""
+_RAVEN_GATEWAY_ORIENTATION = """For crew task state, use the ghostship-spawn skill's fixed helper: `~/.agents/skills/ghostship-spawn/scripts/ghostship-spawn --list`. It queries the crew gateway without booting the kirocrew CLI. Use the returned task description, agent, done and outcome fields for dispatch deduplication; a failed or unreadable listing means hold, never assume no tasks. For task listing, use this helper instead of `kirocrew spawn list`, `kirocrew cron list` or `kirocrew doctor`; it queries the crew gateway directly. Captain check-ins are owned by the Ghostship transport, not a crew cron job; use the completion sentinel when standing orders are met. For dispatch, add `--model <id>` after <persona> for an explicitly requested model. Put task text on stdin; use the reply id as the task ID. For task detail, steering or continuation, use `--status <task_id>`, `--steer <task_id>` or `--continue <task_id>`. Always invoke the full helper path. Never read or copy gateway credentials or construct alternate gateway calls. Keep briefs short. A Crew gate refusal is a hold condition: report it; do not edit KiroCrew configuration from inside a task. Codex ACP runs in agent-full-access mode (TRN-396 patch), so its nested bubblewrap sandbox is not used; Codex can access files and credentials in its crew home; Podman container restrictions remain the OS boundary."""
 
 _RAVEN_STORE_RESOLUTION = """Before touching OpenSpec for a delivered project, make sure you're pointed at its real store — check `openspec store list --json`, register the project root if it isn't listed yet (`openspec store register "$PROJECT_ROOT" --id repo --yes`, where PROJECT_ROOT is normally `$(cd ../repo && pwd)` from a subagent_* working directory), then pass that store id with `--store <id>` on every OpenSpec command — rather than falling back to the crew's own empty one."""
 
@@ -718,22 +718,18 @@ def _read_maildir_subjects_from_tar(tar_bytes_or_stream: Any) -> list[dict]:
                         # best-effort: mail Date header parsing; date formats vary across MUAs
                         try:
                             dt = _email_utils.parsedate_to_datetime(date_header)
-                            received_at = dt.astimezone(_timezone.utc).isoformat()
                         except Exception:
-                            # Naive date with no timezone: treat as UTC
-                            try:
-                                dt = _email_utils.parsedate_to_datetime(date_header)
-                                if dt.tzinfo is None:
-                                    from datetime import timezone as _tz
-                                    dt = dt.replace(tzinfo=_tz.utc)
-                                    logger.warning(
-                                        "Mail Date header has no timezone, treating as UTC: %s",
-                                        date_header,
-                                    )
-                                received_at = dt.isoformat()
                             # best-effort: unparseable Date header; received_at stays None
-                            except Exception:
-                                received_at = None
+                            dt = None
+                        if dt is not None:
+                            if dt.tzinfo is None:
+                                # No zone (or RFC 2822 "-0000"): treat as UTC.
+                                logger.warning(
+                                    "Mail Date header has no timezone, treating as UTC: %s",
+                                    date_header,
+                                )
+                                dt = dt.replace(tzinfo=_timezone.utc)
+                            received_at = dt.astimezone(_timezone.utc).isoformat()
                     subjects.append({"subject": subject, "received_at": received_at})
                 # best-effort: skip malformed individual mail messages in the tar
                 except Exception:

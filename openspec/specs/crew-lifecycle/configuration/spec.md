@@ -64,7 +64,7 @@ At launch, transport SHALL deep-merge spec-ops overrides into `config.local.json
 
 ### Requirement: Crew configuration supports operator-tunable task timeout
 
-At launch, transport SHALL write task timeout and turn limits from `GA_SUBAGENT_TIMEOUT_SECS` (default 3600) and `GA_SUBAGENT_MAX_TURNS` (default 200). `docs/configuration.md` SHALL document both settings.
+At launch, transport SHALL write the task timeout from `GA_SUBAGENT_TIMEOUT_SECS` (default 3600). `docs/configuration.md` SHALL document the setting and state that `agent.subagent_max_turns` is retired in KiroCrew 0.17.0 and is no longer written.
 
 #### Scenario: Operator sets custom timeout
 
@@ -76,10 +76,10 @@ At launch, transport SHALL write task timeout and turn limits from `GA_SUBAGENT_
 - **WHEN** the transport is started without `GA_SUBAGENT_TIMEOUT_SECS` set
 - **THEN** every new crew's `config.local.json` contains `subagent_timeout_secs: 3600`
 
-#### Scenario: Operator sets custom turn limit
+#### Scenario: Turn limit variable has no effect
 
-- **WHEN** the transport is started with `GA_SUBAGENT_MAX_TURNS=300`
-- **THEN** every new crew's `config.local.json` contains `subagent_max_turns: 300`
+- **WHEN** the transport is started with `GA_SUBAGENT_MAX_TURNS=300` on a KiroCrew 0.17.1 base image
+- **THEN** the crew config contains no `subagent_max_turns` key, because the key is retired upstream and the transport no longer writes it.
 
 ### Requirement: dangerously_skip_permissions usage is annotated
 Any call site in the codebase that passes `dangerously_skip_permissions=True` SHALL include an inline comment explaining why the permission bypass is required and what threat model constraint that implies.
@@ -143,19 +143,27 @@ Ghostship SHALL configure Codex crews with `agent.sandbox: auto` and `agent.sand
 
 ### Requirement: subagent_max_turns ceiling documentation
 
-The transport SHALL set `subagent_max_turns` from `GA_SUBAGENT_MAX_TURNS` (default 200). Documentation SHALL identify 1000 as the KiroCrew 0.6.0 ceiling and state that higher values may be clamped or rejected.
+The transport SHALL NOT write `subagent_max_turns` against KiroCrew 0.17.1, where the key is retired from the schema and ignored at load. Documentation SHALL identify the key as retired and state that a sub-agent run is bounded by its spawn `max_turns`, the credit budget (`agent.subagent_max_credits`, default 5000, 0 disables), and the optional deadline (`subagent_timeout_secs`).
 
-#### Scenario: Default subagent_max_turns is within 0.6.0 ceiling
-- **WHEN** `GA_SUBAGENT_MAX_TURNS` is unset
-- **THEN** `subagent_max_turns` is patched to 200, which is within the KiroCrew 0.6.0 ceiling of 1000
+#### Scenario: No subagent_max_turns key is written by default
 
-#### Scenario: GA_SUBAGENT_MAX_TURNS up to 1000 is accepted
-- **WHEN** `GA_SUBAGENT_MAX_TURNS=1000`
-- **THEN** `subagent_max_turns` is patched to 1000 without a gateway rejection
+- **WHEN** `GA_SUBAGENT_MAX_TURNS` is unset and a new crew config is generated on a KiroCrew 0.17.1 base image
+- **THEN** the crew config contains no `subagent_max_turns` entry; the 0.6.0-era ceiling no longer applies.
 
-#### Scenario: GA_SUBAGENT_MAX_TURNS above 1000 behaviour
-- **WHEN** `GA_SUBAGENT_MAX_TURNS=2000`
-- **THEN** the transport writes 2000 to the config; KiroCrew 0.6.0 may clamp or reject this at runtime. Operators should stay within the documented ceiling.
+#### Scenario: GA_SUBAGENT_MAX_TURNS=1000 has no effect
+
+- **WHEN** the transport is started with `GA_SUBAGENT_MAX_TURNS=1000` on a KiroCrew 0.17.1 base image
+- **THEN** the transport starts without error, and the crew config contains no `subagent_max_turns` entry. The variable has no reader, so its value is ignored.
+
+#### Scenario: GA_SUBAGENT_MAX_TURNS=2000 has no effect
+
+- **WHEN** the transport is started with `GA_SUBAGENT_MAX_TURNS=2000` on a KiroCrew 0.17.1 base image
+- **THEN** the transport starts without error, and the crew config contains no `subagent_max_turns` entry; the retired key is never written regardless of value.
+
+#### Scenario: Documentation describes the 0.17.1 bounding model
+
+- **WHEN** an operator reads `docs/configuration.md` after this change
+- **THEN** it states that `subagent_max_turns` is retired and lists the credit budget and deadline as the effective bounds on a sub-agent run.
 
 ### Requirement: Crew serialization round-trip is lossless
 
@@ -275,8 +283,22 @@ Ghostship SHALL configure Codex crews with KiroCrew `agent.sandbox: off` and `ag
 
 ### Requirement: KiroCrew Codex floor patch is narrow and version checked
 
-The shared admission image SHALL apply a version-checked KiroCrew patch that sets the Codex ACP `mode` to `agent-full-access` and bypasses its sandbox-floor refusal only when the effective sandbox mode is explicitly `off`. Other harnesses and sandbox modes SHALL retain the upstream guard.
+The shared admission image SHALL apply a version-checked KiroCrew patch that sets the Codex ACP `mode` to `agent-full-access` and bypasses the sandbox-floor refusal only when the effective sandbox mode is explicitly `off`. Other harnesses and sandbox modes SHALL keep the upstream guard. Each expected upstream block SHALL match exactly once, or the build SHALL fail without a partial replacement.
+
+#### Scenario: Expected upstream blocks
+- **WHEN** the patch is applied to the pinned KiroCrew source
+- **THEN** it checks the Codex sandbox floor, the Codex permission mode, the Codex preferred permission mode, the Codex preferred-mode documentation, and the known-limitations block
 
 #### Scenario: Upstream Codex floor changes
 - **WHEN** the pinned KiroCrew source no longer matches the expected permission mode or sandbox-floor code
 - **THEN** the admission image build fails and names the patch that requires review.
+
+#### Scenario: Upstream Codex documentation or limitation text changes
+- **WHEN** the pinned KiroCrew source no longer matches the expected preferred-mode documentation or known-limitations block
+- **THEN** the admission image build fails and names the patch that requires review
+- **AND** the patch does not write a partial replacement.
+
+#### Scenario: Codex shell runs inside the crew container on KiroCrew 0.17.0
+- **WHEN** a Codex crew is built from the KiroCrew 0.17.0 base image with the patch applied
+- **THEN** the Codex ACP `mode` resolves to `agent-full-access` for both the required and the preferred value
+- **AND** a Codex shell command executes without Codex's nested bubblewrap sandbox.

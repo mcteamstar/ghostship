@@ -12,11 +12,11 @@ For keyed installs, Transport also validates the original `gs_session` before it
 
 **Crew containers** — on-demand KiroCrew instances (`localhost/spec-ops:latest`), named `gs-<id>`. Each has a workspace volume (`gs-vol-<id>`) and a home volume (`gs-home-<id>`). Created by `launch`, torn down by `nuke`. All join `ga-starboard` so the transport can reach them by name (`http://gs-<id>:5476`).
 
-**Crew image** (`crews/spec-ops/Containerfile`) — extends the KiroCrew v0.16.1 base image pinned to multi-arch index digest `sha256:a7c5bc8472bb7bffb5e83c39094a5e4863482d9aed706bbb67fdc11d847e3bbc` (bundled Kiro CLI 2.37.1, unchanged from v0.15.0). Built locally at install time as `localhost/spec-ops:latest` in three stages. Both architecture schemas matched the existing seed at v0.15.0; the runtime seed re-check for v0.16.1 is pending (TRN-431). Upstream scratch sealing still fails with `EACCES` under rootless Podman with SELinux enforcing, so Ghostship retains its descriptor-based scratch override:
+**Crew image** (`crews/spec-ops/Containerfile`) — extends the KiroCrew v0.17.1 base image pinned to multi-arch index digest `sha256:4036e27429a43685f096e509e44a0adf1bed8a2c7ddb34cd73e582c62ed2bce8` (kiro-cli is removed; Kiro chats run on the KAS engine). Built locally at install time as `localhost/spec-ops:latest` in three stages. There is no kiro-cli database seed on 0.17.x. Upstream scratch sealing still fails with `EACCES` under rootless Podman with SELinux enforcing, so Ghostship retains its descriptor-based scratch override:
 
 1. **`base-admission`** — mail stack and auth layer: installs `s-nail`, `hostname`, provisions Maildir structure, adds `maildeliver` and `verify-admiral-sig`.
 2. **`spec-ops` comp** — adds Node.js 24 LTS and the `openspec` CLI. Optional backend toolchains (`claude`, `codex`) are layered here when enabled.
-3. **`base-graduation`** — pre-seeds the kiro-cli SQLite DB schema so auth injection works at launch without running migrations.
+3. **`base-graduation`** — restores `USER kirocrew`. The kiro-cli DB seed was retired with KiroCrew 0.17.x; the gateway seeds its own data home at first run.
 
 See [configuration.md](configuration.md#extending-the-crew-image) to add packages.
 
@@ -66,7 +66,7 @@ launch(crew_id, backend=None, profile=None)
   4. Generate Admiral Ed25519 keypair; register public key as Podman secret.
   5. Start crew container with the public key at /run/secrets/.admiral_public_key.
   6. Wait for gateway ready (:5476, 60 s timeout)
-  7. Inject kiro-cli auth rows into SQLite DB
+  7. Inject the stored sign-in into the crew data home. On KiroCrew 0.17.x this is the KAS vault bundle, which replaces the kiro-cli rows.
   8. Patch KiroCrew config (agents, memory thresholds, reasoning, subagent limits)
   9. Restart container (picks up auth + config)
   10. Wait for gateway ready again
@@ -135,6 +135,8 @@ Dashboard port allocation controls browser visibility; it does not change slot r
 
 `pickup(task_id=None, timeout_secs=0)` — `timeout_secs=0` checks once; `>0` polls every 3 s. Always includes mail counts. Returns early with `reason: "admiral_mail"` if Admiral mail arrives during polling.
 
+**Kiro sign-in guard.** A kiro-backend dispatch is refused only when the crew is recorded as signed out. The transport records each kiro crew's KAS sign-in state after launch and wake. A crew recorded as signed out returns `not_authenticated` with the login command instead of spawning. An older signed-out record is checked again first. An unreachable gateway is inconclusive, so the dispatch proceeds. An API-key credential needs no gateway call. See [Dispatch readiness](auth.md#dispatch-readiness).
+
 ## Idle stop and auto-restart
 
 Crews stop after `GA_IDLE_TIMEOUT_SECS` (default 300 s) of no activity. Active dispatches and cron executions refresh the timestamp. An enabled Captain schedule alone does not pin a crew alive.
@@ -174,7 +176,7 @@ inside its container; the rootless Podman container is the boundary.
 Claude crews run under KiroCrew's hook gate (`default` mode). Codex crews use
 `INITIAL_AGENT_MODE=agent-full-access` and KiroCrew `agent.sandbox=off` to
 avoid nested sandbox setup inside rootless Podman. A narrowly scoped TRN-396
-patch bypasses KiroCrew 0.15.0's Codex startup floor for this explicit mode;
+patch bypasses KiroCrew's Codex startup floor for this explicit mode;
 Codex can read credentials in its crew home, and the rootless Podman container
 is the OS execution boundary. Podman's mounts, rootless identity, seccomp
 policy and capabilities remain in force.

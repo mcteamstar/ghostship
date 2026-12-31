@@ -138,11 +138,11 @@ setup. Crews launched before this change have no `policy_version` field.
 
 ### Requirement: Numeric config fields are bounds-enforced in KiroCrew 0.4.0
 
-`_patch_crew_config` SHALL write the five bounded numeric fields (`spawn_min_memory_gb`, `resource_pressure_gb`, `resource_critical_gb`, `subagent_timeout_secs`, `subagent_max_turns`) only within KiroCrew 0.5.0 limits; invalid values SHALL return 4xx instead of being clamped, and configured ranges SHALL be audited.
+`_patch_crew_config` SHALL write the four bounded numeric fields (`spawn_min_memory_gb`, `resource_pressure_gb`, `resource_critical_gb`, `subagent_timeout_secs`) only within the gateway's limits; invalid values SHALL return 4xx instead of being clamped, and configured ranges SHALL be audited. `subagent_max_turns` is retired in KiroCrew 0.17.0 and is no longer among the written fields.
 
 #### Scenario: Numeric field within bounds is accepted
 - **WHEN** `_patch_crew_config` writes a numeric field whose value falls within
-  KiroCrew 0.5.0's allowed range
+  the gateway's allowed range
 - **THEN** the gateway accepts the config and the crew starts normally
 
 #### Scenario: Out-of-bounds value surfaces a clear error
@@ -150,6 +150,11 @@ setup. Crews launched before this change have no `policy_version` field.
   the gateway's enforced range
 - **THEN** the gateway rejects the request with a 4xx response, and the
   transport logs the rejection before proceeding with crew teardown
+
+#### Scenario: Retired field is not written
+- **WHEN** `_patch_crew_config` generates a crew config for a KiroCrew 0.17.1
+  base image
+- **THEN** the config contains none of the four bounded fields out of range and no `subagent_max_turns` key
 
 ### Requirement: Zero disables the minimum spawn memory gate
 
@@ -377,7 +382,7 @@ Any future SEL consumer SHALL resolve the key under `$KIROCREW_HOME/trust/` and 
 
 #### Scenario: Grep of transport/ finds no pre-0.9.0 SEL path literal
 - **WHEN** `grep -rnE '(sel_key|sel\.key|/sel/)' transport/` is run against the ghostship source tree
-- **THEN** it returns no matches that resolve to a KiroCrew SEL key path; the only permitted hits are the known unrelated literals: the SQL `SELECT` keyword in `transport/container_scripts/read_auth.py` and the `.local_secret` docstring near `transport/lifecycle.py:321`
+- **THEN** it returns no matches that resolve to a KiroCrew SEL key path
 
 #### Scenario: Crew boots on KiroCrew 0.9.0 without SEL-related error
 - **WHEN** a ghostship-managed crew is launched against a KiroCrew `0.9.0` (or later) gateway

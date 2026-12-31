@@ -48,23 +48,17 @@
 #           amd64: sha256:a43d6002d820e5386ed8362bdd0887033d227f8d4eacfeb57503df4591ce3de8.
 #           arm64: sha256:8a188cdfdef8e490257cb371456e345cf92af82fa4008810a9fd93d35c94a78f.
 # TRN-431: pin KiroCrew v0.16.1 stable (2026-12-19), revision bc4211ad.
-#           Hotfix release: MCP OAuth sign-in on KAS, git panel submodule
-#           content-filter bypass, browser tool SSRF hardening.
-#           Kiro CLI 2.37.1 on both arches (unchanged from v0.15.0).
 #           Index: sha256:a7c5bc8472bb7bffb5e83c39094a5e4863482d9aed706bbb67fdc11d847e3bbc.
-#           amd64: sha256:6ae25daabaa5ad0bf51b71dbc29d810e84b70577581484c7d67429807d7ed1e1.
-#           arm64: sha256:ceaab765ce6c117bb381955260a1c5d268c2202a65ff5d5b400768cafd106862.
-#           Verified: 2026-12-23 — GHCR digests resolve and the index digest matches
-#           the v0.16.1 stable-publication manifest; both arches label Kiro CLI 2.37.1.
-#           Runtime seed/schema verified 2026-12-24 on a local arm64 dev host: disposable
-#           crew DB matches the seed exactly — 11 migrations (versions 0-10), 8
-#           tables, 2 conversation indexes. arm64 podman build verified 2026-12-24;
-#           amd64 build pending (see the trn-431 change's tasks.md).
-# ⚠️  The graduation-layer DB seed (crews/_base/graduation/seed_kiro_db.py) MUST
-#     be re-verified against this exact base image before release. Follow the
-#     active upgrade change's image and seed checks; skipping them risks a silent
-#     auth-injection regression.
-ARG KC_BASE_IMAGE=ghcr.io/kirodotdev/kirocrew@sha256:a7c5bc8472bb7bffb5e83c39094a5e4863482d9aed706bbb67fdc11d847e3bbc
+#           Superseded by TRN-440 below.
+# TRN-440: pin KiroCrew v0.17.1 stable (hot patch on 0.17.0), revision c25b9ce0.
+#           Gateway 0.17.1. kiro-cli is removed from the image; every Kiro chat runs on KAS.
+#           Index: sha256:4036e27429a43685f096e509e44a0adf1bed8a2c7ddb34cd73e582c62ed2bce8.
+#           amd64: sha256:0b9077c2e9763b48b0d54e854d174958cf6e5ac797bd990624a9b7575b71b1dd.
+#           arm64: sha256:734270990c1eb1787f7eefb64a6b4faccdb0e9562421f1ee1282380e38fa4191.
+#           KAS engine pin: 0.66.179-node22.23.4, manifest sha256 be7c4397...af702 (research notes section 0).
+#           Verified: 2026-12-30. Index and per-arch config labels fetched from GHCR; version 0.17.1.
+#           The kiro-cli DB seed is retired with this pin (TRN-440 task 6.1).
+ARG KC_BASE_IMAGE=ghcr.io/kirodotdev/kirocrew@sha256:4036e27429a43685f096e509e44a0adf1bed8a2c7ddb34cd73e582c62ed2bce8
 FROM ${KC_BASE_IMAGE}
 
 USER root

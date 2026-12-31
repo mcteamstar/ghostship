@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Documents the operator-visible behavior change introduced by KiroCrew 0.9.0 where memory retrieval switches from recency ordering to vector-similarity ranking, and the one-time re-embedding pass that may occur on crews with accumulated memory.
+Historical record of the operator-visible behavior change introduced by KiroCrew 0.9.0 where memory retrieval switches from recency ordering to vector-similarity ranking, and the one-time re-embedding pass that may occur on crews with accumulated memory. Its requirements record 0.9.0 release-note obligations and are kept for traceability.
 
 ## Requirements
 
@@ -30,21 +30,3 @@ Release documentation SHALL explain that 0.9.0 ranks memories by vector similari
 - **WHEN** an operator reviews the upgrade notes for an ephemeral spec-ops crew
 - **THEN** the notes confirm that crews starting fresh with no accumulated memory are unaffected by both the retrieval-ranking change and the re-embedding pass
 
-### Requirement: DB seed schema unaffected by vector-similarity upgrade
-
-`seed_kiro_db.py` SHALL seed only gateway tables `auth_kv`, `history`, `migrations` (versions 0–5), and `state`. It SHALL NOT create memory or embedding tables; KiroCrew 0.9.0+ gateway migrations own those tables.
-
-#### Scenario: Pristine 0.9.0 image seed contains no embedding table
-
-- **WHEN** the pristine KiroCrew 0.9.0 base image is inspected before gateway first-start
-- **THEN** the SQLite database contains no `memories`, `lessons`, or embedding-related table that ghostship would be expected to have pre-created
-
-#### Scenario: Seed migration record matches expected baseline
-
-- **WHEN** the ghostship-seeded SQLite database is inspected after image build
-- **THEN** `SELECT COUNT(*), MAX(version) FROM migrations` returns `(6, 5)`, confirming the seed covers exactly migrations 0 through 5
-
-#### Scenario: Gateway migration creates memory tables on first start
-
-- **WHEN** a crew's gateway starts for the first time on a ghostship-seeded database
-- **THEN** the gateway's own migration creates any memory, lessons, or embedding tables required for vector-similarity retrieval without ghostship intervention

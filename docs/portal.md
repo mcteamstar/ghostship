@@ -55,6 +55,22 @@ Browser → host:64058
 
 Key properties: Portal owns all port bindings. Caddy only talks to `ga-transport:64057` — it has no network path to crew containers. The transport injects and re-mints the crew session cookie. TLS behavior follows `GA_PORTAL_TLS_MODE` (`off` by default). WebSocket connections are proxied. SPA navigation works.
 
+### Crew UI and REST API routes
+
+The transport serves two proxy families for each crew. Both wake a stopped crew before forwarding, and both inject the crew's `mc_token_5476` session cookie.
+
+| Route | Methods | Auth | Notes |
+|---|---|---|---|
+| `/crews/{crew_id}/ui` and `/crews/{crew_id}/ui/{path}` | GET | Browser traffic passes Portal's `forward_auth` dashboard session check first. With `GA_API_KEY` set, a direct call needs `Authorization: Bearer <key>`, or it gets HTTP 401. | Browser-facing. Serves the crew's dashboard UI from the root of its gateway. An unknown crew returns HTTP 404. |
+| `/crews/{crew_id}/api/{path}` | GET, POST, PUT, PATCH, DELETE | With `GA_API_KEY` set, `Authorization: Bearer <key>` is required, or the call gets HTTP 401. | REST calls to the crew gateway. Method, path, query, and body pass through unchanged. An unknown crew returns HTTP 404. |
+
+Example REST call through the API route:
+
+```bash
+curl -H "Authorization: Bearer $GA_API_KEY" \
+  "$GA_HOST_URL/crews/<crew_id>/api/<path>"
+```
+
 ### Managing dashboard allocation after launch
 
 Portal routes `POST`/`DELETE /crews/{crew_id}/dashboard` to the transport behind the same Bearer check as `/mcp`. Omit the `Authorization` header when `GA_API_KEY` is unset.

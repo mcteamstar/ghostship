@@ -55,10 +55,13 @@ WebSocket, lifespan) SHALL pass through unchanged.
 - **THEN** the middleware applies no rate check and passes the request through
   unconditionally — these paths must never return 429
 
-#### Scenario: Unlimied endpoint passes through
-- **WHEN** a request targets a path not covered by any registered limiter
-  (e.g. `/logout`, `/crews/{id}/ui/`)
+#### Scenario: Unclassified endpoint with a valid bearer passes through
+- **WHEN** a request targets a path not covered by any registered limiter (e.g. `/crews/{id}/ui/`) and carries a valid bearer token, or no API key is configured
 - **THEN** the middleware passes the request through without any rate check
+
+#### Scenario: Unclassified endpoint without a valid bearer uses the mcp limiter
+- **WHEN** an API key is configured and a request targets a path not covered by any registered limiter (e.g. `/logout`) without a valid bearer token
+- **THEN** the request counts against the `mcp` limiter and receives HTTP 429 once that limiter is exhausted
 
 ### Requirement: Composite caller-identity key
 

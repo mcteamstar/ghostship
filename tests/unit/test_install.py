@@ -743,6 +743,15 @@ class TestTransportHash:
         (root / "transport" / "a" / "b.py").write_bytes(b"changed")
         assert before != self._hash(root)
 
+    def test_bytecode_caches_do_not_change_hash(self, tmp_path: Path):
+        root = self._tree_root(tmp_path, {"a/b.py": b"one"})
+        before = self._hash(root)
+        cache = root / "transport" / "__pycache__"
+        cache.mkdir()
+        (cache / "b.cpython-312.pyc").write_bytes(b"compiled")
+        (root / "transport" / "a" / "b.pyc").write_bytes(b"compiled")
+        assert self._hash(root) == before
+
     def test_file_set_changes_hash(self, tmp_path: Path):
         root = self._tree_root(tmp_path, {"a/b.py": b"one", "c.txt": b"two"})
         before = self._hash(root)

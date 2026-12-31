@@ -833,3 +833,23 @@ class TestBoundedReadersCallers(unittest.TestCase):
             podman = _Podman(archives={"/var/mail/ghost": tar})
             with self.assertRaises(ms.MailSubjectsUnavailable):
                 ms.read_crew_mail_subjects(podman, "gs-alpha", running=False)
+
+
+class TestHistoryHeaderTimestamp(unittest.TestCase):
+    def test_naive_date_is_read_as_utc(self):
+        import os
+        import time
+
+        raw = b"From: a@example.com\nDate: Thu, 01 Jan 2026 12:00:00 -0000\nSubject: naive\n\nbody\n"
+        previous = os.environ.get("TZ")
+        os.environ["TZ"] = "America/New_York"
+        time.tzset()
+        try:
+            header = ms._history_header(io.BytesIO(raw))
+        finally:
+            if previous is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = previous
+            time.tzset()
+        self.assertEqual(header["timestamp"], "2026-01-01T12:00:00+00:00")

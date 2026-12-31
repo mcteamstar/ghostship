@@ -1,8 +1,63 @@
 # Changelog
 
+## v0.17.0
+
+- Upgrade new-crew base image to KiroCrew 0.17.1 at multi-arch index digest
+  `sha256:4036e27429a43685f096e509e44a0adf1bed8a2c7ddb34cd73e582c62ed2bce8`
+  (replaces 0.16.1). KiroCrew 0.17.0 removes kiro-cli from the image, so every
+  Kiro chat runs on the KAS engine bundled in KiroCrew. The KAS bundle adds
+  about 370 MB per image pull (TRN-440).
+- Kiro sign-in runs through the KiroCrew gateway (`/api/kas-login`). Builder ID
+  and Identity Center use a device-code flow in the login container, replacing
+  the kiro-cli PTY flow. Identity Center sign-in needs both a start URL and a
+  region. Operators sign in to Kiro once after upgrading (TRN-440).
+- Store the Kiro sign-in as a KAS vault bundle and install it into each crew's
+  KAS data home. The legacy `ga-kiro-auth` file is ignored and kept for
+  rollback; `--purge-auth` still removes it.
+- Block Kiro dispatch when the KAS status route reports the sign-in as signed
+  out or not usable, with login guidance. An unreachable gateway does not block
+  dispatch.
+- Prefer the injected `KIRO_API_KEY` over a stored sign-in for api-key Kiro crews
+  (`agent.kas_api_key_first`).
+- Retire the kiro-cli database seed (`seed_kiro_db.py`) from the graduation
+  image. Stop writing `agent.subagent_max_turns`, which KiroCrew 0.17.1 retired.
+  Subagent bounds now come from spawn `max_turns`, `agent.subagent_max_credits`
+  (default 5000), and `subagent_timeout_secs`.
+- Port the Codex container-boundary patch to KiroCrew 0.17.x text. The patch
+  fails closed if upstream text changes (TRN-441).
+- Return `Task <id> not found in crew <name>.` for an unknown pickup task instead
+  of a generic tool error.
+- Raise the transport keep-alive timeout to 300 s. The 5 s default let the portal
+  reuse closed connections and return 502s.
+- Fix an idle-monitor KeyError on crews that have no stored cookie.
+- Identity Center start URLs must use https on an `awsapps.com` host or a GovCloud
+  (US) access portal (`<instance>.portal.us-gov-<region>.app.aws`). Any other
+  start URL is refused with HTTP 400 before a login container starts.
+- A failed or expired Kiro sign-in poll ends the sign-in and removes its login
+  container. A transport error during polling takes the same path.
+- Kiro sign-in credentials record the start URL and requested region only, not
+  the profile's region or account.
+- The KAS vault installer sets owner-only modes (0600 files, 0700 directories)
+  after extraction, whatever modes the archive recorded. It refuses Python older
+  than 3.11.4 before it writes anything, and it removes a partial vault if a mode
+  cannot be set.
+
 ## v0.16.0
 
-- (in development)
+- Advance the new-crew base image to KiroCrew 0.16.1 at multi-arch index digest
+  `sha256:a7c5bc8472bb7bffb5e83c39094a5e4863482d9aed706bbb67fdc11d847e3bbc`
+  (TRN-431). The 0.16.1 hotfix fixes MCP OAuth KAS sign-in, adds a git panel
+  submodule filter, and hardens browser SSRF handling. Ghostship also fixes the
+  signing-key seal anchor for upstream's UTF-8 path change.
+- `launch` waits up to 60 s for the built-in agent files before it reports
+  `ready`. If they never appear, `launch` tears the crew down and returns an
+  error. Previously it waited 10 s and returned `ready` regardless (TRN-439).
+- The radar fleet view gains an Afloat group, shows launching crews as active,
+  and adds a capacity header.
+- Add `--prune` to remove old ghostship image layers (TRN-432).
+- Pin Playwright MCP to 0.0.88, with the matching Chromium build (1259) in the
+  spec-ops image.
+- Fix sandbox teardown so every sandbox directory is removed.
 
 ## v0.15.1
 

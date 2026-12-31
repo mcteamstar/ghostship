@@ -434,9 +434,9 @@ class PodmanClient(ContainerRuntime):
         after this method returns override that timeout for subsequent reads —
         the timeout therefore only guards the header-read phase performed here.
 
-        kiro-cli ignores --identity-provider / --region flags when running
-        interactively (upstream bug). This method provides a writable stdin so
-        the caller can answer the interactive prompts programmatically.
+        This helper drives an interactive prompt over a PTY. KiroCrew 0.17.x
+        does not use it for Kiro sign-in; the device flow goes through the
+        gateway's /api/kas-login routes (TRN-440 section 4).
         """
         spec: dict = {
             "AttachStdin": True,

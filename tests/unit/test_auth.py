@@ -536,6 +536,31 @@ class TestRateLimitMiddleware(unittest.TestCase):
         self.assertTrue(app.called)
         self.assertNotEqual(_status_of(messages), 429)
 
+    def test_unclassified_without_bearer_uses_mcp_limiter(self):
+        limiter = self._limiter(max_requests=1, window_secs=60)
+        mw, app = self._make_middleware({"mcp": limiter}, api_key="secret-key")
+        for expect_limited in (False, True):
+            app.called = False
+            messages, send = _collect_send()
+            _run(mw(_make_scope("POST", "/logout", client=("9.9.9.9", 1)), _receive, send))
+            self.assertEqual(app.called, not expect_limited)
+            self.assertEqual(_status_of(messages) == 429, expect_limited)
+
+    def test_unclassified_with_valid_bearer_is_not_rate_limited(self):
+        limiter = self._limiter(max_requests=1, window_secs=60)
+        mw, app = self._make_middleware({"mcp": limiter}, api_key="secret-key")
+        for _ in range(3):
+            app.called = False
+            messages, send = _collect_send()
+            scope = _make_scope(
+                "POST",
+                "/logout",
+                headers={"authorization": "Bearer secret-key"},
+                client=("9.9.9.9", 1),
+            )
+            _run(mw(scope, _receive, send))
+            self.assertTrue(app.called)
+
     def test_over_limit_returns_429(self):
         limiter = self._limiter(max_requests=2, window_secs=60)
         mw, app = self._make_middleware({"login_post": limiter})

@@ -189,7 +189,6 @@ try:
         _nuke_login_container,
         _prewarm_crew,
         _probe_gateway,
-        _read_auth_from_crew,
         _require_crew,
         _task_service,
         _to_crew,
@@ -213,7 +212,6 @@ except ModuleNotFoundError:
         _nuke_login_container,
         _prewarm_crew,
         _probe_gateway,
-        _read_auth_from_crew,
         _require_crew,
         _task_service,
         _to_crew,
@@ -863,7 +861,7 @@ def launch(
 
                    MEMORY COST: when dashboard=True, dispatching enrolled persona
                    agents with the default slot (slot=None) routes them into
-                   their member DM slot, which spawns a kiro-cli-chat process
+                   their member DM slot, which spawns a Kiro chat process
                    per task (~300-400 MB each). For autonomous/unattended work
                    (SDD, batch jobs, background tasks) where you don't need
                    browser visibility, pass dashboard=False (or dispatch with
@@ -1016,53 +1014,8 @@ def launch(
             _payload = _cred["payload"]
             auth_b64 = _payload.decode("utf-8") if isinstance(_payload, bytes) else _payload
         if not _kiro_api_key and not auth_b64:
-            # If a login is already in progress, poll the DB before giving up —
-            # the user may have just completed the device flow but GET /login
-            # hasn't been called yet to store the credential.
-            pending = login.KIRO_FLOW.state
-            if pending is not None and pending.get("profile", "default") == resolved_profile:
-                _poll_consumed = False
-                _cancelled = False
-                try:
-                    auth_b64 = _read_auth_from_crew(podman, pending["container"]) or None
-                    if auth_b64:
-                        # Store via credential store (TRN-233 hard break — no legacy file write).
-                        _provider = pending.get("provider")
-                        _method = "identity-center" if _provider else "builder-id"
-                        # Commit only if the flow was not cancelled by logout while we polled.
-                        _committed = login.KIRO_FLOW.commit_if_current(
-                            pending,
-                            lambda: _cred_store.put("kiro", _method, auth_b64, provider=_provider, profile=resolved_profile),
-                        )
-                        if _committed:
-                            _nuke_login_container(podman, pending["container"])
-                            _poll_consumed = True
-                            logger.info("Auth completed via launch poll — login container cleaned up")
-                        else:
-                            _cancelled = True
-                            auth_b64 = None
-                            logger.info("Launch poll found a login cancelled by logout; credential discarded")
-                except Exception as e:
-                    logger.warning("Auth poll in launch failed: %s", e)
-                finally:
-                    # D7a: if the poll did not complete the login (read raised or
-                    # returned no auth) we fall through to _initiate_login below,
-                    # which starts a NEW login container. The stale one from the
-                    # prior flow would then leak. Nuke it and clear the sentinel
-                    # here so the retry starts clean. A cancelled flow is already
-                    # cleared, so skip the abort: it could cancel a newer flow.
-                    if not _poll_consumed:
-                        try:
-                            _nuke_login_container(podman, pending["container"])
-                        except Exception:
-                            pass
-                        if not _cancelled:
-                            login.KIRO_FLOW.abort(podman)
-                if _cancelled:
-                    return report_disk({
-                        "error": "not_authenticated",
-                        "instructions": "Login was cancelled by logout. Start a kiro login, then call launch again.",
-                    })
+            # A sign-in already in progress is completed by GET /login, which polls the
+            # gateway's KAS status. Launch does not read the sign-in itself.
             if not auth_b64:
                 result = _initiate_login(podman)
                 if result.get("login_pending"):
@@ -1107,7 +1060,7 @@ def launch(
 
         # Build container env — always include CORS and sandbox flag.
         # all four git identity vars so they are part of the container's process
-        # environment from startup and inherited by the gateway and every kiro-cli
+        # environment from startup and inherited by the gateway and every Kiro
         # child it spawns.  /etc/environment is NOT used because it is only read
         # by PAM login sessions, not by non-login processes like the gateway.
         #
@@ -1267,7 +1220,7 @@ def launch(
             return report_disk(_rollback_launch(podman, crew_id, container, volume, home_volume, dashboard_port, result))
         result["acp_profile"] = resolved_profile
         if backend == "kiro":
-            # Off the launch path: the gateway check runs kiro-cli (~12s).
+            # Off the launch path: the gateway check takes about 12s.
             _kiro_signin.check_in_background(crew_id)
         # Persist dashboard_port in registry and register with Caddy.
         # Portal is the sole dashboard proxy.
@@ -2187,7 +2140,7 @@ def dispatch(
             not affect slot resolution. For ``tasks=[...]``, one resolved slot
             is shared by every task in the batch.
 
-            MEMORY COST: a member-slot attachment spawns a kiro-cli-chat process
+            MEMORY COST: a member-slot attachment spawns a Kiro chat process
             inside the crew container (~300-400 MB RSS). For autonomous or
             unattended tasks (SDD, batch jobs, Raven check-ins) where dashboard
             visibility is not needed, pass ``slot=False`` to dispatch headless

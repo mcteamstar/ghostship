@@ -340,8 +340,8 @@ class Config:
 
     # ── Images ───────────────────────────────────────────────────────────────
     kc_image: str = "localhost/spec-ops:latest"
-    # Upstream base image used for ephemeral containers that only need kiro-cli
-    # (e.g. login containers). Must match the FROM pin in
+    # Upstream base image used for ephemeral containers that only need the Kiro
+    # sign-in gateway (e.g. login containers). Must match the FROM pin in
     # crews/_base/admission/Containerfile.
     # 2026-10-26: bumped v0.9.0 → v0.10.0 stable (TRN-271). Multi-arch index
     # digest — resolves correctly on amd64 (Linux) and arm64 (macOS).
@@ -355,11 +355,11 @@ class Config:
     # Index:  sha256:61f623458cef3193fb9810af8db0d089a87ed102489da456aacc9be3b5fe9464
     # amd64:  sha256:e5c0e6def867ed9cdd12cce5651512e1e5fe04df2a23282061457203b7b5f9e0
     # arm64:  sha256:5e58f09afe9b6597873ad36169569ce3bc460217c6c6eba0313d699aa0634921
-    # 2026-12-23: pinned KiroCrew v0.16.1 stable (TRN-431).
-    # Index:  sha256:a7c5bc8472bb7bffb5e83c39094a5e4863482d9aed706bbb67fdc11d847e3bbc
-    # amd64:  sha256:6ae25daabaa5ad0bf51b71dbc29d810e84b70577581484c7d67429807d7ed1e1
-    # arm64:  sha256:ceaab765ce6c117bb381955260a1c5d268c2202a65ff5d5b400768cafd106862
-    kc_base_image: str = "ghcr.io/kirodotdev/kirocrew@sha256:a7c5bc8472bb7bffb5e83c39094a5e4863482d9aed706bbb67fdc11d847e3bbc"
+    # 2026-12-30: pinned KiroCrew v0.17.1 stable (TRN-440).
+    # Index:  sha256:4036e27429a43685f096e509e44a0adf1bed8a2c7ddb34cd73e582c62ed2bce8
+    # amd64:  sha256:0b9077c2e9763b48b0d54e854d174958cf6e5ac797bd990624a9b7575b71b1dd
+    # arm64:  sha256:734270990c1eb1787f7eefb64a6b4faccdb0e9562421f1ee1282380e38fa4191
+    kc_base_image: str = "ghcr.io/kirodotdev/kirocrew@sha256:4036e27429a43685f096e509e44a0adf1bed8a2c7ddb34cd73e582c62ed2bce8"
 
     # ── Crew lifecycle ───────────────────────────────────────────────────────
     ga_max_crews: int = 100
@@ -500,11 +500,11 @@ class Config:
     # Has no effect for non-Codex backends. Default: unset.
     openai_base_url: str = ""
 
-    # ── kiro-cli identity ────────────────────────────────────────────────────
+    # ── Kiro sign-in (KiroCrew 0.17.x KAS engine) ────────────────────────────
     kiro_identity_provider: str = ""
     kiro_region: str = ""
-    # When set, kiro-cli authenticates via this API key (Pro+, headless) and the
-    # device-code auth flow is skipped entirely. Injected as an env var into crew
+    # When set, the KAS engine authenticates via this API key (headless) and the
+    # device-code sign-in is skipped entirely. Injected as an env var into crew
     # containers at creation. Unset (default) => device-code flow is used.
     kiro_api_key: str = ""
 

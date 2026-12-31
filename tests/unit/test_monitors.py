@@ -452,6 +452,19 @@ class TestIdleMonitorIteration(unittest.TestCase):
             monitors._idle_monitor_tick()
             self._last_reg = read_registry(_reg_mod)
 
+    def test_launch_placeholder_without_cookie_does_not_block_idle_stop(self):
+        """A launching placeholder has no cookie. It is skipped, and the idle crew after it is still stopped."""
+        self._podman.add_container("gs-launching-crew", running=True)
+        self._run_one_tick({
+            "launching-crew": {
+                "status": "launching",
+                "container": "gs-launching-crew",
+                "acp_profile": "default",
+            },
+            self.CREW_ID: self._make_crew_entry(),
+        })
+        self.assertTrue(self._podman.was_called("container_stop"))
+
     def test_active_task_not_stopped_touch_called(self):
         """Crew with active task (done=False in /api/spawn) → container_stop not called, _touch_crew called."""
         self._http.script(

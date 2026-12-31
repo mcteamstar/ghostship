@@ -150,7 +150,18 @@ ghostship auth login kiro --method identity-center \
 ghostship auth login kiro --method api-key
 ```
 
+When a crew launches with an API key, the transport sets `agent.kas_api_key_first`, so the key wins over a stale sign-in in the crew home. A crew that uses a sign-in sets it to false.
+
 The Identity Center start URL **must include `/#/`**. Omit `--method` for the terminal method menu, or pass it explicitly in non-interactive use. See [Launch when a credential is missing](#launch-when-a-credential-is-missing) for how `launch` handles unauthenticated profiles.
+
+### Upgrading from KiroCrew 0.16.x
+
+Sign-ins stored by 0.16.x are not used on 0.17.x. The 0.17.x engine reads a KAS vault bundle, and the 0.16.x kiro-cli rows are not valid. The legacy `ga-kiro-auth` file is not read. It stays on disk until `ghostship uninstall --purge-auth`. Sign in once after the upgrade:
+
+```bash
+# Identity Center (use --method builder-id for a Builder ID account)
+ghostship auth login kiro --method identity-center
+```
 
 ### Identity provider config
 
@@ -160,9 +171,11 @@ Identity Center defaults live in `config/ghostship.yaml`:
 backends:
   kiro:
     identity_center:
-      url: "https://identitycenter.amazonaws.com/ssoins-abc123"
+      url: "https://d-xxxxxxxxxx.awsapps.com/start/#/"
       region: "us-east-1"
 ```
+
+Identity Center sign-in needs both a start URL and a region. The start URL must use `https` on an `awsapps.com` host, or on a GovCloud (US) access portal host (`<instance>.portal.us-gov-<region>.app.aws`). Other hosts are refused before any login container starts.
 
 Set defaults in `config/ghostship.yaml` under `backends.kiro.identity_center` — see [configuration.md#config-file](configuration.md#config-file).
 
@@ -190,6 +203,21 @@ UNAUTHENTICATED  ──[POST /login/kiro/builder-id]──►  PENDING  ──[G
 - **`POST /logout/kiro`** — cancels any pending flow, removes the credential. Optional `?profile=<name>` query param (default: `"default"`). Idempotent. Running crews unaffected.
 
 ---
+
+### Dispatch readiness
+
+After a kiro crew launches or wakes, the transport records its KAS sign-in state (`GET /api/kas-login` on the crew gateway). A dispatch to a crew recorded as signed out is refused with `not_authenticated` and the login command. A crew is recorded as signed out when:
+
+- it holds no Kiro sign-in,
+- its sign-in has expired and cannot refresh, or
+- it uses an Identity Center sign-in with no Kiro profile.
+
+An older signed-out record is checked again before the refusal. An unreachable gateway, or an answer the transport does not recognise, is inconclusive, so the dispatch proceeds. An API-key credential needs no gateway call. To clear a signed-out crew, sign in again for its profile:
+
+```bash
+ghostship auth logout kiro --profile <name>
+ghostship auth login kiro --method identity-center --profile <name>
+```
 
 ## Claude auth
 

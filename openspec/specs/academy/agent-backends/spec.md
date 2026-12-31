@@ -123,5 +123,5 @@ Once per transport start, the transport SHALL log one warning per inert setting:
 - **THEN** the transport raises a `ConfigError` naming `GA_INCLUDE_CODEX_AGENT` and `GA_AGENT_BACKENDS`, and does not start
 
 #### Scenario: install.sh refuses a retired flag
-- **WHEN** `ghostship.conf` sets `GA_INCLUDE_CLAUDE_AGENT=true` and `install.sh` runs
+- **WHEN** `GA_INCLUDE_CLAUDE_AGENT=true` is set in the environment and `install.sh` runs
 - **THEN** `install.sh` exits non-zero before building, with a message naming `GA_INCLUDE_CLAUDE_AGENT` and `GA_AGENT_BACKENDS`

@@ -59,6 +59,17 @@ def _find_route(doc: dict, route_id: str) -> dict | None:
 # (a) TLS mode 'off' disables automatic_https
 # ---------------------------------------------------------------------------
 
+def _run_coro(coro):
+    """asyncio.run() clears the thread's event loop. Install a fresh loop afterwards
+    so later asyncio.get_event_loop() callers in this process still work."""
+    import asyncio
+
+    try:
+        return asyncio.run(coro)
+    finally:
+        asyncio.set_event_loop(asyncio.new_event_loop())
+
+
 class TestTLSModeOff:
     def test_automatic_https_disabled(self) -> None:
         doc = _doc(tls_mode="off")
@@ -679,7 +690,7 @@ class TestRadarAuthRefreshGateAgainstTheRealSessionCheck:
             headers.append((b"cookie", f"gs_session={cookie}".encode()))
         scope = {"type": "http", "method": "GET", "path": "/dashboard/auth", "query_string": b"",
                  "headers": headers, "client": ("203.0.113.5", 4242)}
-        return asyncio.run(gate.handle_auth(Request(scope))).status_code
+        return _run_coro(gate.handle_auth(Request(scope))).status_code
 
     def _reaches_radar(self, gate, *, cookie, method="POST") -> bool:
         status = self._auth_status(gate, cookie=cookie, forwarded_method=method)
@@ -729,7 +740,7 @@ class TestRadarAuthRefreshGateAgainstTheRealSessionCheck:
         token = gate._sessions.issue()
         scope = {"type": "http", "method": "GET", "path": "/dashboard/auth", "query_string": b"",
                  "headers": [(b"cookie", f"gs_session={token}; gs_session={token}".encode())]}
-        assert asyncio.run(gate.handle_auth(Request(scope))).status_code == 401
+        assert _run_coro(gate.handle_auth(Request(scope))).status_code == 401
 
 
 class TestRadarAuthRefreshWithoutApiKey:

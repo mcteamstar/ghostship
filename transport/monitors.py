@@ -448,6 +448,12 @@ def _idle_monitor_tick() -> None:
             if idle_secs < GA_IDLE_TIMEOUT_SECS:
                 continue
 
+            # A launch in progress has a placeholder entry with no cookie yet.
+            # Skip it. One missing key must not abort the scan of every crew.
+            if not info.get("cookie"):
+                _note_idle_skip(crew_id, "no gateway cookie yet")
+                continue
+
             crew_url = f"http://{info['container']}:{CREW_GATEWAY_PORT}"
             cookie = f"mc_token_{CREW_GATEWAY_PORT}={info['cookie']}"
 

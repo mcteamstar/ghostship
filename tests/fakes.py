@@ -17,8 +17,11 @@ Usage:
 from __future__ import annotations
 
 import io
+import json
 import tarfile
 from typing import Any
+
+import httpx2 as httpx
 
 
 # ── FakeArchiveResponse ───────────────────────────────────────────────────────
@@ -335,3 +338,46 @@ class FakePodmanClient:
     def was_called(self, method: str) -> bool:
         """Return True if method was called at least once."""
         return any(c[0] == method for c in self.calls)
+
+
+# ── FakeKasGateway ────────────────────────────────────────────────────────────
+
+class FakeKasGateway:
+    """Scripted KAS login gateway for the transport's sign-in client.
+
+    ``poll_responses`` are returned in order by ``POST /api/kas-login/poll``. The
+    last one repeats once the others are used up. Every request is recorded as
+    ``(method, path, body)``, so a test can check the profile answer and a cancel.
+    Use ``client_factory`` as the replacement for ``kas_login_api._client``.
+    """
+
+    def __init__(self, poll_responses=(), *, begin_response: dict | None = None):
+        self.poll_responses = list(poll_responses)
+        self.begin_response = begin_response or {
+            "login_id": "L1",
+            "user_code": "ABCD-EFGH",
+            "verification_uri_complete": "https://login.example.com/device?code=ABCD-EFGH",
+            "expires_at": "2026-12-31T01:00:00+00:00",
+        }
+        self.requests: list[tuple[str, str, dict]] = []
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content or b"{}")
+        self.requests.append((request.method, request.url.path, body))
+        if request.url.path == "/api/kas-login/device":
+            return httpx.Response(200, json=self.begin_response)
+        if request.url.path == "/api/kas-login/poll":
+            if len(self.poll_responses) > 1:
+                return httpx.Response(200, json=self.poll_responses.pop(0))
+            return httpx.Response(200, json=self.poll_responses[0])
+        if request.url.path == "/api/kas-login/cancel":
+            return httpx.Response(200, json={"ok": True})
+        return httpx.Response(404, json={"error": f"no fake route for {request.url.path}"})
+
+    def client_factory(self, base_url: str, cookie: str) -> httpx.Client:
+        return httpx.Client(
+            base_url=base_url.rstrip("/"),
+            cookies={"mc_token_5476": cookie},
+            transport=httpx.MockTransport(self.handler),
+        )
+
