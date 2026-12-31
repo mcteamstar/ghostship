@@ -252,7 +252,7 @@ ghostship auth logout kiro
 ghostship auth login kiro
 ```
 
-**Wrong model-ID spelling** — for example `claude-haiku-5-5` instead of `claude-haiku-5.5` (hyphens vs dots). Update the model ID in your configuration and re-run `./install.sh` to apply it.
+**Wrong model-ID spelling** — the shipped defaults differ by backend: `claude-haiku-5.5` on Kiro and `claude-haiku-5-5` on Claude (dots vs hyphens). Use the spelling for the backend you configure, update the model ID in your configuration, and re-run `./install.sh` to apply it.
 
 Backend selection is configured separately from model selection. Set a scalar
 `backends.default` for the implicit backend; Kiro is always built in, while Claude

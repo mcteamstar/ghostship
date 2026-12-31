@@ -176,7 +176,7 @@ inside its container; the rootless Podman container is the boundary.
 Claude crews run under KiroCrew's hook gate (`default` mode). Codex crews use
 `INITIAL_AGENT_MODE=agent-full-access` and KiroCrew `agent.sandbox=off` to
 avoid nested sandbox setup inside rootless Podman. A narrowly scoped TRN-396
-patch bypasses KiroCrew 0.15.0's Codex startup floor for this explicit mode;
+patch bypasses KiroCrew's Codex startup floor for this explicit mode;
 Codex can read credentials in its crew home, and the rootless Podman container
 is the OS execution boundary. Podman's mounts, rootless identity, seccomp
 policy and capabilities remain in force.
