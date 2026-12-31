@@ -160,16 +160,16 @@ class TestCancelAndStatus(unittest.TestCase):
 
 class TestStartUrlRule(unittest.TestCase):
     def test_awsapps_portal_is_accepted(self):
-        self.assertIsNone(api.validate_start_url("https://d-9066080a50.awsapps.com/start/#/"))
+        self.assertIsNone(api.validate_start_url("https://d-1234567890.awsapps.com/start/#/"))
 
     def test_classic_govcloud_portal_is_accepted(self):
         self.assertIsNone(api.validate_start_url("https://start.us-gov-home.awsapps.com/directory/example"))
 
     def test_govcloud_access_portal_is_accepted(self):
-        self.assertIsNone(api.validate_start_url("https://d-9066080a50.portal.us-gov-west-1.app.aws/start"))
+        self.assertIsNone(api.validate_start_url("https://d-1234567890.portal.us-gov-west-1.app.aws/start"))
 
     def test_http_is_refused(self):
-        self.assertIsNotNone(api.validate_start_url("http://d-9066080a50.awsapps.com/start"))
+        self.assertIsNotNone(api.validate_start_url("http://d-1234567890.awsapps.com/start"))
 
     def test_another_host_is_refused(self):
         self.assertIsNotNone(api.validate_start_url("https://sso.example.com/start"))
@@ -184,7 +184,7 @@ class TestStartUrlRule(unittest.TestCase):
         self.assertIsNotNone(api.validate_start_url("https://d-1.awsapps.com@example.com/start"))
 
     def test_commercial_access_portal_is_refused_until_decided(self):
-        self.assertIsNotNone(api.validate_start_url("https://d-9066080a50.portal.us-east-1.app.aws/start"))
+        self.assertIsNotNone(api.validate_start_url("https://d-1234567890.portal.us-east-1.app.aws/start"))
 
     def test_empty_or_non_string_is_refused(self):
         for value in ("", None, 42):
