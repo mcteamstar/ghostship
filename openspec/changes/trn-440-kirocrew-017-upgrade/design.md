@@ -358,7 +358,7 @@ a human Kiro sign-in and are still open.
   D3 is wrong on this point. Decision needed: whether the guard blocks on
   `usable: false` with `authenticated: true`. That is the conservative choice,
   and it matches what the engine would do.
-- **A4: identity fingerprint.** Open. Needs task 0.4 (sign-in).
+- **A4: identity fingerprint.** Confirmed on KiroCrew 0.17.1 on corsair (2026-12-31). A running kiro crew (`trn-440-0-4-replace`, profile `a4-test`) held the vault from a first sign-in. A second sign-in to the same profile completed at 01:47:30 UTC, and the transport replaced the stored credential. The running crew's `kas/.vault/secrets.enc` changed SHA-256 content hash from `15ad009af392328d9802f1d736ff3cacf3fb78709232c61f9ae9c805a2740fd3` to `1d87d5601e1873d2681b1cd1ffe9589147335981be00f3bb25d37de2addb2ff7`. The container `8c5faba8909e` was not restarted. Its token `expires_at` moved from 02:45:22 UTC to 02:47:27 UTC. A turn started after the swap returned `SWAPPED` (outcome completed, 6 s). Not observed: whether the gateway retired the stale agent process, since that needs process-level inspection. The second sign-in used the same account as the first.
 - **A5: login container gateway.** Confirmed. `POST /api/kas-login/device`
   with `{"provider": "builder_id"}` under a minted owner cookie returns
   `login_id`, `user_code`, `verification_uri_complete`, and `expires_at`.
@@ -414,7 +414,7 @@ Compared the 0.17.0 and 0.17.1 image trees (2026-12-30). 15 modules changed, 1 a
    checklist: seal-patch build, per-backend fresh-crew smoke (kiro
    sign-in, kiro api-key, claude, codex), KAS login end-to-end through the
    transport routes, guard behavior, KAS-pin verification, multi-crew kiro
-   token-refresh observation.
+   token-refresh observation. Scope narrowed on 2026-12-31 by owner decision to kiro sign-in and codex; see task 8.3.
 4. Record review outcome in `dependencies.yaml` (dated, per the review
    cadence spec) and close TRN-431 pending items if the build verifies.
 5. Rollback: revert the pin sites and the adoption commits. 0.16.1 crews run
