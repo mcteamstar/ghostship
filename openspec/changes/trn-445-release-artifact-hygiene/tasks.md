@@ -17,8 +17,8 @@
 
 ## 4. Verify
 
-- [x] 4.1 Grep the repo, excluding `.git` and `node_modules`, for `corsair`. Expect no hits.
-  Result: no hits in shipped files, docs, code, or the TRN-440 change. The remaining hits are this change's own instructions (tasks 1.1, 1.2 and 4.1, and design line 17), and the archived changes, which are history. The archive is not edited.
+- [ ] 4.1 Grep the repo, excluding `.git` and `node_modules`, for `corsair`. Expect no hits.
+  Open: the check cannot pass as written. Its only remaining hits are the archived changes, which are history and are not edited, and this change's own instruction lines (tasks 1.1, 1.2 and 4.1, and design line 17). Decision needed: whether the check excludes `openspec/changes/archive` and this change's own text.
 - [x] 4.2 Grep the TRN-440 change for `KiroCrew 0.17.0` and confirm each remaining hit is recorded as history.
   Result: the remaining hits outside specs are history. They are the waiver (tasks line 89), the verification records and research (design lines 17, 19, 66, 197, 345, 349, 376), the superseded index (design line 126), and the research notes file.
 - [x] 4.3 Run the strict OpenSpec validation for `trn-440-kirocrew-017-upgrade` and confirm it passes.
