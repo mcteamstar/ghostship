@@ -244,6 +244,21 @@ class TestStartUrlRefusedBeforeAnyContainer(unittest.TestCase):
             response = self.client.post("/login")
         self._assert_refused(response)
 
+    def test_refusal_names_the_rule_and_does_not_echo_credentials(self):
+        # TRN-447 scenario: a refused start URL with credentials gets the rule back, not the URL.
+        url = "https://user:secret@example.com/start"
+        response = self.client.post("/login/kiro/identity-center",
+                                    json={"start_url": url, "region": "us-east-1"})
+        self._assert_refused(response)
+        self.assertEqual(response.json()["error"], api.START_URL_RULE)
+        self.assertNotIn("secret", response.text)
+        self.assertNotIn("example.com", response.text)
+
+        with mock.patch.object(login.cfg, "kiro_identity_provider", url):
+            response = self.client.post("/login")
+        self._assert_refused(response)
+        self.assertNotIn("secret", response.text)
+
     def test_a_valid_start_url_passes_the_check(self):
         response = self.client.post("/login/kiro/identity-center",
                                     json={"start_url": "https://d-1.awsapps.com/start", "region": "us-east-1"})
