@@ -14,6 +14,8 @@ Routes used (verified against the 0.17.1 image, dashboard/handlers/kas_login.py)
 """
 from __future__ import annotations
 
+import re
+import urllib.parse
 from typing import Any
 
 import httpx2 as httpx
@@ -73,13 +75,42 @@ def _call(method: str, base_url: str, cookie: str, path: str,
     return _check(resp)
 
 
+# Identity Center start URLs the transport accepts (TRN-447, design D4): https on an
+# awsapps.com host (commercial portals and the GovCloud classic form
+# start.us-gov-home.awsapps.com), or a GovCloud (US) access portal, which uses
+# <instance>.portal.<region>.app.aws. Any other host is refused before a container starts.
+START_URL_RULE = (
+    "The Identity Center start URL must be an https URL on awsapps.com, "
+    "or on a GovCloud (US) access portal (<instance>.portal.us-gov-<region>.app.aws)."
+)
+_GOVCLOUD_PORTAL_HOST = re.compile(r"[a-z0-9-]+\.portal\.us-gov-(?:west|east)-1\.app\.aws")
+
+
+def validate_start_url(start_url: object) -> str | None:
+    """Return why an Identity Center *start_url* is refused, or None when it is allowed."""
+    if not isinstance(start_url, str) or not start_url:
+        return START_URL_RULE
+    try:
+        parts = urllib.parse.urlsplit(start_url)
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return START_URL_RULE
+    if parts.scheme != "https" or not host:
+        return START_URL_RULE
+    if host == "awsapps.com" or host.endswith(".awsapps.com"):
+        return None
+    if _GOVCLOUD_PORTAL_HOST.fullmatch(host):
+        return None
+    return START_URL_RULE
+
+
 def begin_device(base_url: str, cookie: str, *, method: str,
                  start_url: str = "", region: str = "") -> dict[str, Any]:
     """Start a device sign-in. Returns login_id, user_code, verification_uri_complete, expires_at.
 
     *method* is ``builder-id`` or ``identity-center``. An Identity Center sign-in
-    needs a start URL. The region may be empty: the gateway derives it from a
-    portal start URL (0.17.1).
+    needs a start URL that passes ``validate_start_url``. The region is sent when
+    given. The transport's sign-in route requires it (TRN-447 D2).
     """
     provider = PROVIDER_FOR_METHOD.get(method)
     if provider is None:
@@ -88,6 +119,9 @@ def begin_device(base_url: str, cookie: str, *, method: str,
     if provider == "idc":
         if not start_url:
             raise KasLoginError("identity-center sign-in needs a start URL", code="missing_start_url")
+        refusal = validate_start_url(start_url)
+        if refusal:
+            raise KasLoginError(refusal, code="invalid_start_url")
         body["start_url"] = start_url
         if region:
             body["region"] = region

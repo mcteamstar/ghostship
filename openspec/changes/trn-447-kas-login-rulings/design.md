@@ -22,7 +22,7 @@ TRN-440 task 5.4 is closed as waived. The evidence is design A1: both refresh ro
 
 ### D2. Region stays required (M2, ruling 2b)
 
-The `if not start_url or not region` check at `transport/login.py` lines 1827 to 1830 stays. TRN-440 task 4.1 and its design no longer say an empty region is allowed. The alternative, deriving the region from the start URL including the GovCloud default, is more code for a case the deployments do not need. Carrier and corsair both set a region. The v0.17.0 CHANGELOG line is corrected in the apply step.
+The `if not start_url or not region` check at `transport/login.py` lines 1827 to 1830 stays. TRN-440 task 4.1 and its design no longer say an empty region is allowed. The alternative, deriving the region from the start URL including the GovCloud default, is more code for a case the deployments do not need. Carrier and the local Podman machine both set a region. The v0.17.0 CHANGELOG line is corrected in the apply step.
 
 ### D3. A failed poll ends the sign-in (M3, ruling 3a)
 

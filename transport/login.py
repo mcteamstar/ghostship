@@ -1226,6 +1226,15 @@ async def _handle_login_post(
             status_code=409,
         )
 
+    # The start URL is refused before any container starts (TRN-447 D4). The bare
+    # route falls back to KIRO_IDENTITY_PROVIDER, as LoginFlow.initiate does.
+    effective_method = method or ("identity-center" if cfg.kiro_identity_provider else "builder-id")
+    if effective_method == "identity-center":
+        effective_start_url = (provider or {}).get("start_url") or cfg.kiro_identity_provider
+        start_url_refusal = kas_login_api.validate_start_url(effective_start_url)
+        if start_url_refusal:
+            return JSONResponse({"error": start_url_refusal}, status_code=400)
+
     try:
         podman = _get_podman()
     except Exception as e:
@@ -1831,6 +1840,9 @@ async def _handle_login_kiro_identity_center_post(request: Request) -> Response:
              "(provide in request body or set KIRO_IDENTITY_PROVIDER/KIRO_REGION)."},
             status_code=400,
         )
+    start_url_refusal = kas_login_api.validate_start_url(start_url)
+    if start_url_refusal:
+        return JSONResponse({"error": start_url_refusal}, status_code=400)
     profile, err = _parse_profile_from_body(body)
     if err is not None:
         return err

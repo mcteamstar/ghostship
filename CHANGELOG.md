@@ -9,8 +9,8 @@
   about 370 MB per image pull (TRN-440).
 - Kiro sign-in runs through the KiroCrew gateway (`/api/kas-login`). Builder ID
   and Identity Center use a device-code flow in the login container, replacing
-  the kiro-cli PTY flow. An empty Identity Center region is derived from the
-  start URL. Operators sign in to Kiro once after upgrading (TRN-440).
+  the kiro-cli PTY flow. Identity Center sign-in needs both a start URL and a
+  region. Operators sign in to Kiro once after upgrading (TRN-440).
 - Store the Kiro sign-in as a KAS vault bundle and install it into each crew's
   KAS data home. The legacy `ga-kiro-auth` file is ignored and kept for
   rollback; `--purge-auth` still removes it.

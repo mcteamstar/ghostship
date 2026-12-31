@@ -4,7 +4,9 @@ import time
 import unittest
 from unittest import mock
 
-from transport import login
+import httpx2 as httpx
+
+from transport import kas_login_api, login
 
 
 def _pending(**extra):
@@ -138,6 +140,38 @@ class TestKasLoginGet(unittest.TestCase):
         self.assertEqual(response.status_code, 502)
         self.assertIn("unreachable", self._body(response)["error"])
         self.assertIsNone(self.flow._pending)
+
+    def test_expired_poll_removes_the_login_container(self):
+        pending = _pending()
+        with mock.patch.object(self.flow, "kas_poll", return_value={"status": "expired"}):
+            self._get(pending)
+        login._nuke_pending_container.assert_called_once_with(self.flow, self.podman, pending)
+        self.assertIsNone(self.flow._pending)
+
+    def test_error_poll_removes_the_login_container(self):
+        pending = _pending()
+        with mock.patch.object(self.flow, "kas_poll", return_value={"status": "error", "error": "boom"}):
+            self._get(pending)
+        login._nuke_pending_container.assert_called_once_with(self.flow, self.podman, pending)
+        self.assertIsNone(self.flow._pending)
+
+    def test_transport_error_on_poll_takes_the_same_cleanup_path(self):
+        pending = _pending()
+
+        def unreachable(request):
+            raise httpx.ConnectError("connection refused", request=request)
+
+        def fake_client(base_url, cookie):
+            return httpx.Client(base_url=base_url, transport=httpx.MockTransport(unreachable))
+
+        # No mock on kas_poll: the real gateway client turns the transport error into a poll error.
+        with mock.patch.object(kas_login_api, "_client", side_effect=fake_client):
+            response = self._get(pending)
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("unreachable", self._body(response)["error"])
+        login._nuke_pending_container.assert_called_once_with(self.flow, self.podman, pending)
+        self.assertIsNone(self.flow._pending)
+
 
 
 class TestKasFlowMarker(unittest.TestCase):

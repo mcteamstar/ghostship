@@ -4,8 +4,12 @@ import unittest
 from unittest import mock
 
 import httpx2 as httpx
+from starlette.applications import Starlette
+from starlette.routing import Route
+from starlette.testclient import TestClient
 
 from transport import kas_login_api as api
+from transport import login
 
 BASE = "http://ga-login-test:5476"
 COOKIE = "cookie-value"
@@ -152,6 +156,100 @@ class TestCancelAndStatus(unittest.TestCase):
         with _with_handler(handler):
             state = api.status(BASE, COOKIE)
         self.assertTrue(state["usable"])
+
+
+class TestStartUrlRule(unittest.TestCase):
+    def test_awsapps_portal_is_accepted(self):
+        self.assertIsNone(api.validate_start_url("https://d-9066080a50.awsapps.com/start/#/"))
+
+    def test_classic_govcloud_portal_is_accepted(self):
+        self.assertIsNone(api.validate_start_url("https://start.us-gov-home.awsapps.com/directory/example"))
+
+    def test_govcloud_access_portal_is_accepted(self):
+        self.assertIsNone(api.validate_start_url("https://d-9066080a50.portal.us-gov-west-1.app.aws/start"))
+
+    def test_http_is_refused(self):
+        self.assertIsNotNone(api.validate_start_url("http://d-9066080a50.awsapps.com/start"))
+
+    def test_another_host_is_refused(self):
+        self.assertIsNotNone(api.validate_start_url("https://sso.example.com/start"))
+
+    def test_awsapps_as_a_label_is_refused(self):
+        self.assertIsNotNone(api.validate_start_url("https://awsapps.com.example.com/start"))
+
+    def test_awsapps_inside_a_name_is_refused(self):
+        self.assertIsNotNone(api.validate_start_url("https://evilawsapps.com/start"))
+
+    def test_userinfo_cannot_move_the_host(self):
+        self.assertIsNotNone(api.validate_start_url("https://d-1.awsapps.com@example.com/start"))
+
+    def test_commercial_access_portal_is_refused_until_decided(self):
+        self.assertIsNotNone(api.validate_start_url("https://d-9066080a50.portal.us-east-1.app.aws/start"))
+
+    def test_empty_or_non_string_is_refused(self):
+        for value in ("", None, 42):
+            self.assertIsNotNone(api.validate_start_url(value))
+
+    def test_begin_device_refuses_a_bad_start_url_before_any_request(self):
+        def handler(request):
+            raise AssertionError("no request should be sent")
+
+        with _with_handler(handler), self.assertRaises(api.KasLoginError) as ctx:
+            api.begin_device(BASE, COOKIE, method="identity-center", start_url="http://d-1.awsapps.com/start")
+        self.assertEqual(ctx.exception.code, "invalid_start_url")
+
+
+class TestStartUrlRefusedBeforeAnyContainer(unittest.TestCase):
+    def setUp(self):
+        self.flow = login.KiroLoginFlow()
+        self.get_podman = mock.Mock(side_effect=RuntimeError("no podman in this test"))
+        patches = [
+            mock.patch.object(login, "KIRO_FLOW", self.flow),
+            mock.patch.object(login, "_get_podman", self.get_podman),
+            mock.patch.object(login, "_cred_store", mock.Mock(get=mock.Mock(return_value=None))),
+            mock.patch.object(login.cfg, "kiro_identity_provider", ""),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.client = TestClient(Starlette(routes=[
+            Route("/login", login._handle_login_post, methods=["POST"]),
+            Route("/login/kiro/identity-center", login._handle_login_kiro_identity_center_post,
+                  methods=["POST"]),
+        ]))
+
+    def _assert_refused(self, response):
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("https", response.json()["error"])
+        self.get_podman.assert_not_called()
+        self.assertIsNone(self.flow._pending)
+
+    def test_identity_center_route_refuses_an_http_start_url(self):
+        response = self.client.post("/login/kiro/identity-center",
+                                    json={"start_url": "http://d-1.awsapps.com/start", "region": "us-east-1"})
+        self._assert_refused(response)
+
+    def test_identity_center_route_refuses_another_host(self):
+        response = self.client.post("/login/kiro/identity-center",
+                                    json={"start_url": "https://sso.example.com/start", "region": "us-east-1"})
+        self._assert_refused(response)
+
+    def test_bad_configured_start_url_is_refused_on_the_identity_center_route(self):
+        with mock.patch.object(login.cfg, "kiro_identity_provider", "https://sso.example.com/start"):
+            response = self.client.post("/login/kiro/identity-center", json={"region": "us-east-1"})
+        self._assert_refused(response)
+
+    def test_bad_configured_start_url_is_refused_on_the_bare_login_route(self):
+        with mock.patch.object(login.cfg, "kiro_identity_provider", "http://d-1.awsapps.com/start"):
+            response = self.client.post("/login")
+        self._assert_refused(response)
+
+    def test_a_valid_start_url_passes_the_check(self):
+        response = self.client.post("/login/kiro/identity-center",
+                                    json={"start_url": "https://d-1.awsapps.com/start", "region": "us-east-1"})
+        # The check passed. The handler then reached the podman step, which raises in this test.
+        self.assertEqual(response.status_code, 500)
+        self.get_podman.assert_called_once()
 
 
 if __name__ == "__main__":
