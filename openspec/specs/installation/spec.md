@@ -416,7 +416,7 @@ Install SHALL require `podman-compose` and fail with instructions if absent; Doc
 - **THEN** the script falls back to direct `podman rm` calls to remove `ga-transport` and `ga-portal`, rather than failing or using Docker Compose
 
 #### Scenario: GA_PORTAL_SESSION_TTL_SECS is injected into compose.yml
-- **WHEN** `GA_PORTAL_SESSION_TTL_SECS` is set in `ghostship.conf` and `install.sh` runs
+- **WHEN** `GA_PORTAL_SESSION_TTL_SECS` is set through `portal.session_ttl_secs` in `config/ghostship.yaml` and `install.sh` runs
 - **THEN** the generated `compose.yml` contains `GA_PORTAL_SESSION_TTL_SECS=<value>` in the transport container environment
 
 ### Requirement: Documentation states that academy/ and crews/ changes require reinstall
@@ -441,15 +441,12 @@ resets on process restart.
 
 ### Requirement: Rate limiting env vars included in example config
 
-`config/ghostship.conf.example` SHALL include commented-out entries for all six
-`GA_RATE_LIMIT_*` variables, each showing its default value in `<count>:<window_secs>`
-format (or `true`/`false` for the master switch). Comments SHALL explain the format.
+`config/ghostship.yaml.example` SHALL list the six `rate_limit` keys (`login_get`, `login_post`, `mcp`, `files`, `crew_api`, `dashboard_auth`) with their default value in `<count>:<window_secs>` format, plus the `enabled` master switch. Comments SHALL explain the format.
 
 #### Scenario: Operator copies example config to customise limits
-- **WHEN** an operator copies `config/ghostship.conf.example` to customise their
+- **WHEN** an operator copies `config/ghostship.yaml.example` to customise their
   installation
-- **THEN** the `GA_RATE_LIMIT_*` entries are present, commented out, and show the
-  correct default values
+- **THEN** the `rate_limit` entries are present and show the correct default values
 
 ### Requirement: spec-ops image conditionally includes Claude Code toolchain
 
@@ -507,7 +504,7 @@ The crew config patch applied by the transport SHALL set `orchestrator.max_plan_
 `install.sh` SHALL pass one build arg, `AGENT_TOOLCHAINS`, to the spec-ops image build: the normalised members of `GA_AGENT_BACKENDS` other than kiro, comma-separated. Each listed name SHALL match `^[a-z][a-z0-9-]*$` and be `kiro` or the basename of a script in `crews/spec-ops/toolchains/`; otherwise `install.sh` SHALL exit before building. Enabling an available backend SHALL need only a config change and an install run.
 
 #### Scenario: Set enables the Claude toolchain
-- **WHEN** `GA_AGENT_BACKENDS=claude` is set in `ghostship.conf` and `install.sh` runs
+- **WHEN** `GA_AGENT_BACKENDS=claude` is set in the environment and `install.sh` runs
 - **THEN** the spec-ops image build receives `--build-arg AGENT_TOOLCHAINS=claude`
 
 #### Scenario: Set enables several toolchains
@@ -560,7 +557,7 @@ Each optional backend's toolchain SHALL be one script under `crews/spec-ops/tool
 
 ### Requirement: Config documentation covers GA_AGENT_BACKENDS
 
-`docs/configuration.md` and `config/ghostship.conf.example` SHALL document `GA_AGENT_BACKENDS`, `GA_CREW_ACP_BACKEND`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `OPENAI_API_KEY` and `OPENAI_BASE_URL`, each with its default, valid values and dependencies, and SHALL NOT document the retired `GA_INCLUDE_*` variables except as removed.
+`docs/configuration.md` and `config/ghostship.yaml.example` SHALL document `GA_AGENT_BACKENDS`, `GA_CREW_ACP_BACKEND`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `OPENAI_API_KEY` and `OPENAI_BASE_URL`, each with its default, valid values and dependencies, and SHALL NOT document the retired `GA_INCLUDE_*` variables except as removed.
 
 #### Scenario: Config docs cover the consolidated variable
 - **WHEN** an operator reads `docs/configuration.md`
@@ -587,7 +584,7 @@ The spec-ops image SHALL record its toolchain list in the `org.ghostship.toolcha
 - **THEN** `install.sh` does not force a cache-less spec-ops build on account of the toolchains
 
 ### Requirement: install.sh retries compose up on transient port conflict
-`install.sh` SHALL retry the `podman compose up` invocation up to `GA_COMPOSE_RETRY_ATTEMPTS` times (default 3, minimum 1) with a `GA_COMPOSE_RETRY_DELAY_SECS`-second sleep (default 2) between attempts before giving up. On final failure, `install.sh` SHALL print the compose error output and exit non-zero.
+`install.sh` SHALL retry the `podman compose up` invocation up to 3 attempts, with a 2-second sleep between attempts, before giving up. On final failure, `install.sh` SHALL print the compose error output and exit non-zero.
 
 #### Scenario: Compose up succeeds on first attempt
 - **WHEN** `podman compose up` succeeds immediately
@@ -595,33 +592,18 @@ The spec-ops image SHALL record its toolchain list in the `org.ghostship.toolcha
 
 #### Scenario: Compose up fails transiently then succeeds
 - **WHEN** `podman compose up` fails on the first attempt (e.g. transient port conflict) then succeeds on the second
-- **THEN** `install.sh` sleeps `GA_COMPOSE_RETRY_DELAY_SECS` seconds and retries, and installation succeeds
+- **THEN** `install.sh` sleeps 2 seconds and retries, and installation succeeds
 
 #### Scenario: Compose up exhausts all retries
-- **WHEN** `podman compose up` fails on every attempt up to `GA_COMPOSE_RETRY_ATTEMPTS`
+- **WHEN** `podman compose up` fails on all 3 attempts
 - **THEN** `install.sh` prints the compose error to stderr and exits non-zero
 
-#### Scenario: GA_COMPOSE_RETRY_ATTEMPTS=1 disables retry
-- **WHEN** `GA_COMPOSE_RETRY_ATTEMPTS=1` is set and `podman compose up` fails
-- **THEN** `install.sh` makes exactly one attempt, prints the error, and exits non-zero without sleeping
+### Requirement: Removed config vars are hardcoded as constants
 
-### Requirement: GA_COMPOSE_RETRY_ATTEMPTS and GA_COMPOSE_RETRY_DELAY_SECS documented
-`docs/configuration.md` and `config/ghostship.conf.example` SHALL document `GA_COMPOSE_RETRY_ATTEMPTS` and `GA_COMPOSE_RETRY_DELAY_SECS` with their defaults, valid ranges, and purpose.
-
-#### Scenario: Operator reads docs to disable retries
-- **WHEN** an operator reads `docs/configuration.md`
-- **THEN** they find `GA_COMPOSE_RETRY_ATTEMPTS` documented with its default (3) and that setting it to 1 disables retry
-
-#### Scenario: Example config includes retry variables
-- **WHEN** an operator opens `config/ghostship.conf.example`
-- **THEN** `GA_COMPOSE_RETRY_ATTEMPTS` and `GA_COMPOSE_RETRY_DELAY_SECS` are present as commented-out entries with their default values
-
-### Requirement: Nine internal vars hardcoded as constants
-
-`Config.from_env()` and Compose SHALL omit these variables and use constants: `GA_CREW_AGENT=kiro`, `TRANSPORT_DATA_DIR=/data`, security headers enabled, TLS minimum 1.2, prewarm always enabled with 300s TTL, subagent turns 200, and install retries 3 times with 2s delay.
+`Config.from_env()` and Compose SHALL omit these variables and use constants: `TRANSPORT_DATA_DIR` pinned to `/data`, security headers always enabled, TLS minimum 1.2, prewarm always enabled with a 300s TTL, and install compose retries fixed at 3 attempts with a 2s delay. `GA_SUBAGENT_MAX_TURNS` has no effect, because KiroCrew 0.17.x retired `agent.subagent_max_turns` and Ghostship no longer writes it.
 
 #### Scenario: Removed vars have no effect when set in environment
-- **WHEN** any of the nine removed vars is set in the environment or `ghostship.conf`
+- **WHEN** any removed var is set in the environment
 - **THEN** the transport ignores it and uses the hardcoded value; install.sh does not
   pass it through to compose
 
@@ -630,7 +612,7 @@ The spec-ops image SHALL record its toolchain list in the `org.ghostship.toolcha
 `GA_CREW_AGENT` SHALL select the runtime ACP backend and image toolchains, replacing `GA_CREW_ACP_BACKEND` and `GA_AGENT_BACKENDS`. Values are `kiro` (default), `claude`, `codex`, or `opencode`; comma-separated values build multiple toolchains, with the first as runtime default. Install SHALL derive `AGENT_TOOLCHAINS`; legacy variables warn for one release cycle.
 
 #### Scenario: GA_CREW_AGENT=claude builds and runs Claude backend
-- **WHEN** `GA_CREW_AGENT=claude` is set in `ghostship.conf` and `install.sh` runs
+- **WHEN** `backends.default: claude` is set in `config/ghostship.yaml` and `install.sh` runs
 - **THEN** the crew image is built with the `claude.sh` toolchain
 - **AND** the transport environment contains `GA_CREW_AGENT=claude`
 - **AND** new crew containers use the Claude ACP backend by default
@@ -686,52 +668,52 @@ unconditionally.
 `docs/configuration.md` SHALL clarify this decoupling in the `PORT` entry.
 
 #### Scenario: Custom PORT does not change transport internal port
-- **WHEN** `PORT=9000` is set in `ghostship.conf` and `install.sh` regenerates `compose.yml`
+- **WHEN** `PORT=9000` is set in `config/ghostship.yaml` (`network.port`) and `install.sh` regenerates `compose.yml`
 - **THEN** Caddy binds on host port `9000`
 - **AND** the transport container's `PORT` env var remains `64057`
 - **AND** Caddy's upstream dial string remains `ga-transport:64057`
 
 ### Requirement: Model backend settings use their standard names
 
-`install.sh` SHALL read the non-secret model backend settings under the names the Claude and Codex CLIs use: `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL`. Each SHALL be reset to empty before `ghostship.conf` is sourced, so a value exported in the invoking shell is never used.
+`install.sh` SHALL read the non-secret model backend settings from `backends.claude.base_url` and `backends.codex.base_url` in `config/ghostship.yaml`, and pass them to the transport as `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL`. A value exported in the invoking shell SHALL NOT be used.
 
 #### Scenario: Standard names configure the backends
-- **WHEN** `ghostship.conf` sets `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL`
+- **WHEN** `config/ghostship.yaml` sets `backends.claude.base_url` and `backends.codex.base_url`
 - **THEN** `install.sh` passes them to the transport and prints no deprecation warning
 
 #### Scenario: Shell values ignored
-- **WHEN** `OPENAI_BASE_URL` is exported in the shell running `install.sh` and not set in `ghostship.conf`
-- **THEN** the transport receives no `OPENAI_BASE_URL`
+- **WHEN** `OPENAI_BASE_URL` is exported in the shell running `install.sh` and `backends.codex.base_url` is not set in `config/ghostship.yaml`
+- **THEN** the transport receives an empty `OPENAI_BASE_URL`
 
 ### Requirement: Pre-TRN-226 model backend names accepted as deprecated aliases
 
-`install.sh` SHALL accept `GA_CREW_ANTHROPIC_BASE_URL` and `GA_CREW_OPENAI_BASE_URL` from `ghostship.conf` as aliases for the standard names. Each alias in use SHALL print a warning naming the old and new setting, never the value. When both names are set, the standard name SHALL win.
+`install.sh` SHALL accept `GA_CREW_ANTHROPIC_BASE_URL` and `GA_CREW_OPENAI_BASE_URL` from the environment as aliases for the standard names. Each alias in use SHALL print a warning naming the old and new setting, never the value. When both names are set, the standard name SHALL win.
 
 #### Scenario: Old name mapped with a warning
-- **WHEN** `ghostship.conf` sets only `GA_CREW_OPENAI_BASE_URL`
+- **WHEN** `GA_CREW_OPENAI_BASE_URL` is exported and `OPENAI_BASE_URL` is not set
 - **THEN** `install.sh` uses its value as `OPENAI_BASE_URL` and warns that `GA_CREW_OPENAI_BASE_URL` is deprecated
 
 #### Scenario: Standard name wins
-- **WHEN** `ghostship.conf` sets both `OPENAI_BASE_URL` and `GA_CREW_OPENAI_BASE_URL`
+- **WHEN** `backends.codex.base_url` is set in `config/ghostship.yaml` and `GA_CREW_OPENAI_BASE_URL` is exported
 - **THEN** `install.sh` uses `OPENAI_BASE_URL` and warns that the old name is ignored
 
-### Requirement: Interactive guided setup when no ghostship.conf exists
-When `install.sh` is run and no `ghostship.conf` exists in the current directory (or `--setup` flag is passed), the installer SHALL enter an interactive guided setup mode. The existing non-interactive path SHALL be unchanged when a `ghostship.conf` is present.
+### Requirement: Interactive guided setup when no config/ghostship.yaml exists
+When `install.sh` is run on an interactive terminal and no `config/ghostship.yaml` exists (or `--wizard` is passed), the installer SHALL enter an interactive guided setup mode. The existing non-interactive path SHALL be unchanged when `config/ghostship.yaml` is present.
 
 #### Scenario: Interactive mode triggered on first install
-- **WHEN** `install.sh` is run and no `ghostship.conf` is found
+- **WHEN** `install.sh` is run on an interactive terminal and no `config/ghostship.yaml` is found
 - **THEN** the installer enters interactive guided setup and prompts the operator for configuration before building
 
-#### Scenario: Non-interactive path unchanged when conf exists
-- **WHEN** `install.sh` is run and a `ghostship.conf` exists
+#### Scenario: Non-interactive path unchanged when YAML config exists
+- **WHEN** `install.sh` is run and `config/ghostship.yaml` exists
 - **THEN** the installer proceeds non-interactively as before, without any prompts
 
 ### Requirement: Interactive setup collects backend and non-secret config
-Interactive setup SHALL choose a default (`kiro`, `claude`, or `codex`) and optional backends, collecting only non-secret config: Kiro identity/region and Codex base URL. Before build, write non-empty values to mode-600 `ghostship.conf`; credentials remain in `ghostship auth login <backend>`.
+Interactive setup SHALL choose a default (`kiro`, `claude`, or `codex`) and optional backends, collecting only non-secret config: Kiro identity/region and Codex base URL. Before build, write non-empty values to mode-600 `config/ghostship.yaml`; credentials remain in `ghostship auth login <backend>`.
 
 #### Scenario: Selecting kiro backend prompts for identity provider
 - **WHEN** the operator selects `kiro` as the backend
-- **THEN** the installer prompts for `KIRO_IDENTITY_PROVIDER` and (when a provider is given) `KIRO_REGION` and writes them to `ghostship.conf`
+- **THEN** the installer prompts for `KIRO_IDENTITY_PROVIDER` and (when a provider is given) `KIRO_REGION` and writes them to `config/ghostship.yaml`
 
 #### Scenario: Selecting claude backend collects no secret config
 - **WHEN** the operator selects `claude` as a backend
@@ -739,7 +721,7 @@ Interactive setup SHALL choose a default (`kiro`, `claude`, or `codex`) and opti
 
 #### Scenario: Multiple backends enabled simultaneously
 - **WHEN** the operator selects `kiro` as default and adds `claude,codex`
-- **THEN** `GA_CREW_AGENT=kiro,claude,codex` is written to `ghostship.conf` with `kiro` as the runtime default
+- **THEN** `GA_CREW_AGENT=kiro,claude,codex` is written to `config/ghostship.yaml` with `kiro` as the runtime default
 
 ### Requirement: Interactive setup runs login flow after transport starts
 After the transport starts successfully, the interactive setup SHALL offer, for each enabled backend with no stored credential, to run `ghostship auth login <backend>`. Accepting SHALL run that command in the foreground against the just-installed transport (including its port and bearer key). Declining SHALL print the command to run later. The install SHALL succeed either way.
@@ -774,12 +756,12 @@ After login completes, the interactive setup SHALL offer to run `ghostship setup
 - **WHEN** `install.sh` generates `compose.yml`
 - **THEN** it references none of the backend credential secrets
 
-### Requirement: Credential settings in ghostship.conf are ignored with a warning
-When `ghostship.conf` sets `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `KIRO_API_KEY`, `GA_CREW_ANTHROPIC_API_KEY` or `GA_CREW_OPENAI_API_KEY`, `install.sh` SHALL warn naming the setting and the `ghostship auth login <backend>` command that replaces it, never the value, and SHALL otherwise ignore it.
+### Requirement: Credential settings in the environment are ignored with a warning
+When `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `KIRO_API_KEY`, `GA_CREW_ANTHROPIC_API_KEY` or `GA_CREW_OPENAI_API_KEY` is exported in the environment running `install.sh`, `install.sh` SHALL warn naming the setting and the `ghostship auth login <backend>` command that replaces it, never the value, and SHALL otherwise ignore it.
 
-#### Scenario: Leftover token in conf
-- **WHEN** `ghostship.conf` sets `CLAUDE_CODE_OAUTH_TOKEN`
-- **THEN** install warns that it is ignored and to use `ghostship auth login claude`, and creates no secret
+#### Scenario: Leftover token in environment
+- **WHEN** `CLAUDE_CODE_OAUTH_TOKEN` is exported in the environment
+- **THEN** install warns that it is ignored and to use `ghostship auth login <backend>`, and creates no secret
 
 ### Requirement: HOST controls only the Caddy host bind address
 
@@ -999,7 +981,7 @@ without touching any other image on the Podman instance.
 ### Trigger
 
 Interactive guided setup runs when **either**:
-- no `ghostship.conf` is found (neither `ghostship.conf` nor `config/ghostship.conf`) **and** stdin is a tty (`-t 0`); or
+- no `config/ghostship.yaml` is found (or, outside macOS, `ghost-academy/ghostship.yaml` under `XDG_CONFIG_HOME`) **and** stdin is a tty (`-t 0`); or
 - the `--wizard` flag is passed (regardless of whether a config exists).
 
 Otherwise the installer runs the existing non-interactive path unchanged.
@@ -1009,7 +991,7 @@ Otherwise the installer runs the existing non-interactive path unchanged.
 1. **Default backend** — prompt for `kiro`/`claude`/`codex` (default `kiro`); validate against the known set and re-prompt on an unknown value.
 2. **Additional backends** — prompt for a comma-separated list (blank = none); validate each and append to `GA_CREW_AGENT` so all selected backends are enabled.
 3. **Non-secret config per backend** — kiro: optional `KIRO_IDENTITY_PROVIDER` and, if set, `KIRO_REGION`; claude: none (printed note to run `ghostship auth login anthropic`); codex: optional `OPENAI_BASE_URL` (blank = OpenAI; may point at a local proxy such as litellm) plus a printed note to run `ghostship auth login openai`.
-4. **Write `ghostship.conf`** — `${GHOSTSHIP_DIR}/config/ghostship.conf`, mode `600`, containing only the non-empty non-secret vars and a generation header. This file is sourced by the auto-detect loop on every subsequent `./install.sh`.
+4. **Write `config/ghostship.yaml`** — `${GHOSTSHIP_DIR}/config/ghostship.yaml`, mode `600`, containing only the non-empty non-secret values and a generation header. `./install.sh` reads it through the YAML loader on every later run.
 5. **Build & start** — the collected `GA_CREW_AGENT` feeds the existing `agent_backends_normalise` call and the normal build/transport-start path, unchanged.
 6. **Authentication** — after `✓ Transport is ready`, kiro triggers `ghostship auth login` (device flow); claude and codex print the follow-up `ghostship auth login <backend>` command.
 7. **Harness registration** — prompt (default `y`) to run `ghostship setup`, registering the MCP server with detected harnesses (kiro-cli, Claude Code, opencode). Declining skips it; the install still completes.

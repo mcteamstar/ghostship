@@ -16,10 +16,18 @@ The system SHALL represent a crew's Captain only as one recurring Raven check-in
 
 ### Requirement: Captain exposes an explicit action contract
 
-The MCP tool SHALL accept `captain(crew_id, action, message=None, template=None, change_name=None, cron=None, interval=None)`, with actions `order`, `stop`, or `status`. `order` SHALL require exactly one of `message` or `template`; `change_name` only substitutes a template value.
+The MCP tool SHALL accept `captain(crew_id, action, message=None, template=None, change_name=None, cron=None, interval=None)`, with actions `order`, `stop`, or `status`. `order` SHALL require `message`, `template`, or both. A `message` given with a template SHALL fill that template's `<message>` placeholder, and a template without that placeholder SHALL NOT use the message. `change_name` SHALL only be accepted with a template.
 
-#### Scenario: Ordering with both or neither message and template
-- **WHEN** `captain(crew_id, action="order", ...)` is called with both `message` and `template` set, or with neither set
+#### Scenario: Ordering with neither message nor template
+- **WHEN** `captain(crew_id, action="order", ...)` is called with neither `message` nor `template` set
+- **THEN** the system returns an error and takes no action
+
+#### Scenario: Message fills a template placeholder
+- **WHEN** `captain(crew_id, action="order", template="free-will", message="do X")` is called
+- **THEN** the order text is the template with `<message>` replaced by `do X`, and it is written to `captain@localhost`
+
+#### Scenario: change_name without a template
+- **WHEN** `captain(crew_id, action="order", message="do X", change_name="foo")` is called
 - **THEN** the system returns an error and takes no action
 
 ### Requirement: Captain status surfaces both mail directions
