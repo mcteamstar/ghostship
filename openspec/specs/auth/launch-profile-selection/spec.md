@@ -98,13 +98,7 @@ profile that is missing.
 
 ### Requirement: Named Claude and Codex profiles select inference routing
 
-Ghostship SHALL resolve the inference endpoint for a crew by checking, in order:
-(1) the `base_url` stored in the credential envelope for that backend and profile,
-(2) the `base_url` configured for that profile in the config file,
-(3) the backend-wide default URL.
-The credential-stored URL takes precedence over config when both are present.
-The resolved default model and all other route-resolution behavior — model defaults,
-immutability after launch, hosted-login/custom-endpoint guards — is unchanged.
+Ghostship SHALL resolve a crew's inference endpoint in this order: the `base_url` stored in the credential envelope for that backend and profile, then the `base_url` configured for that profile in the config file, then the backend-wide default URL. Model defaults, immutability after launch, and hosted-login guards are unchanged.
 
 #### Scenario: Local and hosted profiles coexist
 - **GIVEN** Claude or Codex has a Supply API-key profile with a custom endpoint and model, and a hosted profile with an explicit native endpoint

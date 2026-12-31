@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Documents the operator-visible behavior change introduced by KiroCrew 0.9.0 where memory retrieval switches from recency ordering to vector-similarity ranking, and the one-time re-embedding pass that may occur on crews with accumulated memory.
+Historical record of the operator-visible behavior change introduced by KiroCrew 0.9.0 where memory retrieval switches from recency ordering to vector-similarity ranking, and the one-time re-embedding pass that may occur on crews with accumulated memory. Its requirements record 0.9.0 release-note obligations and are kept for traceability.
 
 ## Requirements
 

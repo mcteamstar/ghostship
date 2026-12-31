@@ -482,17 +482,17 @@ When `codex` is in `AGENT_TOOLCHAINS`, the spec-ops image SHALL install a pinned
 
 ### Requirement: KiroCrew 0.7.x crew config options
 
-The crew config patch applied by the transport SHALL set `orchestrator.max_plan_duration_seconds` to a value above 7200 to accommodate long SDD runs. The Captain check-in cron SHALL include `minimal_context: true` to reduce token cost on low-overhead Raven patrols. The `crew-lifecycle/configuration` capability defines the sandbox configuration for each backend.
+The crew config patch applied by the transport SHALL set `orchestrator.max_plan_duration_seconds` to 14400 to accommodate long SDD runs. The Captain check-in cron SHALL include `minimal_context: true` to reduce token cost on low-overhead Raven patrols. The `crew-lifecycle/configuration` capability defines the sandbox configuration for each backend.
 
 #### Scenario: sandbox_allow_unsandboxed_exec set in crew config
 
 - **WHEN** the transport applies the crew config patch via `_patch_crew_config`
 - **THEN** the effective `agent.sandbox` and `agent.sandbox_allow_unsandboxed_exec` values follow the rules for the crew's backend in `crew-lifecycle/configuration`
 
-#### Scenario: orchestrator.max_plan_duration_seconds set above 7200
+#### Scenario: orchestrator.max_plan_duration_seconds set to 14400
 
 - **WHEN** the transport applies the crew config patch
-- **THEN** `config.local.json` inside the crew contains `orchestrator.max_plan_duration_seconds >= 14400` so that multi-persona SDD orchestration sessions are not cut off by the 0.7.0 default 2h limit
+- **THEN** `config.local.json` inside the crew contains `orchestrator.max_plan_duration_seconds == 14400` so that multi-persona SDD orchestration sessions are not cut off by the 0.7.0 default 2h limit
 
 #### Scenario: Raven patrol cron uses minimal_context
 
@@ -557,7 +557,7 @@ Each optional backend's toolchain SHALL be one script under `crews/spec-ops/tool
 
 ### Requirement: Config documentation covers GA_AGENT_BACKENDS
 
-`docs/configuration.md` and `config/ghostship.yaml.example` SHALL document `GA_AGENT_BACKENDS`, `GA_CREW_ACP_BACKEND`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `OPENAI_API_KEY` and `OPENAI_BASE_URL`, each with its default, valid values and dependencies, and SHALL NOT document the retired `GA_INCLUDE_*` variables except as removed.
+`docs/configuration.md` SHALL document `GA_AGENT_BACKENDS`, `GA_CREW_ACP_BACKEND`, `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`, `OPENAI_API_KEY` and `OPENAI_BASE_URL`, each with its default, valid values and dependencies, and SHALL NOT document the retired `GA_INCLUDE_*` variables except as removed.
 
 #### Scenario: Config docs cover the consolidated variable
 - **WHEN** an operator reads `docs/configuration.md`

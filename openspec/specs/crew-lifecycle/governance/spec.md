@@ -382,7 +382,7 @@ Any future SEL consumer SHALL resolve the key under `$KIROCREW_HOME/trust/` and 
 
 #### Scenario: Grep of transport/ finds no pre-0.9.0 SEL path literal
 - **WHEN** `grep -rnE '(sel_key|sel\.key|/sel/)' transport/` is run against the ghostship source tree
-- **THEN** it returns no matches that resolve to a KiroCrew SEL key path; the only permitted hits are the known unrelated literals: the SQL `SELECT` keyword in `transport/container_scripts/read_auth.py` and the `.local_secret` docstring near `transport/lifecycle.py:321`
+- **THEN** it returns no matches that resolve to a KiroCrew SEL key path
 
 #### Scenario: Crew boots on KiroCrew 0.9.0 without SEL-related error
 - **WHEN** a ghostship-managed crew is launched against a KiroCrew `0.9.0` (or later) gateway

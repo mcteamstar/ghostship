@@ -28,7 +28,7 @@ an optional YAML front-matter `description` field.
 
 #### Scenario: Template loaded from academy/orders/
 - **WHEN** transport resolves a captain order with `template="sdd"`
-- **THEN** the system reads `academy/orders/sdd.md` from the configured academy path and uses its content as the template body
+- **THEN** the system reads `academy/orders/spec-driven-development.md` from the configured academy path and uses its content as the template body
 
 #### Scenario: Template file not found
 - **WHEN** transport resolves a captain order with a template name that has no corresponding file in `academy/orders/`
@@ -97,7 +97,7 @@ A user-defined template whose filename stem matches a built-in name SHALL take p
 
 #### Scenario: User-defined template overrides a built-in
 - **WHEN** `GA_ORDERS_DIR` points to a directory containing `sdd.md`
-- **THEN** `captain(action="order", template="sdd")` resolves the user-defined `sdd.md` instead of the built-in `academy/orders/sdd.md`
+- **THEN** `captain(action="order", template="sdd")` resolves the user-defined `sdd.md` instead of the built-in `academy/orders/spec-driven-development.md`
 
 ### Requirement: Missing user orders directory preserves defaults
 

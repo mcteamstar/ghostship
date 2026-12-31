@@ -5,7 +5,8 @@
 Hardens the transport's dashboard login gate with brute-force throttling, a server-side revocable session store, an explicit logout endpoint, and a TLS-conditional `Secure` cookie flag.
 ## Requirements
 ### Requirement: Brute-force throttle on dashboard login
-The transport SHALL apply a sliding-window failed-attempt throttle to `POST /dashboard/login`, keyed on the request's source IP, derived from the ASGI connection tuple rather than from `X-Forwarded-For`. When the number of failed attempts from a source within the configured window reaches the maximum, the endpoint SHALL return HTTP 429 without evaluating the submitted credential. A successful login SHALL reset the counter for that source.
+
+The transport SHALL apply a sliding-window failed-attempt throttle to `POST /dashboard/login`, keyed on the validated client IP defined in `transport/dashboard-login`. When failed attempts from a source reach the maximum within the window, the endpoint SHALL return HTTP 429 without evaluating the submitted credential. A successful login SHALL reset that source's counter.
 
 #### Scenario: Excessive failed logins from one source are rejected
 - **WHEN** `POST /dashboard/login` is called with an incorrect `ga_api_key` more than the configured maximum number of times within the throttle window from the same source IP
@@ -19,9 +20,9 @@ The transport SHALL apply a sliding-window failed-attempt throttle to `POST /das
 - **WHEN** `POST /dashboard/login` is called with an incorrect key from source A until A is throttled, and then called with an incorrect key from source B
 - **THEN** source B's request is evaluated normally (not rejected) because its own counter has not reached the maximum
 
-#### Scenario: XFF header does not influence throttle source key
+#### Scenario: XFF header from an untrusted peer does not influence throttle source key
 - **WHEN** `POST /dashboard/login` is called with a forged `X-Forwarded-For` header
-- **THEN** the throttle source key is derived from the ASGI client address, not from `X-Forwarded-For`
+- **THEN** the throttle source key ignores `X-Forwarded-For` unless the peer is trusted, and otherwise uses the socket address
 
 ### Requirement: Server-side revocable session store for dashboard sessions
 The transport SHALL store `gs_session` tokens in `security.SessionStore`, issuing and validating them through `.issue()` and `.validate()` for revocation and expiry. `GA_PORTAL_SESSION_TTL_SECS` SHALL be injected into the crew environment by `install.sh` to configure the lifetime.

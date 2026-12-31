@@ -179,14 +179,14 @@ the device flow. Claude and Codex crews SHALL receive no kiro auth.
 - **THEN** `launch` proceeds without requiring kiro auth state
 
 ### Requirement: Concurrent login guard is atomic
-The system SHALL hold the login-pending lock across both the auth-file guard check and the _login_pending guard check, so that two concurrent POST /login requests cannot both pass both guards and start duplicate login containers.
+The system SHALL hold the login-pending lock across both the auth-file guard check and the _login_pending guard check, so that two concurrent login requests (`POST /login/{backend}/{method}`) cannot both pass both guards and start duplicate login containers.
 
 #### Scenario: Concurrent login requests are serialised
-- **WHEN** two POST /login requests arrive simultaneously and no login is in progress
+- **WHEN** two login requests (`POST /login/{backend}/{method}`) arrive simultaneously and no login is in progress
 - **THEN** exactly one proceeds to start a login container; the other receives a 409 response indicating a login is already in progress
 
 #### Scenario: Sequential login check is consistent
-- **WHEN** a POST /login request checks both the auth-file guard and the login-pending guard
+- **WHEN** a login request checks both the auth-file guard and the login-pending guard
 - **THEN** both checks are evaluated while holding the same lock, so a concurrent request cannot slip through between the two checks
 
 ### Requirement: Credential migration and login startup preserve consistent state

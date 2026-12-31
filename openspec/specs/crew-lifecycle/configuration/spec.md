@@ -76,7 +76,7 @@ At launch, transport SHALL write the task timeout from `GA_SUBAGENT_TIMEOUT_SECS
 - **WHEN** the transport is started without `GA_SUBAGENT_TIMEOUT_SECS` set
 - **THEN** every new crew's `config.local.json` contains `subagent_timeout_secs: 3600`
 
-#### Scenario: Operator sets custom turn limit
+#### Scenario: Turn limit variable has no effect
 
 - **WHEN** the transport is started with `GA_SUBAGENT_MAX_TURNS=300` on a KiroCrew 0.17.1 base image
 - **THEN** the crew config contains no `subagent_max_turns` key, because the key is retired upstream and the transport no longer writes it.
@@ -145,17 +145,17 @@ Ghostship SHALL configure Codex crews with `agent.sandbox: auto` and `agent.sand
 
 The transport SHALL NOT write `subagent_max_turns` against KiroCrew 0.17.1, where the key is retired from the schema and ignored at load. Documentation SHALL identify the key as retired and state that a sub-agent run is bounded by its spawn `max_turns`, the credit budget (`agent.subagent_max_credits`, default 5000, 0 disables), and the optional deadline (`subagent_timeout_secs`).
 
-#### Scenario: Default subagent_max_turns is within 0.6.0 ceiling
+#### Scenario: No subagent_max_turns key is written by default
 
 - **WHEN** `GA_SUBAGENT_MAX_TURNS` is unset and a new crew config is generated on a KiroCrew 0.17.1 base image
 - **THEN** the crew config contains no `subagent_max_turns` entry; the 0.6.0-era ceiling no longer applies.
 
-#### Scenario: GA_SUBAGENT_MAX_TURNS up to 1000 is accepted
+#### Scenario: GA_SUBAGENT_MAX_TURNS=1000 has no effect
 
 - **WHEN** the transport is started with `GA_SUBAGENT_MAX_TURNS=1000` on a KiroCrew 0.17.1 base image
-- **THEN** the transport starts without error, and the crew config contains no `subagent_max_turns` entry. The variable has no reader after this change, so its value is ignored.
+- **THEN** the transport starts without error, and the crew config contains no `subagent_max_turns` entry. The variable has no reader, so its value is ignored.
 
-#### Scenario: GA_SUBAGENT_MAX_TURNS above 1000 behaviour
+#### Scenario: GA_SUBAGENT_MAX_TURNS=2000 has no effect
 
 - **WHEN** the transport is started with `GA_SUBAGENT_MAX_TURNS=2000` on a KiroCrew 0.17.1 base image
 - **THEN** the transport starts without error, and the crew config contains no `subagent_max_turns` entry; the retired key is never written regardless of value.
@@ -283,7 +283,11 @@ Ghostship SHALL configure Codex crews with KiroCrew `agent.sandbox: off` and `ag
 
 ### Requirement: KiroCrew Codex floor patch is narrow and version checked
 
-The shared admission image SHALL apply a version-checked KiroCrew patch that sets the Codex ACP `mode` to `agent-full-access` and bypasses its sandbox-floor refusal only when the effective sandbox mode is explicitly `off`. Other harnesses and sandbox modes SHALL retain the upstream guard. The patch SHALL match the expected KiroCrew text for the Codex sandbox floor, the Codex permission mode, the Codex preferred permission mode, the Codex preferred-mode documentation, and the known-limitations block of the KiroCrew release pinned in the admission image. Each expected block SHALL match exactly once.
+The shared admission image SHALL apply a version-checked KiroCrew patch that sets the Codex ACP `mode` to `agent-full-access` and bypasses the sandbox-floor refusal only when the effective sandbox mode is explicitly `off`. Other harnesses and sandbox modes SHALL keep the upstream guard. Each expected upstream block SHALL match exactly once, or the build SHALL fail without a partial replacement.
+
+#### Scenario: Expected upstream blocks
+- **WHEN** the patch is applied to the pinned KiroCrew source
+- **THEN** it checks the Codex sandbox floor, the Codex permission mode, the Codex preferred permission mode, the Codex preferred-mode documentation, and the known-limitations block
 
 #### Scenario: Upstream Codex floor changes
 - **WHEN** the pinned KiroCrew source no longer matches the expected permission mode or sandbox-floor code

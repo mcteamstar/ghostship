@@ -98,3 +98,14 @@ The workflow SHALL send a consolidated report to the Admiral with status evidenc
 #### Scenario: Hygiene pass completes
 - **WHEN** the report has been delivered
 - **THEN** the manually ordered workflow ends and SHALL NOT sync specs, archive changes, edit files, schedule recurring runs, or access deployed environments
+
+### Requirement: Hygiene pass is exposed as the repo-hygiene-sweep template
+The hygiene pass SHALL be available as the `repo-hygiene-sweep` standing-order template, with alias `sweepy`, defined in `academy/orders/repo-hygiene-sweep.md`. Its `message` SHALL be an absolute path to an existing repository, and an optional comma-separated `change_name` SHALL scope the change-specific checks.
+
+#### Scenario: Alias resolves to the hygiene template
+- **WHEN** `captain(crew_id, action="order", template="sweepy", message=<absolute repository path>)` is called
+- **THEN** the template resolves to `repo-hygiene-sweep` and the reviewers inspect the repository named in `message`
+
+#### Scenario: Invalid path stops the pass
+- **WHEN** `message` is empty, relative, or does not name an existing directory
+- **THEN** the pass does not start and reports the blocker to the Admiral

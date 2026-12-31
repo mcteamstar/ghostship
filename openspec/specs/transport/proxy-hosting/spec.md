@@ -111,12 +111,13 @@ The transport SHALL proxy GET, POST, PUT, PATCH, and DELETE `/crews/{crew_id}/ap
 - **THEN** the upstream query string is exactly `q=hello%0Aworld&limit=10`
 
 ### Requirement: Proxy routes documented in reference
-The transport's user-facing documentation SHALL describe both new proxy route families, their URL patterns, their auth requirements, their auto-wake behaviour, and the difference in session-cookie handling between the UI proxy (no injection) and the API proxy (cookie injected).
+
+The transport's user-facing documentation SHALL describe the crew UI and REST API proxy routes in `docs/portal.md`: their URL patterns, auth requirements, auto-wake behaviour, and session-cookie handling. Both routes inject the crew's `mc_token_5476` cookie. The UI route serves browser traffic, and the API route serves REST calls.
 
 #### Scenario: Reference covers UI proxy
-- **WHEN** an operator reads `docs/reference.md`
+- **WHEN** an operator reads `docs/portal.md`
 - **THEN** they find the `/crews/{crew_id}/ui` and `/crews/{crew_id}/ui/{path:path}` entries with method, auth, and a note about browser-facing use
 
 #### Scenario: Reference covers API proxy
-- **WHEN** an operator reads `docs/reference.md`
+- **WHEN** an operator reads `docs/portal.md`
 - **THEN** they find the `/crews/{crew_id}/api/{path:path}` entry with method, auth, cookie-injection note, and example curl commands for common gateway REST calls

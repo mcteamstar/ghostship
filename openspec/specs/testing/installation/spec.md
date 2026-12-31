@@ -18,7 +18,7 @@ The suite SHALL scan all `transport/` Python files and fail on pre-0.9.0 SEL pat
 - **THEN** the guardrail test fails and identifies the offending file and line number
 
 #### Scenario: SQL SELECT keyword is not a false positive
-- **WHEN** the guardrail test runs and `transport/container_scripts/read_auth.py` contains `SELECT key, value FROM auth_kv`
+- **WHEN** the guardrail test runs and a tracked transport file contains the SQL statement `SELECT key, value FROM auth_kv`
 - **THEN** the test passes; the SQL `SELECT` keyword does not match the SEL path pattern
 
 #### Scenario: policy_signing_key and local_secret are not false positives
