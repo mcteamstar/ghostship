@@ -29,6 +29,17 @@ def _pending(**extra):
     return base
 
 
+def _run_coro(coro):
+    """asyncio.run() clears the thread's event loop. Install a fresh loop afterwards
+    so later asyncio.get_event_loop() callers in this process still work."""
+    import asyncio
+
+    try:
+        return asyncio.run(coro)
+    finally:
+        asyncio.set_event_loop(asyncio.new_event_loop())
+
+
 class TestKasLoginGet(unittest.TestCase):
     def setUp(self):
         self.flow = login.KIRO_FLOW
@@ -53,7 +64,7 @@ class TestKasLoginGet(unittest.TestCase):
 
     def _get(self, pending):
         self.flow._pending = pending
-        return asyncio.run(login._handle_kas_login_get(self.request, pending, self.podman))
+        return _run_coro(login._handle_kas_login_get(self.request, pending, self.podman))
 
     def _body(self, response):
         import json
