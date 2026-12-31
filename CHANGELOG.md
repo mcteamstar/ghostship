@@ -30,6 +30,17 @@
 - Raise the transport keep-alive timeout to 300 s. The 5 s default let the portal
   reuse closed connections and return 502s.
 - Fix an idle-monitor KeyError on crews that have no stored cookie.
+- Identity Center start URLs must use https on an `awsapps.com` host or a GovCloud
+  (US) access portal (`<instance>.portal.us-gov-<region>.app.aws`). Any other
+  start URL is refused with HTTP 400 before a login container starts.
+- A failed or expired Kiro sign-in poll ends the sign-in and removes its login
+  container. A transport error during polling takes the same path.
+- Kiro sign-in credentials record the start URL and requested region only, not
+  the profile's region or account.
+- The KAS vault installer sets owner-only modes (0600 files, 0700 directories)
+  after extraction, whatever modes the archive recorded. It refuses Python older
+  than 3.11.4 before it writes anything, and it removes a partial vault if a mode
+  cannot be set.
 
 ## v0.16.0
 
