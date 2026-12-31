@@ -878,8 +878,10 @@ def _compute_transport_hash(ghostship_dir: str) -> str:
     try:
         files: list[tuple[str, str]] = []
         for dirpath, dirnames, filenames in os.walk(transport_dir):
-            dirnames.sort()
-            for filename in sorted(filenames):
+            # Bytecode caches are interpreter build output, not source. Skip them so
+            # running Python in the checkout does not change the hash.
+            dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
+            for filename in sorted(f for f in filenames if not f.endswith(".pyc")):
                 path = Path(dirpath) / filename
                 rel = path.relative_to(transport_dir).as_posix()
                 digest = hashlib.sha256()
