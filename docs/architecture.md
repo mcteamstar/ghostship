@@ -12,7 +12,7 @@ For keyed installs, Transport also validates the original `gs_session` before it
 
 **Crew containers** — on-demand KiroCrew instances (`localhost/spec-ops:latest`), named `gs-<id>`. Each has a workspace volume (`gs-vol-<id>`) and a home volume (`gs-home-<id>`). Created by `launch`, torn down by `nuke`. All join `ga-starboard` so the transport can reach them by name (`http://gs-<id>:5476`).
 
-**Crew image** (`crews/spec-ops/Containerfile`) — extends the KiroCrew v0.17.1 base image pinned to multi-arch index digest `sha256:4036e27429a43685f096e509e44a0adf1bed8a2c7ddb34cd73e582c62ed2bce8` (kiro-cli is removed; Kiro chats run on the KAS engine). Built locally at install time as `localhost/spec-ops:latest` in three stages. Both architecture schemas matched the existing seed at v0.15.0; the runtime seed re-check for v0.16.1 is pending (TRN-431). Upstream scratch sealing still fails with `EACCES` under rootless Podman with SELinux enforcing, so Ghostship retains its descriptor-based scratch override:
+**Crew image** (`crews/spec-ops/Containerfile`) — extends the KiroCrew v0.17.1 base image pinned to multi-arch index digest `sha256:4036e27429a43685f096e509e44a0adf1bed8a2c7ddb34cd73e582c62ed2bce8` (kiro-cli is removed; Kiro chats run on the KAS engine). Built locally at install time as `localhost/spec-ops:latest` in three stages. There is no kiro-cli database seed on 0.17.x. Upstream scratch sealing still fails with `EACCES` under rootless Podman with SELinux enforcing, so Ghostship retains its descriptor-based scratch override:
 
 1. **`base-admission`** — mail stack and auth layer: installs `s-nail`, `hostname`, provisions Maildir structure, adds `maildeliver` and `verify-admiral-sig`.
 2. **`spec-ops` comp** — adds Node.js 24 LTS and the `openspec` CLI. Optional backend toolchains (`claude`, `codex`) are layered here when enabled.
@@ -66,7 +66,7 @@ launch(crew_id, backend=None, profile=None)
   4. Generate Admiral Ed25519 keypair; register public key as Podman secret.
   5. Start crew container with the public key at /run/secrets/.admiral_public_key.
   6. Wait for gateway ready (:5476, 60 s timeout)
-  7. Inject the stored sign-in into the crew data home. On KiroCrew 0.17.x this is the KAS vault bundle (TRN-440 section 5, not yet built); kiro-cli rows are no longer valid.
+  7. Inject the stored sign-in into the crew data home. On KiroCrew 0.17.x this is the KAS vault bundle, which replaces the kiro-cli rows.
   8. Patch KiroCrew config (agents, memory thresholds, reasoning, subagent limits)
   9. Restart container (picks up auth + config)
   10. Wait for gateway ready again
@@ -134,6 +134,8 @@ Dashboard port allocation controls browser visibility; it does not change slot r
 `steer(task_id, message, force=False)` — running tasks receive `/steer`; completed tasks use `/continue`. `force=True` hard-stops a running task first. On claude/codex backends the gateway may return `steer_unsupported`; transport falls back to `mode=follow_up` (`action: "follow_up_queued"`).
 
 `pickup(task_id=None, timeout_secs=0)` — `timeout_secs=0` checks once; `>0` polls every 3 s. Always includes mail counts. Returns early with `reason: "admiral_mail"` if Admiral mail arrives during polling.
+
+**Kiro sign-in guard.** A kiro-backend dispatch is refused only when the crew is recorded as signed out. The transport records each kiro crew's KAS sign-in state after launch and wake. A crew recorded as signed out returns `not_authenticated` with the login command instead of spawning. An older signed-out record is checked again first. An unreachable gateway is inconclusive, so the dispatch proceeds. An API-key credential needs no gateway call. See [Dispatch readiness](auth.md#dispatch-readiness).
 
 ## Idle stop and auto-restart
 

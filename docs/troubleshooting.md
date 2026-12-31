@@ -227,6 +227,20 @@ The transport patches three thresholds into each crew's KiroCrew config:
 Set `GA_SPAWN_MIN_MEMORY_GB` lower than `GA_MIN_FREE_MEM_GB` so the
 transport's outer gate triggers first and provides a clearer error.
 
+## Kiro dispatch blocked (`not_authenticated`)
+
+**Symptom:** a `dispatch` or `pickup` returns `not_authenticated` with the text "Crew <id>'s Kiro sign-in is not usable", and the task does not run.
+
+**Cause:** the crew's KAS sign-in is signed out. It holds no sign-in, its sign-in expired and cannot refresh, or it is an Identity Center sign-in with no Kiro profile. See [Dispatch readiness](auth.md#dispatch-readiness).
+
+**Fix:** sign in again for the crew's profile, then dispatch again. If an expired sign-in is still stored, run `ghostship auth logout kiro --profile <name>` first.
+
+```bash
+ghostship auth login kiro --method identity-center --profile <name>
+```
+
+Use `--method builder-id` for a Builder ID account.
+
 ## "profileArn is required for this request"
 
 This error occurs during dispatch or authentication. Two common causes:
@@ -356,7 +370,7 @@ These are deliberate hacks for upstream limitations, marked `# WORKAROUND:` in t
 
 KiroCrew 0.17.x has no kiro-cli, so this design no longer applies. It is kept for 0.16.x crews. The replacement is the KAS vault bundle (TRN-440 section 5).
 
-**Location (0.16.x only):** `_inject_auth`, `_read_auth_from_crew` in `transport/lifecycle.py`; both were removed in KiroCrew 0.17.x.
+**Location (0.16.x only):** `_read_auth_from_crew` and the SQLite writer were removed in KiroCrew 0.17.x. `_inject_auth` is still defined in `transport/lifecycle.py` and installs the KAS vault bundle on sign-in.
 
 **What we do:** Write auth rows directly into kiro-cli's `auth_kv` SQLite table using `INSERT OR REPLACE`, bypassing kiro-cli's own ORM layer. We also read rows back to copy auth between containers.
 

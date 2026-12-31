@@ -24,7 +24,7 @@ These variables are written into the transport container's environment by `insta
 | `GA_MAX_BUNDLE_STORAGE_BYTES` | `2147483648` (2 GiB) | Positive integer ceiling for one bundle checkout’s Git objects, temporary Git files, and checkout tree. Each bundle uses a disposable worker with a size-limited tmpfs; uploads fail safely before Git starts if the bound cannot be confirmed. Configure as `transfer.max_bundle_storage_bytes`. |
 | `TRANSPORT_DATA_DIR` | `/data` (pinned) | Container-side data directory the transport reads/writes. Effectively pinned to `/data` in the standard install: `DATA_DIR` is always bind-mounted as `/data`. Changing it would require a custom compose override. |
 | `GA_API_KEY` | _(unset)_ | API key delivered via Podman secret (`--secret ga-api-key`), from `network.api_key`, the interactive wizard's hidden entry, or `install.sh --api-key-stdin` / `--api-key`. Resolution order: `--api-key[-stdin]` / wizard entry > `network.api_key` > the key saved by an earlier `--api-key[-stdin]` (`--api-key ""` clears the saved key). `network.api_key` has three states: a string enables auth; unset is fine on a loopback `HOST`, but on any other `HOST` the install warns and aborts and the transport refuses to start; `false` is the explicit opt-out that allows unauthenticated non-loopback access (for deployments behind their own auth layer — Tailscale, VPN, reverse proxy) with a warning. **Never log, print, or embed this value.** See [auth.md](auth.md). |
-| `KIRO_IDENTITY_PROVIDER` | unset (Builder ID fallback) | kiro-cli identity provider URL for crew logins. See [auth.md](auth.md). |
+| `KIRO_IDENTITY_PROVIDER` | unset (Builder ID fallback) | IAM Identity Center start URL for Kiro logins. Identity Center sign-in needs both a start URL and a region (`KIRO_REGION`). The URL must be `https` on `awsapps.com`, or on a GovCloud (US) access portal. See [auth.md](auth.md). |
 | `KIRO_REGION` | unset | AWS region for the identity provider. |
 | `GA_MIN_FREE_MEM_GB` | `2.0` | Minimum available memory (GB) before starting a crew container. On Linux, checked against `MemAvailable` from `/proc/meminfo`; if unavailable or malformed, the start fails closed. On non-Linux hosts, uses Podman info (`memAvailable`, falling back to `memFree`). The gate takes one reading and rejects a start immediately when available memory is below the threshold; it does not wait or poll. Set to `0` to disable. |
 | `GA_START_MEM_ESTIMATE_GB` | `1.0` | Memory (GB) assumed for each crew start still in flight. Subtracted from the live reading when admitting another start, so concurrent wakes cannot pass the `GA_MIN_FREE_MEM_GB` gate on the same free memory. Raise it for heavy crew comps. |
@@ -146,7 +146,7 @@ Each level, and when to reach for it:
 2. **`backends.<b>.model.override`** (`KC_MODEL_<B>_OVERRIDE`) — a per-backend
    **lock**. Every agent that runs on backend `<b>` is forced to this model,
    ignoring its persona's own model field. Use it when a backend only supports a
-   specific model set — e.g. pin all kiro crews to a model kiro-cli actually
+   specific model set — e.g. pin all kiro crews to a model the Kiro backend actually
    offers — without touching the other backends.
 3. **Per-agent model field** — the `model` field in the agent's JSON under
    `academy/agents/`. The persona's own choice; wins over both fallbacks below.
@@ -191,7 +191,7 @@ selection until a new session or process starts after configuration is reapplied
 
 ### Common patterns
 
-- **Lock one backend to a model** (e.g. kiro-cli's available set):
+- **Lock one backend to a model** (e.g. the Kiro backend's available set):
   ```yaml
   backends:
     kiro:
@@ -471,7 +471,7 @@ Crew agents can be given MCP servers (external tools) that vary by comp. Server 
 
 Each file in `academy/mcp/` is a named MCP server definition in JSON. The filename stem is the server name referenced from a manifest. `install.sh` snapshots `academy/mcp/` into the data volume, mounted read-only at `/mcp`.
 
-Each JSON object conforms to the kiro-cli `mcpServers` entry format: at minimum a `type` field and either a `url` (HTTP/SSE) or a `command` (stdio) field.
+Each JSON object conforms to the KiroCrew `mcpServers` entry format (not yet verified against the 0.17.1 gateway): at minimum a `type` field and either a `url` (HTTP/SSE) or a `command` (stdio) field.
 
 **Stdio server** (`academy/mcp/playwright.json`, shipped as an example):
 
@@ -569,7 +569,7 @@ Every crew launched by the transport receives fixed headless-optimised values wr
 | Config path | Value | Rationale |
 |:------------|:------|:----------|
 | `stt.enabled` | `false` | No microphone in a headless crew. Disables Whisper STT (~148 MB base model). |
-| `session.eager_spawn` | `false` | Stops pre-forking `kiro-cli-chat` at container startup (~340 MB); spawned on first dispatch instead (adds 2–5 s first-dispatch latency). |
+| `session.eager_spawn` | `false` | Stops pre-forking the Kiro chat process at container startup (~340 MB); spawned on first dispatch instead (adds 2–5 s first-dispatch latency). |
 | `session.timeout_secs` | `300` | Reclaim session memory 5 minutes after task completion (vs. 1-hour default). |
 | `session.watchdog_rss_max_mb` | `2000` | Hard RSS ceiling per session process (KiroCrew 0.5.0+). Set above the ~1.9 GB active-task peak to avoid recycling healthy sessions; catches runaway RSS accumulation. |
 | `telemetry.beacon_enabled` | `false` | Suppress outbound telemetry beacon pings. |
@@ -581,7 +581,7 @@ Ghostship does not write `knowledge.*` settings into crew configuration. The
 historical KiroCrew 0.9.0 check (PR #2448) found that its artifact watcher,
 "auto-add documents" path, and folder ingestion were opt-in. That check used
 `ghcr.io/kirodotdev/kirocrew:0.9.0` (`kiro_crew` 0.9.0), not the current pinned
-base image, so it does not establish the defaults in the shipped KiroCrew 0.14.2 image.
+base image, so it does not establish the defaults in the shipped KiroCrew 0.17.1 image.
 
 The 0.9.0 check also found no single `knowledge.auto_ingest` boolean; the
 separate `knowledge.auto_ingest_artifacts` and `knowledge.auto_add_documents`
@@ -605,7 +605,7 @@ explicitly by setting the relevant `knowledge.*` toggle in the crew's config.
 | Active task, with a session slot (`slot=None` for an enrolled persona, the default) | ~1.5–1.9 GB (session + subagents) |
 | Idle, session reaped (after `session.timeout_secs`) | ~160 MB |
 
-Without these overrides, idle RSS is ~470 MB due to an eagerly pre-spawned `kiro-cli-chat` process. With `session.eager_spawn=false` (the ghostship default), the session process is created only when needed. Headless dispatch (`slot=False`, or `slot=None` for an unenrolled persona) creates no persistent session. Legacy `slot=True` logs a warning and uses the `slot=None` default; it does not create a per-task session. String-valued slots are invalid tool inputs. Batch dispatch resolves the slot once and shares it across every task. Dashboard port allocation does not affect slot resolution.
+Without these overrides, idle RSS is ~470 MB due to an eagerly pre-spawned Kiro chat process. With `session.eager_spawn=false` (the ghostship default), the session process is created only when needed. Headless dispatch (`slot=False`, or `slot=None` for an unenrolled persona) creates no persistent session. Legacy `slot=True` logs a warning and uses the `slot=None` default; it does not create a per-task session. String-valued slots are invalid tool inputs. Batch dispatch resolves the slot once and shares it across every task. Dashboard port allocation does not affect slot resolution.
 
 ### `session.watchdog_rss_max_mb` guidance
 

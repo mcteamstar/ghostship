@@ -135,10 +135,10 @@ systemctl --user status podman-ghost-academy.socket 2>&1
 ls ~/.local/share/ghost-academy/containers/ 2>&1
 # Expected: directory removed (containers/ is wiped)
 ls ~/.local/share/ghost-academy/data/ 2>&1
-# Expected: data/ still present (ga-kiro-auth preserved unless --purge-auth)
+# Expected: data/ still present. The legacy ga-kiro-auth file is kept; 0.17.x does not read it (removed only with --purge-auth)
 ```
 
-**Pass criteria:** No containers/storage traces remain; `data/ga-kiro-auth` is preserved.
+**Pass criteria:** No containers/storage traces remain; `data/ga-kiro-auth` is preserved and not used by 0.17.x.
 
 ## Test 6: Uninstall with --keep-machine
 
@@ -170,6 +170,31 @@ podman --connection ghost-academy ps
 # Expected: shows ga-transport and crew containers
 ```
 
+## Test 8: Kiro sign-in on KiroCrew 0.17.x through Identity Center
+
+This test needs a person to finish the Identity Center sign-in in a browser. Use a host with a configured Identity Center start URL and region.
+
+```bash
+# 1. Sign in for a test profile. Open the URL it prints and enter the code.
+ghostship auth login kiro --method identity-center --profile test-idc
+ghostship auth status
+# Expected: profile test-idc is signed in
+
+# 2. Launch a kiro crew on that profile (MCP launch tool, profile="test-idc"),
+#    then dispatch a short task to it.
+# Expected: the task completes. The crew has no kiro-cli process; KAS runs the task.
+
+# 3. Sign the profile out, then launch a kiro crew on it again.
+ghostship auth logout kiro --profile test-idc
+# Expected: launch returns not_authenticated with the login command, and no crew is created.
+
+# 4. Sign in again, launch a crew, and dispatch a short task.
+ghostship auth login kiro --method identity-center --profile test-idc
+# Expected: the task completes.
+```
+
+**Pass criteria:** the signed-in dispatch completes, and a launch on a signed-out profile returns `not_authenticated`. Record the crew id and KiroCrew version in the TRN-440 change notes. The readiness guard's blocked case (a crew recorded as signed out) and the multi-crew token-refresh check stay separate steps of TRN-440 task 8.3.
+
 ## Checklist Summary
 
 | # | Test | macOS | Linux |
@@ -181,5 +206,6 @@ podman --connection ghost-academy ps
 | 5 | Uninstall removes dedicated machine | ○ | ○ |
 | 6 | Uninstall --keep-machine | ○ | ○ |
 | 7 | Named connection (macOS only) | ○ | — |
+| 8 | Kiro sign-in through Identity Center | ○ | ○ |
 
 Mark each cell with ✓ (pass) or ✗ (fail) when running the procedure.
