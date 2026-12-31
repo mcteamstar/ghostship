@@ -968,3 +968,19 @@ class TestFileSecretAtomicPersistence(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCrewViewPaths(unittest.TestCase):
+    def test_worker_mount_path_is_rewritten_to_crew_path(self):
+        from transport import files
+
+        self.assertEqual(
+            files._crew_view("cloned to /workspace/repo"),
+            f"cloned to {files.KIRO_WORKSPACE_ROOT}/repo",
+        )
+
+    def test_other_paths_are_left_alone(self):
+        from transport import files
+
+        text = "wrote 3 bytes to /data/workspace/notes.txt"
+        self.assertEqual(files._crew_view(text), text)
