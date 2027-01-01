@@ -13,13 +13,19 @@ See proposal.md — Why. Constraints and starting state:
   `sha256:b00e76c4f53cbbcd644746a1e9ac18aa64cab43ac6089fe50ac095ba605985ff`,
   amd64 `sha256:3d5388c6dc8474898d3b53274b72d42f154805bbf6b3b4945459c340626d15ff`,
   arm64 `sha256:05a5a9522df4fb65c1df97d0552f6f0f692a0e7e1aeeca1eaa50bf1de8b74ae5`.
+- Provenance: GHCR resolves tag `0.18.0` to the index and amd64 digests above.
+  The image's `org.opencontainers.image.revision` label is
+  `8efb4c3b1596824e3b430e2a60f5bc469434df18`, the v0.18.0 tag commit. arm64 is
+  not yet checked.
 - KAS engine pin unchanged between v0.17.1 and v0.18.0
   (`src/kiro_crew/acp/kas_pin.py`: `0.66.179-node22.23.4`), so the sign-in
-  wire protocol the ghostship KAS login flow targets should be unaffected.
+  wire protocol the ghostship KAS login flow targets is unchanged. Checked
+  against the v0.18.0 source.
 - The Codex container-boundary patch (TRN-441) fails closed: its expected
   upstream blocks must each match exactly once or the admission build stops.
   Upstream text moves between minor versions often enough that the 0.17.x
-  port was needed once already.
+  port was needed once already. For 0.18.0 the check found two moved anchors
+  (D2), and the build fails until they are ported.
 - `installation/crew-images` "New KiroCrew gateway modes are adoption-gated":
   ghostship changes gateway startup or API paths only when compatibility
   passes and a concrete operational benefit is demonstrated.
@@ -38,7 +44,8 @@ See proposal.md — Why. Constraints and starting state:
   keys ghostship writes, and MCP activation semantics for the academy-staged
   catalogue.
 - Fresh-crew smoke coverage: Kiro Identity Center sign-in + turn, codex turn,
-  claude turn, codex shell without nested sandbox.
+  claude turn, codex shell without nested sandbox, dispatch and steer on a
+  spawn, and a forced approval inside a spawn.
 
 **Non-Goals:**
 
@@ -71,28 +78,53 @@ unchanged. The requirement's normative text is version-agnostic, so no spec
 delta is proposed for it; if re-porting reveals a spec-level behavior change,
 a delta is added to this change then.
 
+For 0.18.0 the check found two moved blocks: `ORIGINAL_PREFERRED_DOC` (the
+preferred-mode comment) and `ORIGINAL_LIMITATION` (the Codex notice text). Both
+are documentation or notice text. The three anchors that set behavior still
+match: the tool-gate floor, the required `agent-full-access` mode, and the
+preferred-mode line. So the floor is unchanged, and no spec delta is needed.
+
 ### D3: No feature adoption; interactions recorded, not acted on
 
 0.18.0 changes several behaviors ghostship crews run under. This change
 evaluates and records them; it does not configure around them unless a smoke
-test shows a concrete breakage (then the fix is discussed, not assumed):
+test shows a concrete breakage (then the fix is discussed, not assumed).
+Findings below come from the v0.18.0 release notes and source:
 
-- **30 s dashboard approval timeout** (`agent.tool_approval_timeout_secs`,
-  new): the agent continues with other work while an approval pends. Crew
-  approval flows go through ghostship's own steer/dashboard paths — confirm
-  no dispatch or steer semantics depend on an approval blocking indefinitely.
-- **Fixed 2 h background-command cap**: applies to backgrounded commands in
-  chats. Carrier sets `crew.subagent_timeout_secs: 10800` (3 h) for subagent
-  runs — confirm the cap does not silently bound task execution itself.
-- **Background long-chat summarization** (on by default; needs a model that
-  reads ≥400k tokens and Auto-Compact Threshold ≥50%): claude-backend crews
-  alias to qwen4 (519,920 input tokens) via LiteLLM, so they may qualify.
-  Assess credit/latency impact on M5 and whether crew configs should disable
-  it; decide from evidence, recorded in `dependencies.yaml`.
+- **Approval waits.** The config default is still 600 s
+  (`agent.tool_approval_timeout_secs`). In your own dashboard chat, the window
+  is 30 s while the value stays at its default. Then the card stays open and
+  the agent moves on. In 0.17.1 the prompt was declined after 600 s and the
+  user was told to resend. Some sub-agent approvals expire after 10 minutes.
+  Ghostship leaves `approval_mode` at its default `auto`, which the config does
+  not define, so headless prompts may be rare. Confirm that no dispatch or steer
+  depends on an approval blocking, and what a sub-agent approval does at expiry
+  (tasks 1.6, 5.6).
+- **2 h background-command limit.** The release notes say a background Kiro
+  Agent command gets a stop request after 2 hours. The watchdog's 7200 s cap
+  (`tool_stall_hard_cap_secs`) acts only on readings it cannot tie to live
+  work, so it does not appear to bound a task itself. Carrier sets
+  `crew.subagent_timeout_secs: 10800` (3 h) for subagent runs. Confirm with a
+  command that runs past 2 hours (task 5.7).
+- **Background compaction on by default.** Upstream scopes
+  `session.background_compaction` (the model must read ≥400k tokens, and
+  Auto-Compact Threshold must be ≥50%) to Kiro Agent dashboard chats, not cron
+  chats. Claude and codex crews are outside that scope, so the qwen4 and M5
+  analysis does not apply to them. It uses Kiro credits. Decide from evidence
+  whether Kiro crews disable it, recorded in `dependencies.yaml` (tasks 1.5,
+  5.8).
 - **MCP "Always allow" defaults and import-off behavior**: applies to servers
-  added through the MCP page and to restored/imported crews. Ghostship stages
-  its MCP catalogue per persona with `enabled: true` keys and disables MCP
-  backend sharing — confirm the academy-staged catalogue activates as before.
+  added through the MCP page and to restored or imported crews. Ghostship sets
+  `enabled: true` on its staged servers itself (`transport/academy.py:612`), so
+  these rules probably do not apply. Confirm the academy-staged catalogue
+  activates on a fresh kiro crew (tasks 1.4, 5.1).
+- **Spawn sender note.** `/api/spawn` runs a sender-note step before admission,
+  and `/api/spawn/{id}/continue` runs it for a known run. The step returns 503
+  when it cannot save a note, and it does nothing when nobody but the owner is
+  involved. Confirm ghostship's internal calls pass, including a spawn with a
+  closed or unknown `parent_session` (tasks 1.7, 5.5).
+- **`spawn` validation errors** now include a `code` field. The change is
+  additive.
 
 ### D4: Verification matrix
 
@@ -109,6 +141,13 @@ and the crew-images "release checks" scenario:
    bubblewrap sandbox (patch behavior on the new base).
 5. Fresh claude crew: one turn (LiteLLM alias path).
 6. Unit suite + the codex model-catalog and codex-sandbox integration lanes.
+7. Dispatch, steer, get, and continue on a ghostship spawn, including a closed
+   or unknown `parent_session` (task 5.5).
+8. Forced approval inside a spawned run, with the window and outcome recorded
+   (task 5.6).
+9. Background command past 2 hours in a fresh kiro crew (task 5.7).
+10. Long Kiro chat past the compaction threshold, with its credit cost recorded
+    (task 5.8).
 
 ### D5: Rollback
 
@@ -126,15 +165,21 @@ and adopt the new image only when recreated.
 
 ## Risks / Trade-offs
 
-- **Upstream text moved and the patch needs a port** — expected, handled by
-  D2; the fail-closed build means a missed change cannot ship silently.
-- **Approval/timeout behavior changes break crew flows** — the 30 s timeout
-  and the 2 h cap are new; smoke tests cover dispatch/steer and a long-running
-  task shape. If a breakage appears, it is reported and fixed as its own
-  scoped change rather than expanded here.
-- **Background summarization spends credits silently** — on by default
-  upstream; D3 requires an evidence-based adopt/disable decision before the
-  pin ships to carrier.
+- **Upstream text moved and the patch needs a port.** Confirmed for 0.18.0:
+  two anchors moved (D2). The fail-closed build means the port is required
+  before the pin can ship.
+- **Approval and 2 h limit changes break crew flows.** The 30 s window and the
+  2 h limit are new. Smoke tests 5.5 to 5.7 cover dispatch, steer, a forced
+  approval, and a background command past 2 hours. If a breakage appears, it is
+  reported and fixed as its own scoped change rather than expanded here.
+- **Background compaction spends credits silently.** On by default for Kiro
+  Agent dashboard chats. D3 requires an evidence-based adopt or disable decision
+  before the pin ships to carrier.
 - **MCP activation drift** — academy-staged catalogue behavior is asserted in
   verification (task 1.4); a regression would show as personas missing MCP
   tools on a fresh crew smoke.
+- **Owner spawns refused by the sender-note step.** If that step refused owner
+  spawns, dispatch would stop. Task 5.5 covers it before carrier.
+- **Plan-duration key has no reader.** The transport sets
+  `orchestrator.max_plan_duration_seconds`, but neither 0.17.1 nor 0.18.0 reads
+  it. This predates 0.18.0. Task 1.3 decides what to do.
